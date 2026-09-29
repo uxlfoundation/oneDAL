@@ -205,6 +205,10 @@ sycl::event copy_convert(sycl::queue& queue,
         first = last;
     }
 
+    // The four descriptor arrays are freed on return and `sycl::free` does not wait for the
+    // chunk kernels; the wait on `deps` at the top covers only the inputs.
+    last_event.wait_and_throw();
+
     return last_event;
 }
 

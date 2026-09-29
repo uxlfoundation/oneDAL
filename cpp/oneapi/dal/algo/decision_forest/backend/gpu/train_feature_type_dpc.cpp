@@ -36,7 +36,12 @@ inline sycl::event sort_inplace(sycl::queue& queue_,
                                 const bk::event_vector& deps = {}) {
     ONEDAL_ASSERT(src.get_count() > 0);
     auto src_ind = pr::ndarray<Index, 1>::empty(queue_, { src.get_count() });
-    return pr::radix_sort_indices_inplace_dpl<Float, Index>(queue_, src, src_ind, deps);
+    auto sort_event = pr::radix_sort_indices_inplace_dpl<Float, Index>(queue_, src, src_ind, deps);
+
+    // `src_ind` is freed on return and `sycl::free` does not wait for the sort.
+    sort_event.wait_and_throw();
+
+    return sort_event;
 }
 
 template <typename Float, typename Bin, typename Index>
@@ -278,7 +283,7 @@ indexed_features<Float, Bin, Index>::gather_bin_borders_distr(
 
         // filter out fin bin set
         auto [fin_borders_nd_device_temp, fin_bin_count_temp, event] =
-            gather_bin_borders(com_bin_brd, com_bin_count);
+            gather_bin_borders(com_bin_brd, com_bin_count, { last_event });
         event.wait_and_throw();
 
         bin_borders_nd_device = fin_borders_nd_device_temp;
