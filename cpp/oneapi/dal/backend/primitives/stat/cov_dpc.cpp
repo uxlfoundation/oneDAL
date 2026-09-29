@@ -286,6 +286,8 @@ sycl::event correlation(sycl::queue& q,
     auto tmp = ndarray<Float, 1>::empty(q, { corr.get_dimension(0) }, sycl::usm::alloc::device);
     auto prepare_event = prepare_correlation(q, row_count, sums, corr, tmp, deps);
     auto finalize_event = finalize_correlation(q, row_count, sums, tmp, corr, { prepare_event });
+    // `tmp` is freed on return and `sycl::free` does not wait for `finalize_correlation`.
+    finalize_event.wait_and_throw();
     return finalize_event;
 }
 

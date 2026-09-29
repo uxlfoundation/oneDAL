@@ -91,6 +91,12 @@ public:
         auto [output, output_event] = this->output();
         distance<Float, squared_l2_metric<Float>> sql2_distance(this->get_queue());
         auto distance_event = sql2_distance(input1, input2, output, { output_event });
+
+        // This overload frees its own scratch, so the event it returns must be complete.
+        const auto status =
+            distance_event.template get_info<sycl::info::event::command_execution_status>();
+        REQUIRE(status == sycl::info::event_command_status::complete);
+
         distance_event.wait_and_throw();
         squared_l2_groundtruth_check(output);
     }
