@@ -89,21 +89,27 @@ sycl::event gesvd(sycl::queue& queue,
     auto scratchpad =
         ndarray<Float, 1>::empty(queue, { scratchpad_size }, sycl::usm::alloc::device);
     auto scratchpad_ptr = scratchpad.get_mutable_data();
-    return gesvd_wrapper(queue,
-                         job_u,
-                         job_vt,
-                         row_count,
-                         column_count,
-                         a.get_mutable_data(),
-                         lda,
-                         s.get_mutable_data(),
-                         u.get_mutable_data(),
-                         ldu,
-                         vt.get_mutable_data(),
-                         ldvt,
-                         scratchpad_ptr,
-                         scratchpad_size,
-                         deps);
+    auto gesvd_event = gesvd_wrapper(queue,
+                                     job_u,
+                                     job_vt,
+                                     row_count,
+                                     column_count,
+                                     a.get_mutable_data(),
+                                     lda,
+                                     s.get_mutable_data(),
+                                     u.get_mutable_data(),
+                                     ldu,
+                                     vt.get_mutable_data(),
+                                     ldvt,
+                                     scratchpad_ptr,
+                                     scratchpad_size,
+                                     deps);
+
+    // `scratchpad` is freed on return and `sycl::free` does not wait for LAPACK. Called once per
+    // fit, so the wait is cheaper than the caller-owned `opt_array` scratchpad of `potrf`.
+    gesvd_event.wait_and_throw();
+
+    return gesvd_event;
 }
 
 #define INSTANTIATE(jobu, jobvt, F)                                               \
