@@ -261,6 +261,11 @@ TEMPLATE_LIST_TEST_M(cov_test, "correlation on diagonal data", "[cor]", cov_type
     auto vars_event = pr::variances(this->get_queue(), cov, vars, { cov_event });
     auto corr_event =
         correlation(this->get_queue(), data.get_dimension(0), sums, corr, { gemm_event_corr });
+
+    // `correlation` frees its own device scratch, so the event it returns must be complete.
+    const auto corr_status =
+        corr_event.template get_info<sycl::info::event::command_execution_status>();
+    REQUIRE(corr_status == sycl::info::event_command_status::complete);
     sycl::event::wait_and_throw({ means_event, vars_event, corr_event });
 
     // The upper part of data matrix is diagonal. In diagonal matrix each column
