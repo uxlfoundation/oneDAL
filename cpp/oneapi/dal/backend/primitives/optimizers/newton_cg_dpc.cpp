@@ -138,6 +138,11 @@ std::tuple<sycl::event, std::int64_t, std::int64_t> newton_cg(sycl::queue& queue
         last = copy(queue, x, buffer2, {});
         last_iter_deps = { last };
     }
+
+    // `buffer` is freed on return and `sycl::free` does not wait for the copy. The early returns
+    // above hand back `last_event`, which the inner loop already waits on.
+    last.wait_and_throw();
+
     return make_tuple(last, cur_iter_id, inner_iter_sum);
 }
 
