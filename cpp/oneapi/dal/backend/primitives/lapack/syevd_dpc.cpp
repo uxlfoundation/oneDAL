@@ -62,16 +62,22 @@ sycl::event syevd(sycl::queue& queue,
     auto scratchpad =
         ndarray<Float, 1>::empty(queue, { scratchpad_size }, sycl::usm::alloc::device);
 
-    return syevd_wrapper(queue,
-                         job,
-                         ul,
-                         column_count,
-                         a.get_mutable_data(),
-                         lda,
-                         eigenvalues.get_mutable_data(),
-                         scratchpad.get_mutable_data(),
-                         scratchpad_size,
-                         deps);
+    auto syevd_event = syevd_wrapper(queue,
+                                     job,
+                                     ul,
+                                     column_count,
+                                     a.get_mutable_data(),
+                                     lda,
+                                     eigenvalues.get_mutable_data(),
+                                     scratchpad.get_mutable_data(),
+                                     scratchpad_size,
+                                     deps);
+
+    // `scratchpad` is freed on return and `sycl::free` does not wait for LAPACK. Called once per
+    // fit, so the wait is cheaper than the caller-owned `opt_array` scratchpad of `potrf`.
+    syevd_event.wait_and_throw();
+
+    return syevd_event;
 }
 
 #define INSTANTIATE(jobz, uplo, F)                                               \
