@@ -218,7 +218,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     {
         DAAL_PROFILER_TASK(hdbscan.compute_distance_matrix);
         MinkowskiDist<algorithmFPType> mk(minkowskiDegree);
-        fillFullDistMatrix<algorithmFPType, cpu>(data, nRows, nCols, mk, distMatrix);
+        fillFullDistMatrix<algorithmFPType, cpu, true>(data, nRows, nCols, mk, distMatrix);
     }
     else
     {
