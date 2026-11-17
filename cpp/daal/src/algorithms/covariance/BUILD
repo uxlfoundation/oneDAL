@@ -6,6 +6,7 @@ daal_module(
     name = "kernel",
     auto = True,
     deps = [
+        "@onedal//cpp/daal:public_includes_covariance",
         "@onedal//cpp/daal:core",
         "@onedal//cpp/daal:engines",
     ],
