@@ -32,7 +32,7 @@ permissions:
   contents: write   # gh release upload only
 
 env:
-  ASSET: abicheck-baseline-linux-x86_64-icx-avx2-gen2.bundlefacts.json.zst
+  ASSET: abicheck-baseline-linux-x86_64-icx-avx2-gen2.bundlefacts.zip
   TAG: ${{ inputs.baseline_tag || github.event.release.tag_name }}
 
 jobs:
@@ -84,17 +84,25 @@ jobs:
           pip install abicheck==0.9.0
           cfg=__abicheck_cfg/.github/abicheck/.abicheck.yml
           abicheck dump __release_lnx/daal/latest --config "$cfg" --depth headers \
-            --label "$TAG" --bundle-facts-out baseline.json
-          python - "$cfg" <<'PYTHON'
-          import json, sys, yaml
+            --label "$TAG" --bundle-facts-out "$ASSET"
+          python - "$cfg" "$ASSET" <<'PYTHON'
+          import sys
+          import yaml
+          from abicheck.serialization import load_bundle_facts
+
           with open(sys.argv[1]) as f:
-              expected = yaml.safe_load(f)["release"]["libraries"]
-          with open("baseline.json") as f:
-              facts = json.load(f)
-          if facts["degraded_members"] or facts["per_library_snapshots"].keys() != expected.keys():
+              config = yaml.safe_load(f)
+          facts = load_bundle_facts(sys.argv[2], max_json_object_nodes=config["resource_limits"]["max_bundle_facts_decode_nodes"])
+          libraries = config["release"]["libraries"]
+          if facts.degraded_members or not facts.inventory_complete or facts.per_library_snapshots.keys() != libraries.keys():
               sys.exit("Incomplete ABI baseline")
+          for name, snapshot in facts.per_library_snapshots.items():
+              profile, = libraries[name]["profiles"]
+              frontend = config["profiles"][profile]["compile"]["frontend"]
+              if not snapshot.from_headers or snapshot.ast_producer != frontend or (snapshot.ast_toolchain or {}).get("unparseable_headers_excluded"):
+                  sys.exit(f"{name}: incomplete {profile} headers")
+              print(f"{name}: {profile} ({frontend})")
           PYTHON
-          zstd -q baseline.json -o "$ASSET"
       - name: Publish the immutable baseline and record its digest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

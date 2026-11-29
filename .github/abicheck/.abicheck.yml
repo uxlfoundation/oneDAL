@@ -52,28 +52,16 @@ release:
     libonedal_parameters.so:
       profiles: [host]
       includes: [include]
-      headers:
-        - include/oneapi/dal.hpp
-        - include/oneapi/dal/algo/covariance/parameters/cpu/compute_parameters.hpp
-        - include/oneapi/dal/algo/decision_forest/parameters/cpu/infer_parameters.hpp
-        - include/oneapi/dal/algo/decision_forest/parameters/cpu/train_parameters.hpp
-        - include/oneapi/dal/algo/linear_regression/parameters/cpu/train_parameters.hpp
-        - include/oneapi/dal/algo/logistic_regression/parameters/cpu/train_parameters.hpp
-        - include/oneapi/dal/algo/pca/parameters/cpu/train_parameters.hpp
+      headers: [include/oneapi/dal/detail/parameters/system_parameters.hpp]
     libonedal_parameters_dpc.so:
       profiles: [sycl]
       includes: [include]
-      headers:
-        - include/daal.h
-        - include/oneapi/dal.hpp
-        - include/oneapi/dal/algo/covariance/parameters/gpu/compute_parameters.hpp
-        - include/oneapi/dal/algo/decision_forest/parameters/gpu/infer_parameters.hpp
-        - include/oneapi/dal/algo/decision_forest/parameters/gpu/train_parameters.hpp
-        - include/oneapi/dal/algo/linear_regression/parameters/gpu/train_parameters.hpp
-        - include/oneapi/dal/algo/logistic_regression/parameters/gpu/train_parameters.hpp
-        - include/oneapi/dal/algo/pca/parameters/gpu/train_parameters.hpp
+      headers: [include/oneapi/dal/detail/parameters/system_parameters.hpp]
     libonedal_thread.so:
       profiles: [host]
       includes: [include]
       headers:
         - include/daal.h
+resource_limits:
+  # The SYCL umbrella snapshot exceeds the default one-million-node decode limit.
+  max_bundle_facts_decode_nodes: 25000000
