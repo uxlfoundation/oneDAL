@@ -65,9 +65,7 @@
 
 - [ ] **Windows DPC++ execution.** Windows release artifacts can include the
   DPC++ libraries; nightly-test.yml runs only the `pca` DPC++ tests on the Intel
-  OpenCL CPU runtime (the link works since #4050). `test_spmd_dpc` is left out:
-  it aborts on Windows with 0xC0000409 (run 44849656754), cause not found yet.
-  Other examples and tests that create a SYCL queue still need device and
+  OpenCL CPU runtime (the link works since #4050). Other examples and tests that create a SYCL queue still need device and
   runtime validation on the CI images.
 
 - [ ] **Toolchain flag tables as data.** The compile action configs, the default

@@ -91,8 +91,7 @@ downloads Bazel once into `~/.cache/bazelisk`.
 Windows Bazel support covers the regular C++/CPU build with the MSVC compiler
 and release DPC++/SYCL artifact builds with the Intel(R) oneAPI DPC++ Compiler.
 The nightly Windows Bazel job runs the DPC++ tests of
-`//cpp/oneapi/dal/algo/pca:tests` on the Intel OpenCL CPU runtime, without
-`test_spmd_dpc` (see `dev/bazel/TODO.md`). Other Windows DPC++ examples and tests
+`//cpp/oneapi/dal/algo/pca:tests` on the Intel OpenCL CPU runtime. Other Windows DPC++ examples and tests
 still need device/runtime validation. Windows ARM64 uses `clang-cl` instead of MSVC and is described in
 [Windows ARM64](#windows-arm64).
 
@@ -537,7 +536,7 @@ waiting on.
 
 - Running all oneAPI DPC++ examples is not implemented yet. Windows release
   artifact builds can include DPC++ libraries. Only the `pca` DPC++ tests run on
-  Windows (nightly, Intel OpenCL CPU runtime, without `test_spmd_dpc`); other
+  Windows (nightly, Intel OpenCL CPU runtime); other
   Windows DPC++ examples and tests still need device/runtime validation.
 
 ### Run oneAPI tests
