@@ -32,11 +32,7 @@ permissions:
   contents: write   # gh release upload only
 
 env:
-  # Bump when the extractor or the library list changes, and move ci.yml with it;
-  # .github/abicheck/README.md.
-  ABICHECK_BASELINE_GENERATION: "1"
-  ABICHECK_AST_FRONTEND: clang   # clang -ast-dump=json, not castxml; same in both workflows
-  ABICHECK_ASSET_TEMPLATE: "abicheck-baseline-{profile}-gen{generation}.tar.zst"
+  ASSET: abicheck-baseline-linux-x86_64-icx-avx2-gen2.bundlefacts.json.zst
   TAG: ${{ inputs.baseline_tag || github.event.release.tag_name }}
 
 jobs:
@@ -72,61 +68,36 @@ jobs:
             rm -rf __work
           done
 
-      # The library and header list lives in .github/abicheck/targets.json, shared with ci.yml.
-      # A release tag can predate it (on `release`, github.sha is the tag), so read the default branch's.
-      - name: Checkout the abicheck config of the default branch
+      - name: Checkout the ABI configuration
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
           path: __abicheck_cfg
           sparse-checkout: .github/abicheck
           persist-credentials: false
-      - name: Expand the library list
-        id: targets
+      - name: Capture the host and SYCL interfaces
         run: |
-          set -euo pipefail
-          libs=$(jq -c '.include as $i | .libdir as $d | (.headers | map("\($i)/\(.)") | join(" ")) as $h
-            | [.libraries[] | {name: ., artifact: "\($d)/\(.)", header: $h, include: $i}]' \
-            __abicheck_cfg/.github/abicheck/targets.json)
-          echo "libraries=${libs}" >> "$GITHUB_OUTPUT"
-          rm -rf __abicheck_cfg
-
-      - name: Build the header-depth baseline-set
-        id: bset-headers
-        uses: abicheck/abicheck/actions/baseline@597e47ae7cf9657f4ea987175bf9463d70dba594 # v0.8.0
-        with:
-          output-dir: __abi_baseline_headers
-          project-ref: ${{ env.TAG }}
-          profile: linux-x86_64-icx-avx2-nodbg-headers
-          depth: headers
-          baseline-generation: ${{ env.ABICHECK_BASELINE_GENERATION }}
-          snapshot-compression: zstd
-          libraries: ${{ steps.targets.outputs.libraries }}
-
-      - name: Package the header-depth baseline-set
-        id: archive-headers
-        uses: abicheck/abicheck/actions/stage-baseline@597e47ae7cf9657f4ea987175bf9463d70dba594 # v0.8.0
-        with:
-          baseline-path: ${{ steps.bset-headers.outputs.baseline-path }}
-          asset-name-template: ${{ env.ABICHECK_ASSET_TEMPLATE }}
-          profile: linux-x86_64-icx-avx2-nodbg-headers
-          generation: ${{ env.ABICHECK_BASELINE_GENERATION }}
-
-      # No --clobber: a published set is immutable; republish = bump the generation.
-      - name: Publish baseline-set archives to the release
+          set -eo pipefail
+          source /opt/intel/oneapi/setvars.sh
+          python3 -m venv "$RUNNER_TEMP/abi-env"
+          source "$RUNNER_TEMP/abi-env/bin/activate"
+          pip install abicheck==0.9.0
+          cfg=__abicheck_cfg/.github/abicheck/.abicheck.yml
+          abicheck dump __release_lnx/daal/latest --config "$cfg" --depth headers \
+            --label "$TAG" --bundle-facts-out baseline.json
+          python - "$cfg" <<'PYTHON'
+          import json, sys, yaml
+          with open(sys.argv[1]) as f:
+              expected = yaml.safe_load(f)["release"]["libraries"]
+          with open("baseline.json") as f:
+              facts = json.load(f)
+          if facts["degraded_members"] or facts["per_library_snapshots"].keys() != expected.keys():
+              sys.exit("Incomplete ABI baseline")
+          PYTHON
+          zstd -q baseline.json -o "$ASSET"
+      - name: Publish the immutable baseline and record its digest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ARCHIVE: ${{ steps.archive-headers.outputs.archive-path }}
-        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$ARCHIVE"
-
-      # Copy these into ABICHECK_BASELINE_DIGEST in ci.yml when rotating.
-      - name: Report the archive digests
-        env:
-          ARCHIVE: ${{ steps.archive-headers.outputs.archive-path }}
-          SHA: ${{ steps.archive-headers.outputs.archive-sha256 }}
         run: |
-          {
-            echo "| asset | sha256 |"
-            echo "|---|---|"
-            echo "| \`${ARCHIVE}\` | \`sha256:${SHA}\` |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$ASSET"
+          sha256sum "$ASSET" >> "$GITHUB_STEP_SUMMARY"
