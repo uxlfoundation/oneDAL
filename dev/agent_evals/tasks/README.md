@@ -102,7 +102,7 @@ Each task has a `tier` in its `task.json`; a missing key means `scored`. dokimi 
 | `smoke` | `build_kmeans_host`, `build_release_host`, `fix_kmeans_csr_obj` | environment floor: failing these means a broken setup, not a weak result |
 | `scored` (default) | everything not listed elsewhere, including the new mined tasks | the headline comparison between arms |
 | `hard` | `fix_cel_thread_race`, `fix_df_extratrees_reg`, `test_add_minkowski` | ceiling probe for stronger models, reported apart from the headline |
-| `retired` | `fix_avx2_dispatch`, `fix_finiteness_mut`, `fix_df_fraction_gt1`, `feat_xparam_cov_bias` | left out of CI's `tasks: all` self-check and of the headline you report (`dokimi repo run` still takes them): they were 6/6 in both arms in the pilot. Check one by hand with `dokimi repo tasks check --task <id>` |
+| `retired` | `fix_avx2_dispatch`, `fix_finiteness_mut`, `fix_df_fraction_gt1`, `feat_xparam_cov_bias`, `review_replay_pr3718` | left out of CI's `tasks: all` self-check and of the headline you report (`dokimi repo run` still takes them): they were 6/6 in both arms in the pilot. Check one by hand with `dokimi repo tasks check --task <id>` |
 
 `.github/workflows/agent-evals.yml` reads the tiers with jq: its `plan` job passes the retired tasks as `exclude-tasks`
 and the smoke set as `smoke-tasks`. The smoke set is every `smoke`-tier task plus one task
