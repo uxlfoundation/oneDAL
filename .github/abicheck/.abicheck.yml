@@ -21,10 +21,8 @@ bundle:
 scope:
   on_incomplete: block   # default warn: an incomplete member set must not pass
 profiles:
-  host:
+  castxml-gcc:
     compile: {frontend: castxml, binding: gcc, standard: c++17}
-  native-gcc:
-    compile: {frontend: gcc, binding: gcc, standard: c++17}
   native-clang:
     compile: {frontend: clang, binding: clang, standard: c++17}
   sycl:
@@ -38,12 +36,12 @@ release:
   bindings: {gcc: g++-13, clang: clang++-18, dpcpp: icpx}
   libraries:
     libonedal.so:
-      profiles: [host]
+      profiles: [native-clang]
       includes: [include]
       headers:
         - include/oneapi/dal.hpp
     libonedal_core.so:
-      profiles: [host]
+      profiles: [native-clang]
       includes: [include]
       headers:
         - include/daal.h
@@ -54,7 +52,7 @@ release:
         - include/daal.h
         - include/oneapi/dal.hpp
     libonedal_parameters.so:
-      profiles: [host]
+      profiles: [native-clang]
       includes: [include]
       headers: [include/oneapi/dal/detail/parameters/system_parameters.hpp]
     libonedal_parameters_dpc.so:
@@ -62,7 +60,7 @@ release:
       includes: [include]
       headers: [include/oneapi/dal/detail/parameters/system_parameters.hpp]
     libonedal_thread.so:
-      profiles: [host]
+      profiles: [native-clang]
       includes: [include]
       headers:
         - include/daal.h

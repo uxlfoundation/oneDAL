@@ -17,16 +17,17 @@
 
 # ABI gate
 
-`LinuxAbicheckScan` checks the six Linux AVX2 shared libraries built by `LinuxMakeDPCPP` against the public ABI and API of the release pinned in `ci.yml`. Binary and source breaks fail the job unless the PR carries the `API/ABI breaking change` label. The `abicheck-release-report` artifact contains Markdown and JSON reports.
+`LinuxAbicheckScan` checks the six Linux AVX2 shared libraries built by `LinuxMakeDPCPP`. Binary and source breaks fail the job unless the PR carries the `API/ABI breaking change` label. Each job uploads Markdown and JSON reports to `abicheck-<reference>-<host profile>-report`.
 
-The `main` job restores the SDK for the exact PR base SHA or builds it on a cache miss. It checks host headers with Clang 18 and SYCL headers with `icpx -fsycl` on both sides of the comparison, then uploads Markdown and JSON reports.
-
-Both workflows use `.github/abicheck/.abicheck.yml` with abicheck 0.9.0. Its `release.libraries` section selects headers and a compiler profile for each library.
-
-| Compiler profile | Libraries | Public header view |
+| Reference | CPU headers (four libraries) | SYCL headers (two libraries) |
 |---|---|---|
-| Host C++17 (CastXML with `g++-13`) | `onedal_core`, `onedal_thread`, `onedal`, `onedal_parameters` | DAAL and oneDAL CPU, including host `system_parameters` |
-| SYCL C++17 (`icpx -fsycl`, `ONEDAL_DATA_PARALLEL=1`) | `onedal_dpc`, `onedal_parameters_dpc` | `daal.h`, `oneapi/dal.hpp`, and the SYCL overloads of `system_parameters` |
+| Release, `castxml-gcc` | CastXML with GCC 13 | `icpx -fsycl` |
+| Release, `native-clang` | Clang 18 | `icpx -fsycl` |
+| `main`, `native-clang` | Clang 18 | `icpx -fsycl` |
+
+Each release asset captures the same SDK under the indicated client profile. The `main` job restores the SDK for the exact PR base SHA or builds it on a cache miss. Both sides of every comparison use the same profile. `client-config.py` selects the CPU profile in `.abicheck.yml`, which also maps DAAL and oneDAL public headers to libraries and sets `ONEDAL_DATA_PARALLEL=1` for SYCL.
+
+Native GCC extraction in abicheck 0.9.0 crashes while parsing `<istream>` with GCC 13. The release gate retains the generation 2 CastXML snapshot for the GCC client view until native extraction supports the public umbrella headers.
 
 The SYCL profile examines the host-facing API used by SYCL applications. Device binaries, other ISAs, and Windows are outside this Linux build.
 
@@ -37,16 +38,13 @@ build with the baseline build keyed by the parent commit; `libonedal_thread.so` 
 reference moves with `main`, so a break that landed earlier is invisible once `main` carries it on
 both sides. It never parses the headers.
 
-`LinuxAbicheckScan` (this gate) compares the public headers and the exported symbols of this PR's
-build against the published release baseline. Its reference is fixed, so a break stays reported until
-it is fixed or accepted in the policy file, and a header edit that silently drops a declaration is
-caught even when no exported symbol changes.
+`LinuxAbicheckScan` compares public headers and exported symbols. Its release comparisons keep reporting a break until it is fixed or accepted in the policy. Its `main` comparison isolates changes introduced by the PR, including header edits that drop declarations while preserving exported symbols.
 
 ## Rotate
 
 1. Update `release.libraries` or `profiles` when the shipped interfaces change. For changes to the scanner or capture configuration, increment the generation in the asset name in both workflows.
 2. Run `gh workflow run abicheck-baseline.yml -f baseline_tag=<tag>` to build that release and upload its compressed bundle facts. Publishing a GitHub release also triggers the workflow. Each asset name is immutable.
-3. Set `ABICHECK_BASELINE_TAG`, `ASSET`, and `ABICHECK_BASELINE_DIGEST` in `ci.yml` to the release, filename, and SHA-256 printed by the publisher. Remove obsolete policy rules after checking the comparison report.
+3. Update `ABICHECK_BASELINE_TAG` and both release matrix asset names in `ci.yml`, then put both SHA-256 lines from the publisher in `baselines.sha256`. Remove obsolete policy rules after checking the comparison report.
 
 ## Rules
 

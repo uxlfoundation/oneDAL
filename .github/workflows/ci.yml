@@ -313,7 +313,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {reference: release, host: host}
+          - {reference: release, host: castxml-gcc, asset: abicheck-baseline-linux-x86_64-icx-avx2-gen2.bundlefacts.zip}
+          - {reference: release, host: native-clang, asset: abicheck-baseline-linux-x86_64-icx-avx2-native-clang-gen3.bundlefacts.zip}
           - {reference: main, host: native-clang}
     needs: LinuxMakeDPCPP
     if: |
@@ -325,8 +326,7 @@ jobs:
       contents: read
     env:
       ABICHECK_BASELINE_TAG: 2026.0.0
-      ASSET: abicheck-baseline-linux-x86_64-icx-avx2-gen2.bundlefacts.zip
-      ABICHECK_BASELINE_DIGEST: 3366cc10d64502a2d724266978d7b920311a1e9c4f0027d216e312d525adb01c
+      ASSET: ${{ matrix.asset }}
     steps:
       - name: Checkout oneDAL
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -369,7 +369,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download "$ABICHECK_BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET"
-          echo "$ABICHECK_BASELINE_DIGEST  $ASSET" | sha256sum --check
+          sha256sum --check --ignore-missing .github/abicheck/baselines.sha256
       - name: Checkout the release compiler pin
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -384,28 +384,26 @@ jobs:
           compiler_bin="/opt/intel/oneapi/compiler/${version:?missing DPC++ version}/bin"
           "$compiler_bin/icpx" --version
           echo "$compiler_bin" >> "$GITHUB_PATH"
-      - name: Capture main with the selected client compiler
-        if: matrix.reference == 'main'
+      - name: Configure the client compiler
         env:
           HOST_PROFILE: ${{ matrix.host }}
-          MAIN_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           python3 -m venv "$RUNNER_TEMP/abi-env"
           source "$RUNNER_TEMP/abi-env/bin/activate"
           pip install abicheck==0.9.0
-          clang++-18 --version
-          python - <<'PYTHON'
-          import os
-          from pathlib import Path
-          import yaml
-
-          config = yaml.safe_load(Path('.github/abicheck/.abicheck.yml').read_text())
-          for library in config['release']['libraries'].values():
-              if library['profiles'] == ['host']:
-                  library['profiles'] = [os.environ['HOST_PROFILE']]
-          Path('main-client.yml').write_text(yaml.safe_dump(config))
-          PYTHON
-          abicheck dump __release_lnx_main/daal/latest --config main-client.yml --depth headers \
+          if [[ "$HOST_PROFILE" == castxml-gcc ]]; then
+            g++-13 --version
+          else
+            clang++-18 --version
+          fi
+          python .github/abicheck/client-config.py "$HOST_PROFILE" > client.yml
+      - name: Capture the main SDK
+        if: matrix.reference == 'main'
+        env:
+          MAIN_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          source "$RUNNER_TEMP/abi-env/bin/activate"
+          abicheck dump __release_lnx_main/daal/latest --config client.yml --depth headers \
             --label "$MAIN_SHA" --bundle-facts-out main.bundlefacts.zip
           echo 'ASSET=main.bundlefacts.zip' >> "$GITHUB_ENV"
       - name: Prepare report directory
@@ -424,7 +422,7 @@ jobs:
           mode: compare
           old-library: ${{ env.ASSET }}
           new-library: __release_lnx/daal/latest
-          build-config: ${{ matrix.reference == 'main' && 'main-client.yml' || '.github/abicheck/.abicheck.yml' }}
+          build-config: client.yml
           depth: headers
           new-label: ${{ github.sha }}
           fail-on-breaking: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
@@ -438,7 +436,7 @@ jobs:
         if: always() && steps.abicheck.outputs.report-path != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.reference == 'release' && 'abicheck-release-report' || format('abicheck-main-{0}-report', matrix.host) }}
+          name: abicheck-${{ matrix.reference }}-${{ matrix.host }}-report
           path: __abi_report/
           if-no-files-found: warn
 

@@ -31,13 +31,19 @@ permissions:
   contents: write   # gh release upload only
 
 env:
-  ASSET: abicheck-baseline-linux-x86_64-icx-avx2-gen2.bundlefacts.zip
   TAG: ${{ inputs.baseline_tag || github.event.release.tag_name }}
 
 jobs:
   PublishBaseline:
     # Forks may dispatch it to publish onto their own releases.
     if: github.repository == 'uxlfoundation/oneDAL' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [castxml-gcc, native-clang]
+    env:
+      HOST_PROFILE: ${{ matrix.host }}
+      ASSET: abicheck-baseline-linux-x86_64-icx-avx2-${{ matrix.host }}-gen3.bundlefacts.zip
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -81,7 +87,13 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/abi-env"
           source "$RUNNER_TEMP/abi-env/bin/activate"
           pip install abicheck==0.9.0
-          cfg=__abicheck_cfg/.github/abicheck/.abicheck.yml
+          if [[ "$HOST_PROFILE" == castxml-gcc ]]; then
+            g++-13 --version
+          else
+            clang++-18 --version
+          fi
+          cfg="$RUNNER_TEMP/client.yml"
+          python __abicheck_cfg/.github/abicheck/client-config.py "$HOST_PROFILE" > "$cfg"
           abicheck dump __release_lnx/daal/latest --config "$cfg" --depth headers \
             --label "$TAG" --bundle-facts-out "$ASSET"
           python - "$cfg" "$ASSET" <<'PYTHON'
