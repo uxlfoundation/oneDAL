@@ -1525,7 +1525,7 @@ TEMPLATE_LIST_TEST_M(svm_batch_test,
     // 32 row blocks and enough support vectors that the RBF kernel goes parallel on non-Intel CPUs.
     constexpr std::int64_t row_count = 4096;
     constexpr std::int64_t sv_count = 1024;
-    constexpr std::int64_t column_count = 58;
+    constexpr std::int64_t column_count = 8;
 
     const auto id = this->get_homogen_table_id();
     const table x = te::dataframe_builder{ row_count, column_count }
@@ -1550,7 +1550,7 @@ TEMPLATE_LIST_TEST_M(svm_batch_test,
     const auto desc = desc_t{ kernel_t{}.set_sigma(1.0) };
 
     const auto reference = this->infer(desc, model, x).get_decision_function();
-    for (std::int64_t r = 0; r < 10; ++r) {
+    for (std::int64_t r = 0; r < 50; ++r) {
         INFO("repeat " << r);
         this->check_table_match(reference, this->infer(desc, model, x).get_decision_function());
     }
