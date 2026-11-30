@@ -395,9 +395,6 @@ DF_BATCH_CLS_TEST("df cls probabilities stay valid when constant features are sk
         GENERATE_COPY(splitter_mode::best, splitter_mode::random);
     INFO("splitter mode = " +
          std::string(splitter_mode_val == splitter_mode::best ? "best" : "random"));
-    // TODO: remove once the GPU random splitter reads all rows of a node, not only the first
-    // work-group of them.
-    SKIP_IF(this->is_gpu() && splitter_mode_val == splitter_mode::random);
 
     std::mt19937 gen(777);
     std::uniform_real_distribution<double> uniform(0.0, 1.0);
