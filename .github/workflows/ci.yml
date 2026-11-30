@@ -344,8 +344,8 @@ jobs:
         with:
           key: __release_lnx-${{ github.event.pull_request.base.sha }}
           path: ./__release_lnx_main
-      - name: Checkout main on a cache miss
-        if: matrix.reference == 'main' && steps.main-sdk.outputs.cache-hit != 'true'
+      - name: Checkout main for its compiler pin and SDK build
+        if: matrix.reference == 'main'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -371,6 +371,7 @@ jobs:
           gh release download "$ABICHECK_BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET"
           sha256sum --check --ignore-missing .github/abicheck/baselines.sha256
       - name: Checkout the release compiler pin
+        if: matrix.reference == 'release'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.ABICHECK_BASELINE_TAG }}
@@ -378,9 +379,19 @@ jobs:
           sparse-checkout: .ci/env
           persist-credentials: false
       - name: Install the SYCL header compiler
+        env:
+          REFERENCE: ${{ matrix.reference }}
+          MAIN_CACHE_HIT: ${{ steps.main-sdk.outputs.cache-hit }}
         run: |
-          __abi_release/.ci/env/apt.sh dpcpp
-          version=$(sed -n 's/.*intel-oneapi-compiler-dpcpp-cpp=\([0-9]*\.[0-9]*\)\..*/\1/p' __abi_release/.ci/env/apt.sh | head -1)
+          if [[ "$REFERENCE" == release ]]; then
+            installer=__abi_release/.ci/env/apt.sh
+          else
+            installer=__abi_main/.ci/env/apt.sh
+          fi
+          if [[ "$REFERENCE" == release || "$MAIN_CACHE_HIT" == true ]]; then
+            "$installer" dpcpp
+          fi
+          version=$(sed -n 's/.*intel-oneapi-compiler-dpcpp-cpp=\([0-9]*\.[0-9]*\)\..*/\1/p' "$installer" | head -1)
           compiler_bin="/opt/intel/oneapi/compiler/${version:?missing DPC++ version}/bin"
           "$compiler_bin/icpx" --version
           echo "$compiler_bin" >> "$GITHUB_PATH"
