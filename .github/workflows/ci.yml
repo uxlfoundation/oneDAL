@@ -313,8 +313,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {reference: release, host: castxml-gcc, asset: abicheck-baseline-linux-x86_64-icx-avx2-gen2.bundlefacts.zip}
-          - {reference: release, host: native-clang, asset: abicheck-baseline-linux-x86_64-icx-avx2-native-clang-gen3.bundlefacts.zip}
+          - {reference: release, host: castxml-gcc}
+          - {reference: release, host: native-clang}
           - {reference: main, host: native-clang}
     needs: LinuxMakeDPCPP
     if: |
@@ -326,7 +326,8 @@ jobs:
       contents: read
     env:
       ABICHECK_BASELINE_TAG: 2026.0.0
-      ASSET: ${{ matrix.asset }}
+      RELEASE_BASELINE: abicheck-baseline-linux-x86_64-icx-avx2-gen4.zip
+      ASSET: ${{ matrix.host }}.bundlefacts.zip
     steps:
       - name: Checkout oneDAL
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -368,8 +369,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release download "$ABICHECK_BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET"
-          sha256sum --check --ignore-missing .github/abicheck/baselines.sha256
+          gh release download "$ABICHECK_BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$RELEASE_BASELINE"
+          sha256sum --check .github/abicheck/baselines.sha256
+          unzip "$RELEASE_BASELINE" "$ASSET"
       - name: Checkout the release compiler pin
         if: matrix.reference == 'release'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

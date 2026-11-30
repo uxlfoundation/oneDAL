@@ -25,7 +25,7 @@
 | Release, `native-clang` | Clang 18 | `icpx -fsycl` |
 | `main`, `native-clang` | Clang 18 | `icpx -fsycl` |
 
-Each release asset captures the same SDK under the indicated client profile. The `main` job restores the SDK for the exact PR base SHA or builds it on a cache miss. Both sides of every comparison use the same profile. `client-config.py` selects the CPU profile in `.abicheck.yml`, which also maps DAAL and oneDAL public headers to libraries and sets `ONEDAL_DATA_PARALLEL=1` for SYCL.
+Each release has one baseline archive containing `castxml-gcc.bundlefacts.zip` and `native-clang.bundlefacts.zip`. Both snapshots capture the same SDK. The `main` job restores the SDK for the exact PR base SHA or builds it on a cache miss. Both sides of every comparison use the same profile. `client-config.py` selects the CPU profile in `.abicheck.yml`, which also maps DAAL and oneDAL public headers to libraries and sets `ONEDAL_DATA_PARALLEL=1` for SYCL.
 
 Native GCC extraction in abicheck 0.9.0 crashes while parsing `<istream>` with GCC 13. The release gate retains the generation 2 CastXML snapshot for the GCC client view until native extraction supports the public umbrella headers.
 
@@ -44,7 +44,7 @@ both sides. It never parses the headers.
 
 1. Update `release.libraries` or `profiles` when the shipped interfaces change. For changes to the scanner or capture configuration, increment the generation in the asset name in both workflows.
 2. Run `gh workflow run abicheck-baseline.yml -f baseline_tag=<tag>` to build that release and upload its compressed bundle facts. Publishing a GitHub release also triggers the workflow. Each asset name is immutable.
-3. Update `ABICHECK_BASELINE_TAG` and both release matrix asset names in `ci.yml`, then put both SHA-256 lines from the publisher in `baselines.sha256`. Remove obsolete policy rules after checking the comparison report.
+3. Update `ABICHECK_BASELINE_TAG` and `RELEASE_BASELINE` in `ci.yml`, then put the archive SHA-256 line from the publisher in `baselines.sha256`. Remove obsolete policy rules after checking the comparison report.
 
 ## Rules
 
