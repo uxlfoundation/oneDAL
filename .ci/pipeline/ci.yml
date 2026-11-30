@@ -763,7 +763,7 @@ jobs:
   steps:
   - task: Cache@2
     inputs:
-      key: '"basekit" | "$(Agent.OS)" | "$(WINDOWS_BASEKIT_URL)" | "$(WINDOWS_DPCPP_COMPONENTS)"'
+      key: '"basekit" | "v2" | "$(Agent.OS)" | "$(WINDOWS_BASEKIT_URL)" | "$(WINDOWS_DPCPP_COMPONENTS)"'
       path: $(ONEAPI_DIR)
     displayName: 'Restore oneAPI Base Toolkit'
     continueOnError: true
@@ -941,7 +941,7 @@ jobs:
   steps:
   - task: Cache@2
     inputs:
-      key: '"basekit" | "$(Agent.OS)" | "$(WINDOWS_BASEKIT_URL)" | "$(WINDOWS_DPCPP_COMPONENTS)"'
+      key: '"basekit" | "v2" | "$(Agent.OS)" | "$(WINDOWS_BASEKIT_URL)" | "$(WINDOWS_DPCPP_COMPONENTS)"'
       path: $(ONEAPI_DIR)
     displayName: 'Restore oneAPI Base Toolkit'
     continueOnError: true
@@ -1055,7 +1055,7 @@ jobs:
   steps:
   - task: Cache@2
     inputs:
-      key: '"basekit" | "$(Agent.OS)" | "$(WINDOWS_BASEKIT_URL)" | "$(WINDOWS_DPCPP_COMPONENTS)"'
+      key: '"basekit" | "v2" | "$(Agent.OS)" | "$(WINDOWS_BASEKIT_URL)" | "$(WINDOWS_DPCPP_COMPONENTS)"'
       path: $(ONEAPI_DIR)
     displayName: 'Restore oneAPI Base Toolkit'
     continueOnError: true
@@ -1147,7 +1147,7 @@ jobs:
       path: $(Pipeline.Workspace)
   - task: Cache@2
     inputs:
-      key: '"basekit" | "$(Agent.OS)" | "$(WINDOWS_BASEKIT_URL)" | "$(WINDOWS_DPCPP_COMPONENTS)"'
+      key: '"basekit" | "v2" | "$(Agent.OS)" | "$(WINDOWS_BASEKIT_URL)" | "$(WINDOWS_DPCPP_COMPONENTS)"'
       path: $(ONEAPI_DIR)
     displayName: 'Restore oneAPI Base Toolkit'
     continueOnError: true

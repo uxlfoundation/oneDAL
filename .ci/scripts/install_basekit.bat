@@ -42,5 +42,8 @@ webimage_extracted\bootstrapper.exe -s --action install --components %COMPONENTS
 set installer_exit_code=%ERRORLEVEL%
 rd /s/q "webimage_extracted"
 if not "%installer_exit_code%"=="0" exit /b %installer_exit_code%
+rem The installer links components it did not install. 7-Zip rejects these dangling links on a
+rem Cache@2 restore, and a job that ends with issues saves no Bazel disk cache.
+for /f "delims=" %%L in ('dir /b /s /al "%DIRECTORY%\toolkit_linking_tool" 2^>nul') do if not exist "%%L\" rmdir "%%L" 2>nul
 >"%SOURCE_FILE%" echo %URL% %COMPONENTS%
 exit /b 0
