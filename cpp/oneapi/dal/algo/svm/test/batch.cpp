@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <random>
 #include <vector>
 
 #include "oneapi/dal/algo/svm/infer.hpp"
@@ -1465,6 +1466,53 @@ TEMPLATE_LIST_TEST_M(svm_batch_test,
             .set_biases(binary_model.get_biases())
             .set_n_support_per_class(homogen_table::wrap(counts.data(), 1, blobs_t::class_count));
     REQUIRE_THROWS_AS(this->infer(binary_desc, wide_counts, blobs.x_test()), unimplemented);
+}
+
+TEMPLATE_LIST_TEST_M(svm_batch_test,
+                     "svr rbf training is stable across repeated calls",
+                     "[svm][integration][batch]",
+                     svm_nightly_types) {
+    SKIP_IF(this->get_policy().is_gpu());
+    SKIP_IF(this->not_float64_friendly());
+
+    using float_t = std::tuple_element_t<0, TestType>;
+    using method_t = std::tuple_element_t<1, TestType>;
+    using kernel_t = rbf::descriptor<float_t, rbf::method::dense>;
+    using desc_t = svm::descriptor<float_t, method_t, svm::task::regression, kernel_t>;
+
+    // Large enough that a thread waiting in MKL gemm inside the RBF kernel picks up another block.
+    constexpr std::int64_t row_count = 5000;
+    constexpr std::int64_t column_count = 58;
+
+    std::mt19937 rng(123);
+    std::normal_distribution<float_t> normal;
+    std::uniform_real_distribution<float_t> uniform(0, 100);
+    std::vector<float_t> w(column_count), x(row_count * column_count), y(row_count, 0);
+    for (auto& v : w) {
+        v = uniform(rng);
+    }
+    for (std::int64_t i = 0; i < row_count; ++i) {
+        for (std::int64_t j = 0; j < column_count; ++j) {
+            x[i * column_count + j] = normal(rng);
+            y[i] += x[i * column_count + j] * w[j];
+        }
+    }
+    const auto x_table = homogen_table::wrap(x.data(), row_count, column_count);
+    const auto y_table = homogen_table::wrap(y.data(), row_count, 1);
+
+    const auto desc = desc_t{ kernel_t{}.set_sigma(std::sqrt(500.0)) }
+                          .set_c(50.0)
+                          .set_epsilon(0.1)
+                          .set_accuracy_threshold(0.01);
+
+    const auto reference = this->train(desc, x_table, y_table);
+    for (std::int64_t r = 0; r < 2; ++r) {
+        INFO("repeat " << r);
+        const auto result = this->train(desc, x_table, y_table);
+        REQUIRE(result.get_support_vector_count() == reference.get_support_vector_count());
+        this->check_table_match(reference.get_model().get_coeffs(),
+                                result.get_model().get_coeffs());
+    }
 }
 
 TEMPLATE_LIST_TEST_M(svm_batch_test,
