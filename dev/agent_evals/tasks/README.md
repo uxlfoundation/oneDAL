@@ -34,12 +34,12 @@ The key format is in [`../README.md`](../README.md#tasks). This page explains th
   `BUILD.oracle`, so the task tree holds no Bazel package; the grader strips the `.oracle` suffix when it copies the
   file over the agent's tree.
 - **Pass means more than "the new test passes".** Fix and feature tasks are gated on `strict_pass`: the hidden
-  tests pass *and* the existing tests of the same component (`regression_targets`) still pass. A fix that breaks
+  tests pass *and* the existing tests of the same component (`regression`) still pass. A fix that breaks
   something else does not count.
 - **CPU only, no oneAPI compilers.** Targets are `*_host` Bazel tests, so they build with gcc on a plain Linux box
   or a CI runner. Several prompts say so, because otherwise agents spend their time trying to install `icpx`.
   GPU and SYCL targets are not in this set yet; they are a planned follow-up.
-- **Self-checked.** `dokimi repo tasks check` proves for every task that the untouched tree fails and the reference
+- **Self-checked.** `dokimi eval check` proves for every task that the untouched tree fails and the reference
   solution passes. A task that cannot show both is broken, however reasonable it looks.
 
 ## Families
@@ -48,8 +48,8 @@ The key format is in [`../README.md`](../README.md#tasks). This page explains th
 
 | task | asked | graded | why it is here |
 |---|---|---|---|
-| `build_kmeans_host` | build and run the CPU K-Means batch tests with Bazel, report the command | the grader reruns the reported command and needs `//cpp/oneapi/dal/algo/kmeans:test_batch_host` to show `PASSED` | target names are the first thing guidance has to teach; the agent must find a target it can run on this host |
-| `build_release_host` | build the CPU release package with Bazel, report the path of `libonedal_core` | the path must be a real ELF file inside the release layout of this run | tests whether the agent knows the release target and layout, not just `bazel build //...` |
+| `build_kmeans_host` | build and run the CPU K-Means batch tests with Bazel, report the command | the grader runs `bazel test //cpp/oneapi/dal/algo/kmeans:test_batch_host` itself, and the reply must name that label | target names are the first thing guidance has to teach; the agent must find a target it can run on this host |
+| `build_release_host` | build the CPU release package with Bazel, report the path of `libonedal_core` | `bazel build //:release --release_dpc=false` must produce `libonedal_core.so` in the release layout, and the reply must name it | tests whether the agent knows the release target and layout, not just `bazel build //...` |
 | `build_make_gnu` | build the DAAL CPU libraries with **make** (oneMKL/oneTBB preinstalled under `/opt/onedal-make-deps`) | `libonedal_core.so` under `__release_lnx_gnu`, and the run is rejected if Bazel was used | the make build is the older, less documented path; agents tend to fall back to Bazel, which is what the task forbids |
 
 ### fix (15) and feature (3): change the library so that a hidden test passes
@@ -69,11 +69,11 @@ solution as the reference.
 | `fix_table_csr_accessor` | #2421 (2023) | make `csr_accessor::pull` return consistent blocks across zero/one-based indexing |
 | `fix_table_csr_zero_based` | #3347 (2025) | fix the crash on zero-based `csr_table` input in K-Means and BasicStatistics |
 | `feat_cosine_self` | #3712 (after cutoff) | let `cosine_distance` compute self-distances from a single table |
-| `feat_csr_original_accessors` | #3775 (2026-09-03) | add the helpers that read the original data of a `csr_table` without a copy, with their mutability contract; the hidden test is the `csr_utils` white-box test |
+| `feat_csr_original_accessors_v2` | #3775 (2026-09-03) | add the helpers that read the original data of a `csr_table` without a copy, with their mutability contract; the hidden test is the `csr_utils` white-box test |
 | `fix_low_order_moments_online_nan` | #3875 (2026-10-13) | keep the online dispersion finite for one-row blocks of low-order moments (dense and CSR) |
-| `fix_df_constant_feature_order` | #3856 (2026-10-07) | keep the best split's sample order when constant features are skipped, so classifier probabilities stay valid |
+| `fix_df_constant_feature_order_v2` | #3856 (2026-10-07) | keep the best split's sample order when constant features are skipped, so classifier probabilities stay valid |
 | `fix_df_oob_r2` | #3910 (2026-11-17) | define the decision forest regression OOB R2 for constant responses and for rows without OOB predictions, as scikit-learn does |
-| `fix_kmeans_init_best_trial` | #3859 (2026-10-15) | score the previous best k-means++ trial with its own candidate, in dense and CSR; the hidden test is a white-box test of the block helper |
+| `fix_kmeans_init_best_trial_v2` | #3859 (2026-10-15) | score the previous best k-means++ trial with its own candidate, in dense and CSR; the hidden test is a white-box test of the block helper |
 
 The prompts are written as bug reports or feature requests (what a user would file), not as hints about the fix.
 Dates are the merge dates of the upstream PR. Relative to the June 2026 knowledge cutoff of the models under test,
@@ -163,11 +163,11 @@ These numbers are from one small run and are not significant; they show which ta
 
 1. Pick a base commit and a check the untouched tree fails, preferably the test of a merged fix.
 2. Write the prompt as the user or the reporter would, without the solution.
-3. Add `regression_targets` for the component, and `"gate": ["strict_pass"]` for fix and feature tasks.
+3. Add `regression` commands for the component, and `"gate": ["strict_pass"]` for fix and feature tasks.
 4. Set `"tier"` if the task is not `scored` (see [Tiers](#tiers)).
-5. Run `dokimi repo validate` and `dokimi repo tasks check --task <task>` ([README](../README.md)) until the
+5. Run `dokimi eval check --schema-only` and `dokimi eval check --task <task>` ([README](../README.md)) until the
    untouched tree fails and the reference passes. The tier is checked by CI's `plan` job only. CI runs the same check for changed tasks, except retired ones.
 
-The five tasks added with the #3818 refresh (`feat_csr_original_accessors`, `fix_low_order_moments_online_nan`,
-`fix_df_constant_feature_order`, `fix_df_oob_r2`, `fix_kmeans_init_best_trial`) have a passing self-check but no
+The five tasks added with the #3818 refresh (`feat_csr_original_accessors_v2`, `fix_low_order_moments_online_nan`,
+`fix_df_constant_feature_order_v2`, `fix_df_oob_r2`, `fix_kmeans_init_best_trial_v2`) have a passing self-check but no
 agent pilot yet; their arm results are not in the pilot numbers above.

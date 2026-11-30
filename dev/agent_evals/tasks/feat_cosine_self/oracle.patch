@@ -1,0 +1,120 @@
+diff --git a/cpp/oneapi/dal/algo/cosine_distance/backend/cpu/compute_kernel_dense.cpp b/cpp/oneapi/dal/algo/cosine_distance/backend/cpu/compute_kernel_dense.cpp
+index dcc17a4db..b51d74ff6 100644
+--- a/cpp/oneapi/dal/algo/cosine_distance/backend/cpu/compute_kernel_dense.cpp
++++ b/cpp/oneapi/dal/algo/cosine_distance/backend/cpu/compute_kernel_dense.cpp
+@@ -69,8 +69,37 @@ static result_t call_daal_kernel(const context_cpu& ctx,
+         dal::detail::homogen_table_builder{}.reset(arr_values, row_count_x, row_count_y).build());
+ }
+ 
++template <typename Float>
++static result_t call_daal_kernel(const context_cpu& ctx, const descriptor_t& desc, const table& x) {
++    const std::int64_t row_count_x = x.get_row_count();
++
++    dal::detail::check_mul_overflow(row_count_x, row_count_x);
++    auto arr_values = array<Float>::empty(row_count_x * row_count_x);
++
++    const auto daal_x = interop::convert_to_daal_table<Float>(x);
++    const auto daal_values =
++        interop::convert_to_daal_homogen_table(arr_values, row_count_x, row_count_x);
++
++    daal::algorithms::Parameter param;
++    const daal::data_management::NumericTable* daal_input_tables[1] = { daal_x.get() };
++    daal::data_management::NumericTable* daal_result_table[1] = { daal_values.get() };
++
++    interop::status_to_exception(interop::call_daal_kernel<Float, daal_cosine_t>(ctx,
++                                                                                 1,
++                                                                                 daal_input_tables,
++                                                                                 1,
++                                                                                 daal_result_table,
++                                                                                 &param));
++
++    return result_t().set_values(
++        dal::detail::homogen_table_builder{}.reset(arr_values, row_count_x, row_count_x).build());
++}
++
+ template <typename Float>
+ static result_t compute(const context_cpu& ctx, const descriptor_t& desc, const input_t& input) {
++    if (!input.get_y().has_data()) {
++        return call_daal_kernel<Float>(ctx, desc, input.get_x());
++    }
+     return call_daal_kernel<Float>(ctx, desc, input.get_x(), input.get_y());
+ }
+ 
+diff --git a/cpp/oneapi/dal/algo/cosine_distance/backend/gpu/compute_kernel_dense_dpc.cpp b/cpp/oneapi/dal/algo/cosine_distance/backend/gpu/compute_kernel_dense_dpc.cpp
+index 1e3d16d3d..33c299bfb 100644
+--- a/cpp/oneapi/dal/algo/cosine_distance/backend/gpu/compute_kernel_dense_dpc.cpp
++++ b/cpp/oneapi/dal/algo/cosine_distance/backend/gpu/compute_kernel_dense_dpc.cpp
+@@ -37,7 +37,7 @@ static result_t compute(const context_gpu& ctx, const descriptor_t& desc, const
+ 
+     auto& queue = ctx.get_queue();
+     const auto x = input.get_x();
+-    const auto y = input.get_y();
++    const auto y = input.get_y().has_data() ? input.get_y() : input.get_x();
+ 
+     const std::int64_t x_row_count = x.get_row_count();
+     const std::int64_t y_row_count = y.get_row_count();
+diff --git a/cpp/oneapi/dal/algo/cosine_distance/compute_types.cpp b/cpp/oneapi/dal/algo/cosine_distance/compute_types.cpp
+index 70a4acc92..6db304f5d 100644
+--- a/cpp/oneapi/dal/algo/cosine_distance/compute_types.cpp
++++ b/cpp/oneapi/dal/algo/cosine_distance/compute_types.cpp
+@@ -23,6 +23,7 @@ template <typename Task>
+ class detail::v1::compute_input_impl : public base {
+ public:
+     compute_input_impl(const table& x, const table& y) : x(x), y(y) {}
++    compute_input_impl(const table& x) : x(x) {}
+     table x;
+     table y;
+ };
+@@ -42,6 +43,9 @@ template <typename Task>
+ compute_input<Task>::compute_input(const table& x, const table& y)
+         : impl_(new compute_input_impl<Task>(x, y)) {}
+ 
++template <typename Task>
++compute_input<Task>::compute_input(const table& x) : impl_(new compute_input_impl<Task>(x)) {}
++
+ template <typename Task>
+ const table& compute_input<Task>::get_x() const {
+     return impl_->x;
+diff --git a/cpp/oneapi/dal/algo/cosine_distance/compute_types.hpp b/cpp/oneapi/dal/algo/cosine_distance/compute_types.hpp
+index cf681f055..4ae1004e5 100644
+--- a/cpp/oneapi/dal/algo/cosine_distance/compute_types.hpp
++++ b/cpp/oneapi/dal/algo/cosine_distance/compute_types.hpp
+@@ -48,6 +48,10 @@ public:
+     /// Creates a new instance of the class with the given :literal:`x` and :literal:`y`.
+     compute_input(const table& x, const table& y);
+ 
++    /// Creates a new instance of the class with the given :literal:`x` and a
++    /// default-constructed (empty) :literal:`y`.
++    compute_input(const table& x);
++
+     /// An $n \\times p$ table with the data x, where each row
+     /// stores one feature vector.
+     /// @remark default = table{}
+diff --git a/cpp/oneapi/dal/algo/cosine_distance/detail/compute_ops.hpp b/cpp/oneapi/dal/algo/cosine_distance/detail/compute_ops.hpp
+index 4b714b56a..9b4878257 100644
+--- a/cpp/oneapi/dal/algo/cosine_distance/detail/compute_ops.hpp
++++ b/cpp/oneapi/dal/algo/cosine_distance/detail/compute_ops.hpp
+@@ -52,10 +52,8 @@ struct compute_ops {
+         if (!input.get_x().has_data()) {
+             throw domain_error(msg::input_x_is_empty());
+         }
+-        if (!input.get_y().has_data()) {
+-            throw domain_error(msg::input_y_is_empty());
+-        }
+-        if (input.get_x().get_column_count() != input.get_y().get_column_count()) {
++        if (input.get_y().has_data() &&
++            input.get_x().get_column_count() != input.get_y().get_column_count()) {
+             throw invalid_argument(msg::input_x_cc_neq_y_cc());
+         }
+     }
+@@ -65,7 +63,9 @@ struct compute_ops {
+                               const result_t& result) const {
+         ONEDAL_ASSERT(result.get_values().has_data());
+         ONEDAL_ASSERT(input.get_x().get_row_count() == result.get_values().get_row_count());
+-        ONEDAL_ASSERT(input.get_y().get_row_count() == result.get_values().get_column_count());
++        if (input.get_y().has_data()) {
++            ONEDAL_ASSERT(input.get_y().get_row_count() == result.get_values().get_column_count());
++        }
+     }
+ 
+     template <typename Context>

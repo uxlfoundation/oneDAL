@@ -22,9 +22,7 @@ source: {url: https://github.com/uxlfoundation/oneDAL}
 eval_dir: dev/agent_evals
 
 guidance:
-  # .github/copilot-instructions.md exists at no task base (dokimi warns); kept so `none` still removes it
-  # if a later base adds one
-  globs: ["**/AGENTS.md", ".github/instructions/*.md", ".github/copilot-instructions.md"]
+  globs: ["**/AGENTS.md"]
   also_scan: ["CONTRIBUTING.md"]
 
 image:
@@ -37,12 +35,9 @@ image:
   env: {EVAL_BAZEL_OUTPUT_BASE: "{run_dir}/ob"}
   network: none
 
-# cwd is {run_dir}/workspace, where eval_dir has been deleted; {eval_dir} is the framework's read-only copy, and the
-# scripts find their tasks, graders and bin/ from __file__.
-entry_points:
-  grade:  "python3 {eval_dir}/run.py grade --contract {run_dir} --source {source_dir}"
-  oracle: "python3 {eval_dir}/run.py oracle --contract {run_dir} --source {source_dir}"
-
+# No entry points: every task grades with a dokimi built-in (dokimi:command, dokimi:mutation, dokimi:review_*).
+# dokimi needs the key present to run tasks; entry_points.grade is required only for a repository's own grader.
+entry_points: {}
 tasks: dev/agent_evals/tasks
 explore_tasks: null
 build_systems: [bazel, make, cmake]

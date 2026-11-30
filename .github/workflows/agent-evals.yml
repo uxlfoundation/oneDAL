@@ -57,7 +57,7 @@ jobs:
       retired: ${{ steps.sets.outputs.retired }}
       smoke: ${{ steps.sets.outputs.smoke }}
     steps:
-      # Full history: `bazel-versions --check` reads each task base's .bazelversion.
+      # Full history: the Bazel check below reads each task base's .bazelversion.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -66,7 +66,15 @@ jobs:
         id: sets
         run: |
           set -euo pipefail
-          python3 dev/agent_evals/run.py bazel-versions --check
+          # the Bazel versions the task bases pin must equal task-bazel-versions.txt (the eval image pre-fetches it)
+          for t in dev/agent_evals/tasks/*/task.json; do
+            sed -n 's/.*"base": "\([^"]*\)".*/\1/p' "$t"
+          done | sort -u | while read -r b; do
+            [ -n "$b" ] || continue
+            git show "$b:.bazelversion"
+          done | sort -uV > "${TMPDIR:-/tmp}/bazel-versions.now"
+          diff "${TMPDIR:-/tmp}/bazel-versions.now" dev/agent_evals/task-bazel-versions.txt
+          echo "bazel-versions: $(tr '\n' ' ' < "${TMPDIR:-/tmp}/bazel-versions.now")"
           # one row per task directory: id, tier (a missing key means scored), grader
           rows="$RUNNER_TEMP/task-rows.json"
           jq -c '{id: (input_filename | split("/")[-2]), tier: (.tier // "scored"), grader: (.grader // "")}' \
@@ -98,9 +106,9 @@ jobs:
       contents: read
     # intel/dokimi main; keep the two SHAs equal, and update them together with any change the new version needs in
     # repo-eval.yaml or the tasks
-    uses: intel/dokimi/.github/workflows/repo-eval.yml@09be35bf0a1e887ba7b146357b839052c830c3b9
+    uses: intel/dokimi/.github/workflows/repo-eval.yml@09be35bf0a1e887ba7b146357b839052c830c3b9 # TODO: bump to the intel/dokimi merge of the graders PR
     with:
-      dokimi-ref: 09be35bf0a1e887ba7b146357b839052c830c3b9
+      dokimi-ref: 09be35bf0a1e887ba7b146357b839052c830c3b9 # TODO: bump to the intel/dokimi merge of the graders PR
       manifest: dev/agent_evals/repo-eval.yaml
       tasks: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.tasks || 'all') || 'changed' }}
       # retired tasks are left out of `all` and of the smoke set; a task named by hand on workflow_dispatch is skipped too

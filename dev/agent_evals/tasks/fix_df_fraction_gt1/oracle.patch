@@ -1,0 +1,52 @@
+diff --git a/cpp/daal/include/algorithms/decision_forest/decision_forest_training_parameter.h b/cpp/daal/include/algorithms/decision_forest/decision_forest_training_parameter.h
+index 6c506aceb..e7128d79c 100644
+--- a/cpp/daal/include/algorithms/decision_forest/decision_forest_training_parameter.h
++++ b/cpp/daal/include/algorithms/decision_forest/decision_forest_training_parameter.h
+@@ -129,7 +129,7 @@ public:
+     Parameter();
+ 
+     size_t nTrees;                         /*!< Number of trees in the forest. Default is 10 */
+-    double observationsPerTreeFraction;    /*!< Fraction of observations used for a training of one tree, 0 to 1.
++    double observationsPerTreeFraction;    /*!< Fraction of observations used for a training of one tree, greater than 0.
+                                                   Default is 1 (sampling with replacement) */
+     size_t featuresPerNode;                /*!< Number of features tried as possible splits per node.
+                                                   If 0 then sqrt(p) for classification, p/3 for regression,
+diff --git a/cpp/oneapi/dal/algo/decision_forest/common.cpp b/cpp/oneapi/dal/algo/decision_forest/common.cpp
+index 40bbe8512..a9b0ee657 100644
+--- a/cpp/oneapi/dal/algo/decision_forest/common.cpp
++++ b/cpp/oneapi/dal/algo/decision_forest/common.cpp
+@@ -196,8 +196,7 @@ engine_type descriptor_base<Task>::get_engine_type() const {
+ 
+ template <typename Task>
+ void descriptor_base<Task>::set_observations_per_tree_fraction_impl(double value) {
+-    check_domain_cond((value > 0.0 && value <= 1.0),
+-                      "observations_per_tree_fraction should be > 0.0 and <= 1.0");
++    check_domain_cond((value > 0.0), "observations_per_tree_fraction should be > 0.0");
+     impl_->observations_per_tree_fraction = value;
+ }
+ 
+diff --git a/cpp/oneapi/dal/algo/decision_forest/common.hpp b/cpp/oneapi/dal/algo/decision_forest/common.hpp
+index 21d0487e5..90c229f34 100644
+--- a/cpp/oneapi/dal/algo/decision_forest/common.hpp
++++ b/cpp/oneapi/dal/algo/decision_forest/common.hpp
+@@ -355,7 +355,6 @@ public:
+ 
+     /// The fraction of observations per tree
+     /// @invariant :expr:`observations_per_tree_fraction > 0.0`
+-    /// @invariant :expr:`observations_per_tree_fraction <= 1.0`
+     /// @remark default = 1.0
+     double get_observations_per_tree_fraction() const {
+         return base_t::get_observations_per_tree_fraction();
+diff --git a/cpp/oneapi/dal/algo/decision_forest/test/spmd.cpp b/cpp/oneapi/dal/algo/decision_forest/test/spmd.cpp
+index 18f855e03..6f1682e8f 100644
+--- a/cpp/oneapi/dal/algo/decision_forest/test/spmd.cpp
++++ b/cpp/oneapi/dal/algo/decision_forest/test/spmd.cpp
+@@ -362,7 +362,7 @@ DF_SPMD_CLS_TEST_NIGHTLY_EXT("df cls oob per observation flow") {
+     const auto error_metric_mode_val =
+         error_metric_mode::out_of_bag_error | error_metric_mode::out_of_bag_error_per_observation;
+     const std::int64_t features_per_node_val = GENERATE_COPY(0, 4);
+-    const double observations_per_tree_fraction_val = GENERATE_COPY(1.0, 0.5);
++    const double observations_per_tree_fraction_val = GENERATE_COPY(1.0, 0.5, 1.2);
+ 
+     auto desc = this->get_default_descriptor();
+ 
