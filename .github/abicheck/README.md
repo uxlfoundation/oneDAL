@@ -17,9 +17,16 @@
 
 # ABI gate
 
-`ci.yml` job `LinuxAbicheckScan` compares the public headers and exports of the six shipped
-libraries (header depth, clang AST) with the baseline release named by `ABICHECK_BASELINE_TAG` in `ci.yml`. A binary or source break fails
-the job; the `API/ABI breaking change` label lifts that. The abicheck pin lives in both workflows. Config: `targets.json` (libraries and public headers, read by both workflows), `.abicheck.yml` (auto-discovered), `policy.yaml` (`policy:` input; a reclassify file has no config key).
+`LinuxAbicheckScan` checks the six Linux AVX2 shared libraries built by `LinuxMakeDPCPP` against the public ABI and API of the release pinned in `ci.yml`. Binary and source breaks fail the job unless the PR carries the `API/ABI breaking change` label. The `abicheck-release-report` artifact contains Markdown and JSON reports.
+
+Both workflows pass `.github/abicheck/.abicheck.yml` explicitly to abicheck 0.9.0. Its `release.libraries` section selects headers and a compiler profile for each library.
+
+| Compiler profile | Libraries | Public header view |
+|---|---|---|
+| Host C++17 (CastXML with `g++-13`) | `onedal_core`, `onedal_thread`, `onedal`, `onedal_parameters` | DAAL and oneDAL CPU, including host `system_parameters` |
+| SYCL C++17 (`icpx -fsycl`, `ONEDAL_DATA_PARALLEL=1`) | `onedal_dpc`, `onedal_parameters_dpc` | `daal.h`, `oneapi/dal.hpp`, and the SYCL overloads of `system_parameters` |
+
+The SYCL profile examines the host-facing API used by SYCL applications. Device binaries, other ISAs, and Windows are outside this Linux build.
 
 ## How it differs from the libabigail check
 
@@ -33,17 +40,11 @@ build against the published release baseline. Its reference is fixed, so a break
 it is fixed or accepted in the policy file, and a header edit that silently drops a declaration is
 caught even when no exported symbol changes.
 
-Neither check covers ISAs other than the one built here (`avx2`), or Windows.
-
 ## Rotate
 
-* **Publish:** `gh workflow run abicheck-baseline.yml -f baseline_tag=<tag>` (or on `release: published`) uploads the set to that tag's GitHub release.
-  Assets are never overwritten; to republish, bump the generation.
-* **New tag:** one PR sets `ABICHECK_BASELINE_TAG` and `ABICHECK_BASELINE_DIGEST` in `ci.yml`
-  (digest from the publish summary); delete rules `unused_rules: warn` reports.
-* **Dump change** (abicheck, pin, toolchain or flags): bump `ABICHECK_BASELINE_GENERATION` in both
-  workflows, publish, then move `ci.yml` to the new digest.
-* **New library or public header:** edit `targets.json` only; it changes the dump, so bump the generation as above.
+1. Update `release.libraries` or `profiles` when the shipped interfaces change. For changes to the scanner or capture configuration, increment the generation in the asset name in both workflows.
+2. Run `gh workflow run abicheck-baseline.yml -f baseline_tag=<tag>` to build that release and upload its compressed bundle facts. Publishing a GitHub release also triggers the workflow. Each asset name is immutable.
+3. Set `ABICHECK_BASELINE_TAG`, `ASSET`, and `ABICHECK_BASELINE_DIGEST` in `ci.yml` to the release, filename, and SHA-256 printed by the publisher. Remove obsolete policy rules after checking the comparison report.
 
 ## Rules
 
@@ -60,11 +61,4 @@ Three rules demote WEAK finding kinds to `risk`; three name `libonedal_thread` i
 
 * `symbol_pattern` is a full match; `'.*'` is required (abicheck refuses a weak-binding rule with no selector).
 * No `expires`: the rules retire when the baseline reaches 2026.1.0, and rotation deletes them.
-  The rules give exit 0 with 0 breaking on the six-library header compare (fork e2e).
 * No `require-complete`: the libraries ship no DWARF, so layout evidence is always partial.
-
-## Known gaps
-
-* **No PR delta comment.** The compare is against the release baseline, so a comment would re-report
-  everything merged since it; waits for abicheck's main-snapshot delta (abicheck/abicheck#1946).
-
