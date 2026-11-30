@@ -1510,4 +1510,50 @@ TEMPLATE_LIST_TEST_M(svm_batch_test,
     REQUIRE_THROWS_AS(this->infer(binary_desc, csr_sv_model, blobs.x_test()), unimplemented);
 }
 
+TEMPLATE_LIST_TEST_M(svm_batch_test,
+                     "svm rbf inference is stable across repeated calls",
+                     "[svm][integration][batch][manual-model]",
+                     svm_nightly_types) {
+    SKIP_IF(this->get_policy().is_gpu());
+    SKIP_IF(this->not_float64_friendly());
+
+    using float_t = std::tuple_element_t<0, TestType>;
+    using method_t = std::tuple_element_t<1, TestType>;
+    using kernel_t = rbf::descriptor<float_t, rbf::method::dense>;
+    using desc_t = svm::descriptor<float_t, method_t, svm::task::classification, kernel_t>;
+
+    // 32 row blocks and enough support vectors that the RBF kernel goes parallel on non-Intel CPUs.
+    constexpr std::int64_t row_count = 4096;
+    constexpr std::int64_t sv_count = 1024;
+    constexpr std::int64_t column_count = 8;
+
+    const auto id = this->get_homogen_table_id();
+    const table x = te::dataframe_builder{ row_count, column_count }
+                        .fill_uniform(-1, 1, 7777)
+                        .build()
+                        .get_table(id);
+    const table sv = te::dataframe_builder{ sv_count, column_count }
+                         .fill_uniform(-1, 1, 8888)
+                         .build()
+                         .get_table(id);
+    const table coeffs =
+        te::dataframe_builder{ sv_count, 1 }.fill_uniform(-50, 50, 9999).build().get_table(id);
+    const table biases =
+        te::dataframe_builder{ 1, 1 }.fill_uniform(0, 1, 1111).build().get_table(id);
+
+    const auto model = svm::model<svm::task::classification>{}
+                           .set_support_vectors(sv)
+                           .set_coeffs(coeffs)
+                           .set_biases(biases)
+                           .set_first_class_response(0)
+                           .set_second_class_response(1);
+    const auto desc = desc_t{ kernel_t{}.set_sigma(1.0) };
+
+    const auto reference = this->infer(desc, model, x).get_decision_function();
+    for (std::int64_t r = 0; r < 50; ++r) {
+        INFO("repeat " << r);
+        this->check_table_match(reference, this->infer(desc, model, x).get_decision_function());
+    }
+}
+
 } // namespace oneapi::dal::svm::test
