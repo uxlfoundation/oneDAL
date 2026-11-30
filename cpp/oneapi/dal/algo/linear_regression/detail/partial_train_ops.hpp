@@ -118,6 +118,22 @@ struct partial_train_ops {
                     const Descriptor& desc,
                     const param_t& params,
                     const input_t& input) const {
+        check_preconditions(desc, input);
+        return run(ctx, desc, params, input);
+    }
+
+    template <typename Context>
+    auto operator()(const Context& ctx, const Descriptor& desc, const input_t& input) const {
+        const auto params = select_parameters(ctx, desc, input);
+        return run(ctx, desc, params, input);
+    }
+
+private:
+    template <typename Context>
+    auto run(const Context& ctx,
+             const Descriptor& desc,
+             const param_t& params,
+             const input_t& input) const {
         check_parameters_ranges(params, input);
         const auto result =
             partial_train_ops_dispatcher<Context, float_t, method_t, task_t>{}(ctx,
@@ -126,12 +142,6 @@ struct partial_train_ops {
                                                                                input);
         check_postconditions(desc, input, result);
         return result;
-    }
-
-    template <typename Context>
-    auto operator()(const Context& ctx, const Descriptor& desc, const input_t& input) const {
-        const auto params = select_parameters(ctx, desc, input);
-        return this->operator()(ctx, desc, params, input);
     }
 };
 

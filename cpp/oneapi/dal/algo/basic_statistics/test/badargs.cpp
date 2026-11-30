@@ -15,8 +15,10 @@
 *******************************************************************************/
 
 #include <array>
+#include <vector>
 
 #include "oneapi/dal/algo/basic_statistics/compute.hpp"
+#include "oneapi/dal/algo/basic_statistics/partial_compute.hpp"
 #include "oneapi/dal/table/row_accessor.hpp"
 
 #include "oneapi/dal/test/engine/common.hpp"
@@ -46,6 +48,24 @@ BS_BADARG_TEST("throws if data is empty") {
     const auto desc = this->get_descriptor();
 
     REQUIRE_THROWS_AS(this->compute(desc, homogen_table{}), domain_error);
+}
+
+// The partial statistics are updated in place, so a block with another column count used to
+// write out of them.
+BS_BADARG_TEST("throws if a partial block does not match the partial result") {
+    using Float = std::tuple_element_t<0, TestType>;
+    SKIP_IF((std::is_same_v<Float, double> && !this->get_policy().has_native_float64()));
+    constexpr std::int64_t row_count = 8;
+    const std::vector<Float> values(row_count * 4, Float(1));
+    const auto wide = homogen_table::wrap(values.data(), row_count, 4);
+    const auto narrow = homogen_table::wrap(values.data(), row_count, 3);
+
+    const auto desc =
+        this->get_descriptor().set_result_options(result_options::min | result_options::mean);
+    const auto partial = this->partial_compute(desc, partial_compute_result<>{}, wide);
+
+    REQUIRE_THROWS_AS(this->partial_compute(desc, partial, narrow), invalid_argument);
+    REQUIRE_NOTHROW(this->partial_compute(desc, partial, wide));
 }
 
 } // namespace oneapi::dal::basic_statistics::test

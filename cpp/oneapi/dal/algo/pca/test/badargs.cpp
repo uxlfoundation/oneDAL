@@ -15,8 +15,10 @@
 *******************************************************************************/
 
 #include <array>
+#include <vector>
 
 #include "oneapi/dal/algo/pca/infer.hpp"
+#include "oneapi/dal/algo/pca/partial_train.hpp"
 #include "oneapi/dal/algo/pca/train.hpp"
 #include "oneapi/dal/table/row_accessor.hpp"
 
@@ -108,6 +110,26 @@ PCA_BADARG_TEST("throws if infer data column count neq eigenvector columns") {
     const auto infer_data = this->get_infer_data(4, 4);
 
     REQUIRE_THROWS_AS(this->infer(pca_desc, model, infer_data), invalid_argument);
+}
+
+// The partial sums and cross-product are updated in place, so a block with another column count
+// used to write out of them.
+PCA_BADARG_TEST("throws if a partial block does not match the partial result") {
+    using Float = std::tuple_element_t<0, TestType>;
+    using Method = std::tuple_element_t<1, TestType>;
+    SKIP_IF((std::is_same_v<Float, double> && !this->get_policy().has_native_float64()));
+    SKIP_IF((this->get_policy().is_gpu() && std::is_same_v<Method, pca::method::svd>));
+    constexpr std::int64_t row_count = 8;
+    const std::vector<Float> values(row_count * 4, Float(1));
+    const auto wide = homogen_table::wrap(values.data(), row_count, 4);
+    const auto narrow = homogen_table::wrap(values.data(), row_count, 3);
+
+    const auto desc =
+        pca::descriptor<Float, Method>{}.set_component_count(2).set_deterministic(true);
+    const auto partial = this->partial_train(desc, partial_train_result<>{}, wide);
+
+    REQUIRE_THROWS_AS(this->partial_train(desc, partial, narrow), invalid_argument);
+    REQUIRE_NOTHROW(this->partial_train(desc, partial, wide));
 }
 
 } // namespace oneapi::dal::pca::test
