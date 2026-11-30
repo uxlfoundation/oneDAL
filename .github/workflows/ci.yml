@@ -402,10 +402,10 @@ jobs:
           source "$RUNNER_TEMP/abi-env/bin/activate"
           pip install abicheck==0.9.0
           clang++-18 --version
-          python .github/abicheck/client-config.py native-clang > client.yml
+          python .github/abicheck/client-config.py native-clang > native-clang.yml
           if [[ "$REFERENCE" == release ]]; then
             g++-13 --version
-            python .github/abicheck/client-config.py castxml-gcc > gcc.yml
+            python .github/abicheck/client-config.py castxml-gcc > castxml-gcc.yml
           fi
       - name: Capture the main SDK
         if: matrix.reference == 'main'
@@ -413,7 +413,7 @@ jobs:
           MAIN_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           source "$RUNNER_TEMP/abi-env/bin/activate"
-          abicheck dump __release_lnx_main/daal/latest --config client.yml --depth headers \
+          abicheck dump __release_lnx_main/daal/latest --config native-clang.yml --depth headers \
             --label "$MAIN_SHA" --bundle-facts-out main.bundlefacts.zip
           echo 'ASSET=main.bundlefacts.zip' >> "$GITHUB_ENV"
       - name: Prepare report directory
@@ -428,13 +428,14 @@ jobs:
             test -f "__release_lnx/daal/latest/lib/intel64/$library" || { echo "Missing $library"; exit 1; }
           done < baseline-libraries.txt
       - name: Compare the Clang client ABI
+        if: matrix.reference == 'main'
         id: clang
         uses: abicheck/abicheck@f4b5069eec4c8d4865d99f3d631644dc7be18db9 # v0.9.0
         with:
           mode: compare
           old-library: ${{ env.ASSET }}
           new-library: __release_lnx/daal/latest
-          build-config: client.yml
+          build-config: native-clang.yml
           depth: headers
           new-label: ${{ github.sha }}
           fail-on-breaking: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
@@ -444,28 +445,39 @@ jobs:
           output-file: __abi_report/native-clang.md
           extra-args: -o json=__abi_report/native-clang.json
           pr-comment: false
-      - name: Compare the GCC client ABI
-        # Both invocations share abicheck's content-keyed snapshot cache. The
-        # second comparison reuses the two SYCL members from the first.
-        if: ${{ !cancelled() && matrix.reference == 'release' && (steps.clang.outcome == 'success' || steps.clang.outcome == 'failure') }}
-        id: gcc
-        uses: abicheck/abicheck@f4b5069eec4c8d4865d99f3d631644dc7be18db9 # v0.9.0
-        with:
-          mode: compare
-          old-library: castxml-gcc.bundlefacts.zip
-          new-library: __release_lnx/daal/latest
-          build-config: gcc.yml
-          depth: headers
-          new-label: ${{ github.sha }}
-          fail-on-breaking: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
-          fail-on-api-break: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
-          policy: .github/abicheck/policy.yaml
-          dependency-source: none
-          output-file: __abi_report/castxml-gcc.md
-          extra-args: -o json=__abi_report/castxml-gcc.json
-          pr-comment: false
+      - name: Capture the release client snapshots
+        if: matrix.reference == 'release'
+        env:
+          ABICHECK_SNAPSHOT_CACHE_WRITE: 0
+        run: |
+          source "$RUNNER_TEMP/abi-env/bin/activate"
+          python .github/abicheck/capture-clients.py __release_lnx/daal/latest "$RUNNER_TEMP/abi-clients" "$GITHUB_SHA"
+      - name: Compare both release clients
+        if: matrix.reference == 'release'
+        id: release
+        env:
+          ALLOW_BREAKS: ${{ contains(github.event.pull_request.labels.*.name, 'API/ABI breaking change') }}
+        run: |
+          source "$RUNNER_TEMP/abi-env/bin/activate"
+          compare() {
+            local client=$1 rc=0
+            abicheck compare "$client.bundlefacts.zip" "$RUNNER_TEMP/abi-clients/candidate-$client" \
+              --config "$client.yml" --depth headers --policy .github/abicheck/policy.yaml \
+              -o "markdown=__abi_report/$client.md" -o "json=__abi_report/$client.json" || rc=$?
+            if [[ $ALLOW_BREAKS == true && ( $rc == 2 || $rc == 4 ) ]]; then return 0; fi
+            return "$rc"
+          }
+          compare native-clang & clang_pid=$!
+          compare castxml-gcc & gcc_pid=$!
+          status=0
+          wait "$clang_pid" || status=1
+          wait "$gcc_pid" || status=1
+          for report in __abi_report/*.json; do
+            [[ -f "$report" ]] && jq -r --arg client "$(basename "$report" .json)" '"- **\($client)** — \(.verdict)"' "$report" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$status"
       - name: Archive the full ABI report
-        if: ${{ !cancelled() && (steps.clang.outputs.report-path != '' || steps.gcc.outputs.report-path != '') }}
+        if: ${{ !cancelled() && (steps.clang.outputs.report-path != '' || steps.release.outcome == 'success' || steps.release.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: abicheck-${{ matrix.reference }}-report
