@@ -110,7 +110,12 @@ struct PostProcessing<lloydDense, algorithmFPType, cpu>
             algorithmFPType beta               = 0.0;
             DAAL_INT ldaty                     = nClusters;
 
-            BlasInst<algorithmFPType, cpu>::xxgemm(&transa, &transb, &_m, &_n, &_k, &alpha, inClusters, &lda, data, &ldy, &beta, x_clusters, &ldaty);
+            // threader_isolate keeps this thread from starting another block while it waits in MKL gemm;
+            // that block would get the same x_clusters from tlsTask and overwrite it.
+            daal::threader_isolate([&]() {
+                BlasInst<algorithmFPType, cpu>::xxgemm(&transa, &transb, &_m, &_n, &_k, &alpha, inClusters, &lda, data, &ldy, &beta, x_clusters,
+                                                       &ldaty);
+            });
 
             for (size_t i = 0; i < blockSize; i++)
             {

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <numeric>
 #include <random>
+#include <vector>
 
 #include "oneapi/dal/algo/kmeans/test/fixture.hpp"
 #include "oneapi/dal/table/csr_accessor.hpp"
@@ -158,6 +159,43 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
     SKIP_IF(this->not_float64_friendly());
     SKIP_IF(this->is_sparse_method());
     this->partial_centroids_stress_test();
+}
+
+TEMPLATE_LIST_TEST_M(kmeans_batch_test,
+                     "kmeans dense inference is stable across repeated calls",
+                     "[kmeans][batch]",
+                     kmeans_types) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->is_sparse_method());
+    SKIP_IF(this->get_policy().is_gpu());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    // Large enough that a thread waiting in MKL gemm inside the assignment step picks up another block.
+    constexpr std::int64_t row_count = 10000;
+    constexpr std::int64_t column_count = 200;
+    constexpr std::int64_t cluster_count = 512;
+
+    const auto id = this->get_homogen_table_id();
+    const table x = te::dataframe_builder{ row_count, column_count }
+                        .fill_normal(0, 1, 7777)
+                        .build()
+                        .get_table(this->get_policy(), id);
+    const table centroids = te::dataframe_builder{ cluster_count, column_count }
+                                .fill_normal(0, 1, 8888)
+                                .build()
+                                .get_table(this->get_policy(), id);
+    const auto model = kmeans::model<>{}.set_centroids(centroids);
+    const auto desc = this->get_descriptor(cluster_count);
+
+    const auto pull = [](const table& t) {
+        const auto ary = row_accessor<const Float>(t).pull();
+        return std::vector<Float>(ary.get_data(), ary.get_data() + ary.get_count());
+    };
+    const auto reference = pull(this->infer(desc, model, x).get_responses());
+    for (int r = 0; r < 5; ++r) {
+        CAPTURE(r);
+        REQUIRE(pull(this->infer(desc, model, x).get_responses()) == reference);
+    }
 }
 
 TEMPLATE_LIST_TEST_M(kmeans_batch_test,
