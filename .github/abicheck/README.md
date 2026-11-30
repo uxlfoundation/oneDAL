@@ -19,7 +19,9 @@
 
 `LinuxAbicheckScan` checks the six Linux AVX2 shared libraries built by `LinuxMakeDPCPP` against the public ABI and API of the release pinned in `ci.yml`. Binary and source breaks fail the job unless the PR carries the `API/ABI breaking change` label. The `abicheck-release-report` artifact contains Markdown and JSON reports.
 
-Both workflows pass `.github/abicheck/.abicheck.yml` explicitly to abicheck 0.9.0. Its `release.libraries` section selects headers and a compiler profile for each library.
+The two `main` jobs restore the SDK for the exact PR base SHA and capture it with the same compiler profiles used for the candidate. They select native GCC 13 and Clang 18 respectively for host C++ headers. Both use `icpx -fsycl` for SYCL headers. Each uploads its own Markdown and JSON report. On a cache miss, CI builds the SDK from that base commit.
+
+Both workflows use `.github/abicheck/.abicheck.yml` with abicheck 0.9.0. Its `release.libraries` section selects headers and a compiler profile for each library.
 
 | Compiler profile | Libraries | Public header view |
 |---|---|---|

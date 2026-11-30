@@ -308,13 +308,20 @@ jobs:
   # Blocking abicheck gate: six shipped libraries, public headers and exports, header depth.
   # Design, rules and rotation: .github/abicheck/README.md.
   LinuxAbicheckScan:
-    name: Abicheck (multilib)
+    name: Abicheck (${{ matrix.reference }}-${{ matrix.host }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {reference: release, host: host}
+          - {reference: main, host: native-gcc}
+          - {reference: main, host: native-clang}
     needs: LinuxMakeDPCPP
     if: |
       github.repository == 'uxlfoundation/oneDAL' &&
       github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     permissions:
       contents: read
     env:
@@ -331,20 +338,39 @@ jobs:
         with:
           name: __release_lnx
           path: ./__release_lnx
+      - name: Restore the main SDK used by the PR merge commit
+        id: main-sdk
+        if: matrix.reference == 'main'
+        uses: actions/cache/restore@v6
+        with:
+          key: __release_lnx-${{ github.event.pull_request.base.sha }}
+          path: ./__release_lnx_main
+      - name: Checkout main on a cache miss
+        if: matrix.reference == 'main' && steps.main-sdk.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: __abi_main
+          persist-credentials: false
+      - name: Build the missing main SDK
+        if: matrix.reference == 'main' && steps.main-sdk.outputs.cache-hit != 'true'
+        working-directory: __abi_main
+        run: |
+          .ci/env/apt.sh dpcpp
+          .ci/env/apt.sh mkl
+          source /opt/intel/oneapi/setvars.sh
+          for target in daal oneapi_c oneapi_dpc; do
+            .ci/scripts/build.sh --compiler icx --optimizations avx2 --target "$target" --jobs 20
+            rm -rf __work
+          done
+          mv __release_lnx ../__release_lnx_main
       - name: Download and verify the release baseline
+        if: matrix.reference == 'release'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p __abi_report
           gh release download "$ABICHECK_BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET"
           echo "$ABICHECK_BASELINE_DIGEST  $ASSET" | sha256sum --check
-      - name: Check that the release libraries are present
-        if: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
-        run: |
-          unzip -p "$ASSET" manifest.json | jq -r '.library_blobs | keys[]' > baseline-libraries.txt
-          while read -r library; do
-            test -f "__release_lnx/daal/latest/lib/intel64/$library" || { echo "Missing $library"; exit 1; }
-          done < baseline-libraries.txt
       - name: Checkout the release compiler pin
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -359,28 +385,66 @@ jobs:
           compiler_bin="/opt/intel/oneapi/compiler/${version:?missing DPC++ version}/bin"
           "$compiler_bin/icpx" --version
           echo "$compiler_bin" >> "$GITHUB_PATH"
-      - name: Check the public ABI against the released baseline
+      - name: Capture main with the selected client compiler
+        if: matrix.reference == 'main'
+        env:
+          HOST_PROFILE: ${{ matrix.host }}
+          MAIN_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/abi-env"
+          source "$RUNNER_TEMP/abi-env/bin/activate"
+          pip install abicheck==0.9.0
+          if [[ "$HOST_PROFILE" == native-gcc ]]; then
+            sudo apt-get install -y gcc-13-plugin-dev
+            python -m abicheck.extract.headers.gcc.build --compiler g++-13
+          else
+            clang++-18 --version
+          fi
+          python - <<'PYTHON'
+          import os
+          from pathlib import Path
+          import yaml
+
+          config = yaml.safe_load(Path('.github/abicheck/.abicheck.yml').read_text())
+          for library in config['release']['libraries'].values():
+              if library['profiles'] == ['host']:
+                  library['profiles'] = [os.environ['HOST_PROFILE']]
+          Path('main-client.yml').write_text(yaml.safe_dump(config))
+          PYTHON
+          abicheck dump __release_lnx_main/daal/latest --config main-client.yml --depth headers \
+            --label "$MAIN_SHA" --bundle-facts-out main.bundlefacts.zip
+          echo 'ASSET=main.bundlefacts.zip' >> "$GITHUB_ENV"
+      - name: Prepare report directory
+        run: mkdir -p __abi_report
+      - name: Check that the reference libraries are present
+        if: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
+        run: |
+          unzip -p "$ASSET" manifest.json | jq -r '.library_blobs | keys[]' > baseline-libraries.txt
+          while read -r library; do
+            test -f "__release_lnx/daal/latest/lib/intel64/$library" || { echo "Missing $library"; exit 1; }
+          done < baseline-libraries.txt
+      - name: Check the public ABI against the reference
         id: abicheck
         uses: abicheck/abicheck@f4b5069eec4c8d4865d99f3d631644dc7be18db9 # v0.9.0
         with:
           mode: compare
           old-library: ${{ env.ASSET }}
           new-library: __release_lnx/daal/latest
-          build-config: .github/abicheck/.abicheck.yml
+          build-config: ${{ matrix.reference == 'main' && 'main-client.yml' || '.github/abicheck/.abicheck.yml' }}
           depth: headers
           new-label: ${{ github.sha }}
           fail-on-breaking: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
           fail-on-api-break: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
           policy: .github/abicheck/policy.yaml
           dependency-source: none
-          output-file: __abi_report/release.md
-          extra-args: -o json=__abi_report/release.json
+          output-file: __abi_report/${{ matrix.reference }}.md
+          extra-args: -o json=__abi_report/${{ matrix.reference }}.json
           pr-comment: false
       - name: Archive the full ABI report
         if: always() && steps.abicheck.outputs.report-path != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: abicheck-release-report
+          name: ${{ matrix.reference == 'release' && 'abicheck-release-report' || format('abicheck-main-{0}-report', matrix.host) }}
           path: __abi_report/
           if-no-files-found: warn
 
