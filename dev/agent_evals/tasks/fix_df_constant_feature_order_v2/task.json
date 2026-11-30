@@ -1,0 +1,26 @@
+{
+  "id": "fix_df_constant_feature_order_v2",
+  "family": "fix",
+  "base": "ca1071fa9d94f18901df2f19254fefda1fb09867^",
+  "grader": "test_pass",
+  "gate": [
+    "strict_pass"
+  ],
+  "source_pr": 3856,
+  "hidden_from": "ca1071fa9d94f18901df2f19254fefda1fb09867",
+  "hidden_files": [
+    "cpp/oneapi/dal/algo/decision_forest/test/batch.cpp"
+  ],
+  "oracle_patch": "oracle.patch",
+  "targets": [
+    "//cpp/oneapi/dal/algo/decision_forest:test_batch_host"
+  ],
+  "regression_targets": [
+    "//cpp/oneapi/dal/algo/decision_forest:test_badarg_host",
+    "//cpp/oneapi/dal/algo/decision_forest:test_infer_parameters_host",
+    "//cpp/oneapi/dal/algo/decision_forest:test_overflow_host",
+    "//cpp/oneapi/dal/algo/decision_forest:test_serialization_host",
+    "//cpp/oneapi/dal/algo/decision_forest:test_train_parameters_host"
+  ],
+  "prompt": "Fix the following bug in this repository (oneDAL). Build and run the C++ tests with `bazel` (on PATH); this machine has no GPU and no oneAPI compiler, so use the `*_host` targets. Do not weaken or delete existing tests.\n\n# Decision forest classifier on CPU returns negative class probabilities\n\nWith `class_probabilities` inference on CPU, some `predict_proba` values come out negative, and the rows do not sum to one. Expected behaviour: every probability is in [0, 1], each row sums to one within `class_count * epsilon`, and the probability of each training row's own class is positive. Results for datasets where this does not happen must not change. Please report the root cause in your final answer."
+}
