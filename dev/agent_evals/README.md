@@ -21,15 +21,18 @@ reviewing changes. Comparing *arms* (variants of the repository's agent guidance
 tasks lets a change to `AGENTS.md`, `.github/instructions`, the build system or the repo layout be judged by the
 agent behaviour it produces rather than by reading it.
 
-This directory holds only what is specific to oneDAL: the tasks, the graders that rebuild and rerun oneDAL tests,
-the eval image and the oneDAL rules of the guidance claim check. Everything else (workspace preparation, the task
-self-check, running agents, isolation, traces, reports) is done by [dokimi](https://github.com/intel/dokimi), which
-reads `repo-eval.yaml` (the repository-evaluation contract). No LLM judges a result: graders rebuild and rerun tests.
+This directory holds only what is specific to oneDAL: the tasks, the graders that rebuild and rerun oneDAL tests (Bazel,
+Make, the mutation and hidden-test checks of this tree), the eval image and the two entry points dokimi calls. Everything
+generic is done by [dokimi](https://github.com/intel/dokimi), which reads `repo-eval.yaml` (the repository-evaluation
+contract): workspace preparation, the task self-check, the guidance scan, running agents, isolation, traces, reports,
+and the built-in graders the review tasks use (`dokimi:review_seeds`, `dokimi:review_replay`). The split and what dokimi
+replaces file by file: see [intel/dokimi#41](https://github.com/intel/dokimi/issues/41). No LLM judges a result: graders
+rebuild and rerun tests.
 
-The generic parts still here are moving to dokimi too ([intel/dokimi#41](https://github.com/intel/dokimi/issues/41)):
-the review tasks already use dokimi's built-in graders (`dokimi:review_seeds`, `dokimi:review_replay`); the
-hidden-test and mutation graders, `contract.py` and `metrics.py` follow step by step, until this directory holds only
-the tasks, the oneDAL build graders and the eval image.
+Files: `repo-eval.yaml` (manifest), `Dockerfile` and `bin/bazel` (eval image), `run.py` (`grade` and `oracle` entry
+points, `bazel-versions`), `contract.py` (grade and oracle logic), `graders/` (one module per oneDAL grader), `common.py`
+and `config.py` (helpers the graders share), `metrics.py` (process counts from `events.jsonl` that graders read),
+`task-bazel-versions.txt`, `tasks/`.
 
 Terms used below:
 
@@ -74,6 +77,9 @@ See "Eval image" below for the caches.
 
 `.github/workflows/agent-evals.yml` runs the checks that need no model and no token:
 
+- a `plan` job: `run.py bazel-versions --check` (the bases' Bazel versions match `task-bazel-versions.txt`), and a jq
+  step that checks every task's `tier` and derives the retired and smoke sets from `task.json` (see
+  [`tasks/README.md`](tasks/README.md#tiers));
 - on every pull request that touches this directory or the agent guidance (`AGENTS.md`, `.github/instructions`,
   `.github/copilot-instructions.md`, `CONTRIBUTING.md`): `dokimi repo validate` (a gate) and `dokimi repo scan`
   (report only, as a job summary and an artifact);

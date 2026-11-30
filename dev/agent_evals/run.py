@@ -19,12 +19,12 @@
 
   run.py grade   --contract <run_dir>... [--source DIR]   grade.json as repo_grade.v1
   run.py oracle  --contract <run_dir> [--source DIR]      apply the reference solution
-  run.py list    [--tier T ...] [--all] [--smoke]         task ids by tier (see tasks/README.md); --smoke: the CI set
-  run.py validate                                         every task.json has a known tier
   run.py bazel-versions [--check]                         Bazel versions the task bases pin; --check: vs task-bazel-versions.txt
 
 dokimi prepares workspaces, runs agents, self-checks the tasks (`dokimi repo tasks check`) and checks the guidance
-(`dokimi repo scan`, README.md), and calls these entry points in the eval image. Configuration is by environment variable, see config.py.
+(`dokimi repo scan`, README.md), and calls grade and oracle in the eval image. The task tiers (retired, smoke) and the
+tier check are read by the plan job of .github/workflows/agent-evals.yml. Configuration is by environment variable,
+see config.py.
 """
 import argparse
 import json
@@ -35,14 +35,11 @@ import config
 import contract
 from common import bazel
 
-# task.json "tier": smoke (environment floor, scored), scored (default when absent), hard (ceiling probe, reported
-# apart from the headline), retired (out of CI's self-check and the headline; dokimi repo run still takes them)
-TIERS = ("smoke", "scored", "hard", "retired")
 BAZEL_VERSIONS = config.H / "task-bazel-versions.txt"
 
 
 def load_tasks():
-    """One dict per task directory (id, tier, grader, base); exits on a task.json that cannot be read or has an unknown tier."""
+    """One dict per task directory (id, base); exits on a task.json that is not valid JSON."""
     out, bad = [], []
     for d in sorted(config.TASKS.iterdir()):
         f = d / "task.json"
@@ -53,31 +50,10 @@ def load_tasks():
         except json.JSONDecodeError as e:
             bad.append(f"{f}: not valid JSON: {e}")
             continue
-        tier = t.get("tier", "scored")
-        if tier not in TIERS:
-            bad.append(f"{f}: tier {tier!r} is not one of {', '.join(TIERS)}")
-        out.append({"id": d.name, "tier": tier, "grader": t.get("grader", ""), "base": t.get("base", "")})
+        out.append({"id": d.name, "base": t.get("base", "")})
     if bad:
         raise SystemExit("\n".join(bad))
     return out
-
-
-def task_tiers():
-    """(id, tier) for every task directory."""
-    return [(t["id"], t["tier"]) for t in load_tasks()]
-
-
-def smoke_tasks():
-    """The CI self-check set for a change outside the task directories: every smoke-tier task, plus one task for each
-    grader no smoke task covers (the non-retired task of that grader with the best tier, then id order)."""
-    rows = load_tasks()
-    chosen = [t["id"] for t in rows if t["tier"] == "smoke"]
-    covered = {t["grader"] for t in rows if t["tier"] == "smoke"}
-    rank = {"smoke": 0, "scored": 1, "hard": 2}
-    for g in sorted({t["grader"] for t in rows if t["tier"] != "retired"} - covered):
-        cands = sorted((rank[t["tier"]], t["id"]) for t in rows if t["grader"] == g and t["tier"] != "retired")
-        chosen.append(cands[0][1])
-    return sorted(set(chosen))
 
 
 def base_bazel_versions():
@@ -97,11 +73,6 @@ def base_bazel_versions():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("list")
-    p.add_argument("--tier", action="append", choices=TIERS, help="only this tier; repeatable")
-    p.add_argument("--all", action="store_true", help="with no --tier, include retired tasks too")
-    p.add_argument("--smoke", action="store_true", help="the CI self-check set (smoke_tasks)")
-    sub.add_parser("validate")
     p = sub.add_parser("bazel-versions")
     p.add_argument("--check", action="store_true", help=f"fail unless {BAZEL_VERSIONS.name} lists exactly these")
     p = sub.add_parser("grade")
@@ -114,19 +85,6 @@ def main():
     p.add_argument("--contract", action="store_true", required=True)
     p.add_argument("--source", type=Path, help="full-history oneDAL clone; overrides ONEDAL_EVAL_SRC")
     a = ap.parse_args()
-    if a.cmd == "list":
-        if a.smoke:
-            print("\n".join(smoke_tasks()))
-            return
-        for name, tier in task_tiers():
-            wanted = tier in a.tier if a.tier else (a.all or tier != "retired")
-            if not wanted:
-                continue
-            print(name)
-        return
-    if a.cmd == "validate":
-        print(f"{len(task_tiers())} tasks, tiers ok")
-        return
     if a.cmd == "bazel-versions":
         versions = base_bazel_versions()
         if not a.check:

@@ -45,8 +45,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The task sets come from the task.json tiers (run.py), not from a list here; the bazel versions must match the
-  # committed task-bazel-versions.txt that the eval image pre-fetches.
+  # The task sets come from the task.json tiers (jq below), not from a list here; the bazel versions must match the
+  # committed task-bazel-versions.txt that the eval image pre-fetches. dokimi reads no tier, so this job is the check.
   plan:
     name: eval sets
     runs-on: ubuntu-24.04
@@ -66,12 +66,29 @@ jobs:
         id: sets
         run: |
           set -euo pipefail
-          python3 dev/agent_evals/run.py validate
           python3 dev/agent_evals/run.py bazel-versions --check
-          echo "retired=$(python3 dev/agent_evals/run.py list --tier retired | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
-          echo "smoke=$(python3 dev/agent_evals/run.py list --smoke | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
-          echo "retired (not in tasks: all): $(python3 dev/agent_evals/run.py list --tier retired | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
-          echo "smoke (set for a harness change): $(python3 dev/agent_evals/run.py list --smoke | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
+          # one row per task directory: id, tier (a missing key means scored), grader
+          rows="$RUNNER_TEMP/task-rows.json"
+          jq -c '{id: (input_filename | split("/")[-2]), tier: (.tier // "scored"), grader: (.grader // "")}' \
+            dev/agent_evals/tasks/*/task.json | jq -s '.' > "$rows"
+          bad=$(jq -r '.[] | select(.tier | IN("smoke", "scored", "hard", "retired") | not)
+            | "\(.id): tier \(.tier | tojson) is not smoke, scored, hard or retired"' "$rows")
+          if [ -n "$bad" ]; then echo "$bad" >&2; exit 1; fi
+          # retired: left out of `all` and of the smoke set
+          retired=$(jq -r '[.[] | select(.tier == "retired") | .id] | sort | join(" ")' "$rows")
+          # smoke: every smoke-tier task, plus for each grader no smoke task covers its best non-retired task
+          # (smoke, then scored, then hard; then id order)
+          smoke=$(jq -r '. as $rows
+            | ([$rows[] | select(.tier == "smoke") | .grader] | unique) as $covered
+            | ([$rows[] | select(.tier != "retired") | .grader] | unique - $covered) as $open
+            | ([$rows[] | select(.tier == "smoke") | .id])
+              + [$open[] as $g | [$rows[] | select(.grader == $g and .tier != "retired")]
+                  | sort_by(({"smoke": 0, "scored": 1, "hard": 2}[.tier]), .id) | .[0].id]
+            | unique | join(" ")' "$rows")
+          echo "retired=$retired" >> "$GITHUB_OUTPUT"
+          echo "smoke=$smoke" >> "$GITHUB_OUTPUT"
+          echo "retired (not in tasks: all): $retired" >> "$GITHUB_STEP_SUMMARY"
+          echo "smoke (set for a harness change): $smoke" >> "$GITHUB_STEP_SUMMARY"
 
   repo-eval:
     name: dokimi

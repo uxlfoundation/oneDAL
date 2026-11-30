@@ -93,8 +93,9 @@ that cross the oneAPI → DAAL layers.
 
 ## Tiers
 
-Each task has a `tier` in its `task.json`; a missing key means `scored`. `python3 dev/agent_evals/run.py list [--tier T]`
-prints the task ids of a tier, and `run.py validate` checks that every `tier` is known.
+Each task has a `tier` in its `task.json`; a missing key means `scored`. dokimi ignores the key, so the `plan` job of
+`.github/workflows/agent-evals.yml` checks that every `tier` is one of the four below. To list one tier locally:
+`jq -r 'select((.tier // "scored") == "retired") | input_filename | split("/")[-2]' dev/agent_evals/tasks/*/task.json`.
 
 | tier | tasks | meaning |
 |---|---|---|
@@ -103,8 +104,8 @@ prints the task ids of a tier, and `run.py validate` checks that every `tier` is
 | `hard` | `fix_cel_thread_race`, `fix_df_extratrees_reg`, `test_add_minkowski` | ceiling probe for stronger models, reported apart from the headline |
 | `retired` | `fix_avx2_dispatch`, `fix_finiteness_mut`, `fix_df_fraction_gt1`, `feat_xparam_cov_bias` | left out of CI's `tasks: all` self-check and of the headline you report (`dokimi repo run` still takes them): they were 6/6 in both arms in the pilot. Check one by hand with `dokimi repo tasks check --task <id>` |
 
-`.github/workflows/agent-evals.yml` reads the tiers through `run.py`: its `plan` job passes `run.py list --tier retired`
-as `exclude-tasks`, and `run.py list --smoke` as `smoke-tasks`. The smoke set is every `smoke`-tier task plus one task
+`.github/workflows/agent-evals.yml` reads the tiers with jq: its `plan` job passes the retired tasks as `exclude-tasks`
+and the smoke set as `smoke-tasks`. The smoke set is every `smoke`-tier task plus one task
 for each grader no smoke task covers (the best non-retired task of that grader). `dokimi repo run` (agent scores)
 still takes every task directory, so the tiers only shape the CI self-check and the headline you choose to report.
 
@@ -163,9 +164,9 @@ These numbers are from one small run and are not significant; they show which ta
 1. Pick a base commit and a check the untouched tree fails, preferably the test of a merged fix.
 2. Write the prompt as the user or the reporter would, without the solution.
 3. Add `regression_targets` for the component, and `"gate": ["strict_pass"]` for fix and feature tasks.
-4. Set `"tier"` if the task is not `scored` (see [Tiers](#tiers)) and run `python3 dev/agent_evals/run.py validate`.
+4. Set `"tier"` if the task is not `scored` (see [Tiers](#tiers)).
 5. Run `dokimi repo validate` and `dokimi repo tasks check --task <task>` ([README](../README.md)) until the
-   untouched tree fails and the reference passes. CI runs the same check for changed tasks, except retired ones.
+   untouched tree fails and the reference passes. The tier is checked by CI's `plan` job only. CI runs the same check for changed tasks, except retired ones.
 
 The five tasks added with the #3818 refresh (`feat_csr_original_accessors`, `fix_low_order_moments_online_nan`,
 `fix_df_constant_feature_order`, `fix_df_oob_r2`, `fix_kmeans_init_best_trial`) have a passing self-check but no
