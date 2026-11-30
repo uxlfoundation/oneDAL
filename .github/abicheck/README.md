@@ -17,7 +17,7 @@
 
 # ABI gate
 
-`LinuxAbicheckScan` checks the six Linux AVX2 shared libraries built by `LinuxMakeDPCPP`. Binary and source breaks fail the job unless the PR carries the `API/ABI breaking change` label. Each job uploads Markdown and JSON reports to `abicheck-<reference>-<host profile>-report`.
+`LinuxAbicheckScan` checks the six Linux AVX2 shared libraries built by `LinuxMakeDPCPP`. Binary and source breaks fail the job unless the PR carries the `API/ABI breaking change` label. Each job uploads Markdown and JSON reports to `abicheck-<reference>-report`.
 
 | Reference | CPU headers (four libraries) | SYCL headers (two libraries) |
 |---|---|---|
@@ -25,7 +25,7 @@
 | Release, `native-clang` | Clang 18 | `icpx -fsycl` |
 | `main`, `native-clang` | Clang 18 | `icpx -fsycl` |
 
-Each release has one baseline archive containing `castxml-gcc.bundlefacts.zip` and `native-clang.bundlefacts.zip`. Both snapshots capture the same SDK. The `main` job restores the SDK for the exact PR base SHA or builds it on a cache miss. Both sides of every comparison use the same profile. `client-config.py` selects the CPU profile in `.abicheck.yml`, which also maps DAAL and oneDAL public headers to libraries and sets `ONEDAL_DATA_PARALLEL=1` for SYCL.
+Each release has one baseline archive containing `castxml-gcc.bundlefacts.zip` and `native-clang.bundlefacts.zip`. Both snapshots capture the same SDK. One release job runs both comparisons on the same runner so abicheck can reuse the SYCL snapshots from its extraction cache. Its artifact contains a separate report for each client profile. The `main` job restores the SDK for the exact PR base SHA or builds it on a cache miss. Both sides of every comparison use the same profile. `client-config.py` selects the CPU profile in `.abicheck.yml`, which also maps DAAL and oneDAL public headers to libraries and sets `ONEDAL_DATA_PARALLEL=1` for SYCL.
 
 Native GCC extraction in abicheck 0.9.0 crashes while parsing `<istream>` with GCC 13. The release gate retains the generation 2 CastXML snapshot for the GCC client view until native extraction supports the public umbrella headers.
 

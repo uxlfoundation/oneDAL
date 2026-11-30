@@ -308,14 +308,11 @@ jobs:
   # Blocking abicheck gate: six shipped libraries, public headers and exports, header depth.
   # Design, rules and rotation: .github/abicheck/README.md.
   LinuxAbicheckScan:
-    name: Abicheck (${{ matrix.reference }}-${{ matrix.host }})
+    name: Abicheck (${{ matrix.reference }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {reference: release, host: castxml-gcc}
-          - {reference: release, host: native-clang}
-          - {reference: main, host: native-clang}
+        reference: [release, main]
     needs: LinuxMakeDPCPP
     if: |
       github.repository == 'uxlfoundation/oneDAL' &&
@@ -327,7 +324,7 @@ jobs:
     env:
       ABICHECK_BASELINE_TAG: 2026.0.0
       RELEASE_BASELINE: abicheck-baseline-linux-x86_64-icx-avx2-gen4.zip
-      ASSET: ${{ matrix.host }}.bundlefacts.zip
+      ASSET: native-clang.bundlefacts.zip
     steps:
       - name: Checkout oneDAL
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -371,7 +368,7 @@ jobs:
         run: |
           gh release download "$ABICHECK_BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$RELEASE_BASELINE"
           sha256sum --check .github/abicheck/baselines.sha256
-          unzip "$RELEASE_BASELINE" "$ASSET"
+          unzip "$RELEASE_BASELINE" native-clang.bundlefacts.zip castxml-gcc.bundlefacts.zip
       - name: Checkout the release compiler pin
         if: matrix.reference == 'release'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -397,19 +394,19 @@ jobs:
           compiler_bin="/opt/intel/oneapi/compiler/${version:?missing DPC++ version}/bin"
           "$compiler_bin/icpx" --version
           echo "$compiler_bin" >> "$GITHUB_PATH"
-      - name: Configure the client compiler
+      - name: Configure the client compilers
         env:
-          HOST_PROFILE: ${{ matrix.host }}
+          REFERENCE: ${{ matrix.reference }}
         run: |
           python3 -m venv "$RUNNER_TEMP/abi-env"
           source "$RUNNER_TEMP/abi-env/bin/activate"
           pip install abicheck==0.9.0
-          if [[ "$HOST_PROFILE" == castxml-gcc ]]; then
+          clang++-18 --version
+          python .github/abicheck/client-config.py native-clang > client.yml
+          if [[ "$REFERENCE" == release ]]; then
             g++-13 --version
-          else
-            clang++-18 --version
+            python .github/abicheck/client-config.py castxml-gcc > gcc.yml
           fi
-          python .github/abicheck/client-config.py "$HOST_PROFILE" > client.yml
       - name: Capture the main SDK
         if: matrix.reference == 'main'
         env:
@@ -424,12 +421,14 @@ jobs:
       - name: Check that the reference libraries are present
         if: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
         run: |
-          unzip -p "$ASSET" manifest.json | jq -r '.library_blobs | keys[]' > baseline-libraries.txt
+          for baseline in *.bundlefacts.zip; do
+            unzip -p "$baseline" manifest.json | jq -r '.library_blobs | keys[]'
+          done > baseline-libraries.txt
           while read -r library; do
             test -f "__release_lnx/daal/latest/lib/intel64/$library" || { echo "Missing $library"; exit 1; }
           done < baseline-libraries.txt
-      - name: Check the public ABI against the reference
-        id: abicheck
+      - name: Compare the Clang client ABI
+        id: clang
         uses: abicheck/abicheck@f4b5069eec4c8d4865d99f3d631644dc7be18db9 # v0.9.0
         with:
           mode: compare
@@ -442,14 +441,34 @@ jobs:
           fail-on-api-break: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
           policy: .github/abicheck/policy.yaml
           dependency-source: none
-          output-file: __abi_report/${{ matrix.reference }}.md
-          extra-args: -o json=__abi_report/${{ matrix.reference }}.json
+          output-file: __abi_report/native-clang.md
+          extra-args: -o json=__abi_report/native-clang.json
+          pr-comment: false
+      - name: Compare the GCC client ABI
+        # Both invocations share abicheck's content-keyed snapshot cache. The
+        # second comparison reuses the two SYCL members from the first.
+        if: ${{ !cancelled() && matrix.reference == 'release' && (steps.clang.outcome == 'success' || steps.clang.outcome == 'failure') }}
+        id: gcc
+        uses: abicheck/abicheck@f4b5069eec4c8d4865d99f3d631644dc7be18db9 # v0.9.0
+        with:
+          mode: compare
+          old-library: castxml-gcc.bundlefacts.zip
+          new-library: __release_lnx/daal/latest
+          build-config: gcc.yml
+          depth: headers
+          new-label: ${{ github.sha }}
+          fail-on-breaking: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
+          fail-on-api-break: ${{ ! contains(toJson(github.event.pull_request.labels.*.name), '"API/ABI breaking change"') }}
+          policy: .github/abicheck/policy.yaml
+          dependency-source: none
+          output-file: __abi_report/castxml-gcc.md
+          extra-args: -o json=__abi_report/castxml-gcc.json
           pr-comment: false
       - name: Archive the full ABI report
-        if: always() && steps.abicheck.outputs.report-path != ''
+        if: ${{ !cancelled() && (steps.clang.outputs.report-path != '' || steps.gcc.outputs.report-path != '') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: abicheck-${{ matrix.reference }}-${{ matrix.host }}-report
+          name: abicheck-${{ matrix.reference }}-report
           path: __abi_report/
           if-no-files-found: warn
 
