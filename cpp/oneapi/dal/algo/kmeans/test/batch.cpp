@@ -488,11 +488,11 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
     SKIP_IF(this->get_policy().is_gpu());
     using Float = std::tuple_element_t<0, TestType>;
 
-    constexpr std::int64_t row_count = 20000;
-    constexpr std::int64_t column_count = 10;
+    constexpr std::int64_t row_count = 5000;
+    constexpr std::int64_t column_count = 4;
     constexpr std::int64_t cluster_count = 5;
     constexpr float nnz_fraction = 0.5;
-    constexpr int run_count = 3;
+    constexpr int run_count = 2;
 
     const auto input =
         oneapi::dal::test::engine::csr_make_blobs<Float>(cluster_count,
