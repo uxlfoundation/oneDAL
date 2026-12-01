@@ -56,19 +56,6 @@ inline sparse_operation_t sparseOperation(const char * trans)
     return (*trans == 'n' || *trans == 'N') ? SPARSE_OPERATION_NON_TRANSPOSE : SPARSE_OPERATION_TRANSPOSE;
 }
 
-/// Copies the upper triangle of the column-major `n x n` matrix `c` into its lower triangle.
-template <typename fpType>
-inline void symmetrizeFromUpper(const DAAL_INT n, fpType * c, const DAAL_INT ldc)
-{
-    for (DAAL_INT col = 0; col < n; col++)
-    {
-        for (DAAL_INT row = col + 1; row < n; row++)
-        {
-            c[row + col * ldc] = c[col + row * ldc];
-        }
-    }
-}
-
 template <typename fpType, CpuType cpu>
 struct MklSpBlas
 {};
@@ -119,7 +106,6 @@ struct MklSpBlas<double, cpu>
         }
         st = destroyHandle(csrA, st);
         mkl_set_num_threads_local(old_nthr);
-        if (st == SPARSE_STATUS_SUCCESS) symmetrizeFromUpper(*n, c, *ldc);
         return sparseStatus(st);
     }
 
@@ -206,7 +192,6 @@ struct MklSpBlas<float, cpu>
         }
         st = destroyHandle(csrA, st);
         mkl_set_num_threads_local(old_nthr);
-        if (st == SPARSE_STATUS_SUCCESS) symmetrizeFromUpper(*n, c, *ldc);
         return sparseStatus(st);
     }
 
