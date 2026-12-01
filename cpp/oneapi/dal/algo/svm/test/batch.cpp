@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <random>
 #include <vector>
 
 #include "oneapi/dal/algo/svm/infer.hpp"
@@ -1484,21 +1483,22 @@ TEMPLATE_LIST_TEST_M(svm_batch_test,
     constexpr std::int64_t row_count = 5000;
     constexpr std::int64_t column_count = 58;
 
-    std::mt19937 rng(123);
-    std::normal_distribution<float_t> normal;
-    std::uniform_real_distribution<float_t> uniform(0, 100);
-    std::vector<float_t> w(column_count), x(row_count * column_count), y(row_count, 0);
-    for (auto& v : w) {
-        v = uniform(rng);
-    }
+    const auto x_dataframe =
+        GENERATE_DATAFRAME(te::dataframe_builder{ row_count, column_count }.fill_normal(0, 1, 26));
+    const auto w_dataframe = GENERATE_DATAFRAME(
+        te::dataframe_builder{ std::int64_t(1), column_count }.fill_uniform(0, 100, 27));
+    const auto x_table = x_dataframe.get_table(this->get_homogen_table_id());
+    const auto x = row_accessor<const float_t>(x_table).pull({ 0, -1 });
+    const auto w = row_accessor<const float_t>(w_dataframe.get_table(this->get_homogen_table_id()))
+                       .pull({ 0, -1 });
+    auto y = array<float_t>::zeros(row_count);
+    float_t* y_ptr = y.get_mutable_data();
     for (std::int64_t i = 0; i < row_count; ++i) {
         for (std::int64_t j = 0; j < column_count; ++j) {
-            x[i * column_count + j] = normal(rng);
-            y[i] += x[i * column_count + j] * w[j];
+            y_ptr[i] += x[i * column_count + j] * w[j];
         }
     }
-    const auto x_table = homogen_table::wrap(x.data(), row_count, column_count);
-    const auto y_table = homogen_table::wrap(y.data(), row_count, 1);
+    const auto y_table = homogen_table::wrap(y, row_count, 1);
 
     const auto desc = desc_t{ kernel_t{}.set_sigma(std::sqrt(500.0)) }
                           .set_c(50.0)
