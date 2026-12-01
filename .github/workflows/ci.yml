@@ -413,6 +413,7 @@ jobs:
           MAIN_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           source "$RUNNER_TEMP/abi-env/bin/activate"
+          bash .github/abicheck/verify-installed-headers.sh __abi_main "$MAIN_SHA" __release_lnx_main/daal/latest
           abicheck dump __release_lnx_main/daal/latest --config native-clang.yml --depth headers \
             --label "$MAIN_SHA" --bundle-facts-out main.bundlefacts.zip
           echo 'ASSET=main.bundlefacts.zip' >> "$GITHUB_ENV"
@@ -427,6 +428,9 @@ jobs:
           while read -r library; do
             test -f "__release_lnx/daal/latest/lib/intel64/$library" || { echo "Missing $library"; exit 1; }
           done < baseline-libraries.txt
+      - name: Verify candidate DAAL headers before capture
+        if: matrix.reference == 'main'
+        run: bash .github/abicheck/verify-installed-headers.sh . "$GITHUB_SHA" __release_lnx/daal/latest
       - name: Compare the Clang client ABI
         if: matrix.reference == 'main'
         id: clang
