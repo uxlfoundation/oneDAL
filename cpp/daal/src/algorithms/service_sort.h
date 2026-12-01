@@ -44,7 +44,16 @@
 // translation units built for AVX2 or for AVX-512 with DQ and VL.
 #if defined(DAAL_USE_SIMD_SORT) && defined(__AVX2__) && (!defined(__AVX512F__) || (defined(__AVX512DQ__) && defined(__AVX512VL__)))
     #include <cstdint>
+    // MSVC rejects `and` in the library's #if (C4067) but still evaluates it as intended.
+    // Fixed upstream after v7.0: https://github.com/numpy/x86-simd-sort/pull/249
+    #if defined(_MSC_VER) && !defined(__clang__)
+        #pragma warning(push)
+        #pragma warning(disable : 4067)
+    #endif
     #include "x86simdsort-static-incl.h"
+    #if defined(_MSC_VER) && !defined(__clang__)
+        #pragma warning(pop)
+    #endif
     #define DAAL_SIMD_SORT_ENABLED
 #endif
 
