@@ -67,7 +67,7 @@ TEMPLATE_LIST_TEST_M(log_reg_batch_test,
     const std::int64_t column_count = this->X_test_.get_column_count();
 
     REQUIRE_THROWS_AS(this->infer(desc, this->X_test_, model<>{}), domain_error);
-    std::vector<typename TestFixture::float_t> values(2 * (column_count + 1), 0);
+    std::vector<typename log_reg_batch_test<TestType>::float_t> values(2 * (column_count + 1), 0);
     const auto narrow = homogen_table::wrap(values.data(), 1, column_count);
     REQUIRE_THROWS_AS(this->infer(desc, this->X_test_, model<>{}.set_packed_coefficients(narrow)),
                       invalid_argument);
