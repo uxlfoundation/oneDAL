@@ -15,6 +15,7 @@
 *******************************************************************************/
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 #include <random>
 #include <vector>
@@ -552,6 +553,42 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
         for (std::int64_t i = 0; i < baseline_centroids.get_count(); ++i) {
             REQUIRE(trial_centroids[i] == baseline_centroids[i]);
         }
+    }
+}
+
+// The GPU sums the centroids in local memory, which holds fewer columns than this.
+TEMPLATE_LIST_TEST_M(kmeans_batch_test,
+                     "KMeans sparse trains on data wider than the GPU local memory",
+                     "[kmeans][batch]",
+                     kmeans_types_csr) {
+    SKIP_IF(!this->is_sparse_method());
+    SKIP_IF(this->not_float64_friendly());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    constexpr std::int64_t cluster_count = 4;
+    constexpr std::int64_t row_count = 256;
+    constexpr std::int64_t column_count = 40000;
+    constexpr float nnz_fraction = 0.002;
+
+    auto input = oneapi::dal::test::engine::csr_make_blobs<Float>(cluster_count,
+                                                                  row_count,
+                                                                  column_count,
+                                                                  nnz_fraction,
+                                                                  sparse_indexing::one_based);
+    const auto data = input.get_data(this->get_policy());
+    const auto initial_centroids = input.get_initial_centroids();
+    const auto desc = this->get_descriptor(cluster_count, 5, 0.0);
+
+    const auto first = this->train(desc, data, initial_centroids);
+    const auto second = this->train(desc, data, initial_centroids);
+    const auto first_centroids =
+        row_accessor<const Float>(first.get_model().get_centroids()).pull({ 0, -1 });
+    const auto second_centroids =
+        row_accessor<const Float>(second.get_model().get_centroids()).pull({ 0, -1 });
+    REQUIRE(first_centroids.get_count() == cluster_count * column_count);
+    for (std::int64_t i = 0; i < first_centroids.get_count(); ++i) {
+        REQUIRE(std::isfinite(first_centroids[i]));
+        REQUIRE(first_centroids[i] == second_centroids[i]);
     }
 }
 

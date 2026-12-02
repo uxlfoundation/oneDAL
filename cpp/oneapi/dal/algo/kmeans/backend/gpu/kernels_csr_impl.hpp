@@ -270,25 +270,36 @@ sycl::event update_centroids(sycl::queue& q,
     ONEDAL_ASSERT(partition_count > 0);
     ONEDAL_ASSERT(partial_sums.get_count() == num_clusters * partition_count * column_count);
 
+    // Wide data is summed in column tiles so that one tile fits into local memory.
+    const std::int64_t tile_width = std::min<std::int64_t>(
+        column_count,
+        std::max<std::int64_t>(1, bk::device_local_mem_size(q) / (2 * sizeof(Float))));
+    const std::int64_t tile_count = (column_count + tile_width - 1) / tile_width;
     const auto col_block =
-        std::min<std::int64_t>(bk::device_max_wg_size(q), bk::down_pow2(column_count));
-    const auto range = bk::make_multiple_nd_range_3d({ num_clusters, partition_count, col_block },
-                                                     { 1, 1, col_block });
+        std::min<std::int64_t>(bk::device_max_wg_size(q), bk::down_pow2(tile_width));
+    ONEDAL_ASSERT_MUL_OVERFLOW(std::int64_t, partition_count, tile_count);
+    const auto range =
+        bk::make_multiple_nd_range_3d({ num_clusters, partition_count * tile_count, col_block },
+                                      { 1, 1, col_block });
 
-    // Each work-group sums the rows of one cluster in one partition into its own slot.
+    // Each work-group sums the rows of one cluster in one partition into its slot, one tile of
+    // columns at a time.
     auto partial_sums_event = q.submit([&](sycl::handler& cgh) {
         cgh.depends_on(deps);
-        local_accessor_rw_t<Float> local_sum(column_count, cgh);
+        local_accessor_rw_t<Float> local_sum(tile_width, cgh);
         cgh.parallel_for(range, [=](auto it) {
             const auto cluster_id = it.get_global_id(0);
-            const auto partition = static_cast<std::int64_t>(it.get_global_id(1));
+            const auto group_idx = static_cast<std::int64_t>(it.get_global_id(1));
+            const std::int64_t partition = group_idx / tile_count;
+            const std::int64_t col_begin = (group_idx % tile_count) * tile_width;
+            const std::int64_t tile_cols = std::min(tile_width, column_count - col_begin);
             const auto local_id = static_cast<std::int64_t>(it.get_local_id(2));
             if (counts_ptr[cluster_id] == 0) {
                 return;
             }
             auto local_sum_ptr =
                 local_sum.template get_multi_ptr<sycl::access::decorated::yes>().get_raw();
-            for (std::int64_t col_idx = local_id; col_idx < column_count; col_idx += col_block) {
+            for (std::int64_t col_idx = local_id; col_idx < tile_cols; col_idx += col_block) {
                 local_sum_ptr[col_idx] = 0;
             }
             sycl::group_barrier(it.get_group());
@@ -301,14 +312,18 @@ sycl::event update_centroids(sycl::queue& q,
                 const auto start = row_ofs_ptr[row_idx];
                 const auto end = row_ofs_ptr[row_idx + 1];
                 for (auto idx = start + local_id; idx < end; idx += col_block) {
-                    // Atomic only for duplicate column indices within a row.
-                    bk::atomic_local_add(local_sum_ptr + col_ind_ptr[idx], data_ptr[idx]);
+                    const std::int64_t col_idx = col_ind_ptr[idx] - col_begin;
+                    if (col_idx >= 0 && col_idx < tile_cols) {
+                        // Atomic only for duplicate column indices within a row.
+                        bk::atomic_local_add(local_sum_ptr + col_idx, data_ptr[idx]);
+                    }
                 }
                 // Rows are added one at a time, so every column sees them in row order.
                 sycl::group_barrier(it.get_group());
             }
-            auto slot_ptr = partial_ptr + (cluster_id * partition_count + partition) * column_count;
-            for (std::int64_t col_idx = local_id; col_idx < column_count; col_idx += col_block) {
+            auto slot_ptr =
+                partial_ptr + (cluster_id * partition_count + partition) * column_count + col_begin;
+            for (std::int64_t col_idx = local_id; col_idx < tile_cols; col_idx += col_block) {
                 slot_ptr[col_idx] = local_sum_ptr[col_idx];
             }
         });
