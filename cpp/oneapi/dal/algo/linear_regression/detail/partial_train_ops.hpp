@@ -36,6 +36,20 @@ struct partial_train_ops_dispatcher {
                                           const partial_train_input<Task>&) const;
 };
 
+/// Checks that the tables of a non-empty partial result have consistent sizes.
+///
+/// @param[in] partial  A partial result with `partial_xtx` set
+template <typename Task>
+inline void check_partial_result(const partial_train_result<Task>& partial) {
+    using msg = dal::detail::error_messages;
+    const auto& xtx = partial.get_partial_xtx();
+    const auto& xty = partial.get_partial_xty();
+    if (xtx.get_row_count() != xtx.get_column_count() || !xty.has_data() ||
+        xty.get_column_count() != xtx.get_column_count()) {
+        throw invalid_argument(msg::partial_result_is_inconsistent());
+    }
+}
+
 template <typename Descriptor>
 struct partial_train_ops {
     using float_t = typename Descriptor::float_t;
@@ -61,20 +75,16 @@ struct partial_train_ops {
             throw domain_error(msg::input_data_rc_neq_input_responses_rc());
         }
 
-        // The kernels add the block to the previous xtx and xty in place and trust their sizes.
-        const auto& prev_xtx = input.get_prev().get_partial_xtx();
-        const auto& prev_xty = input.get_prev().get_partial_xty();
-        const std::int64_t ext_feature_count =
-            data.get_column_count() + std::int64_t(params.get_compute_intercept());
-        if (prev_xtx.has_data() && (prev_xtx.get_row_count() != ext_feature_count ||
-                                    prev_xtx.get_column_count() != ext_feature_count)) {
-            throw invalid_argument(msg::input_data_cc_neq_partial_result_cc());
-        }
-        if (prev_xty.has_data()) {
-            if (prev_xty.get_column_count() != ext_feature_count) {
+        // The kernels add the block to a non-empty partial result in place and trust its sizes.
+        const auto& prev = input.get_prev();
+        if (prev.get_partial_xtx().has_data()) {
+            check_partial_result(prev);
+            const std::int64_t ext_feature_count =
+                data.get_column_count() + std::int64_t(params.get_compute_intercept());
+            if (prev.get_partial_xtx().get_column_count() != ext_feature_count) {
                 throw invalid_argument(msg::input_data_cc_neq_partial_result_cc());
             }
-            if (prev_xty.get_row_count() != responses.get_column_count()) {
+            if (prev.get_partial_xty().get_row_count() != responses.get_column_count()) {
                 throw invalid_argument(msg::input_responses_cc_neq_partial_result_cc());
             }
         }
@@ -83,17 +93,13 @@ struct partial_train_ops {
     void check_postconditions(const Descriptor& params,
                               const input_t& input,
                               const result_t& result) const {
-        using msg = dal::detail::error_messages;
-
-        const auto& partial_xtx = result.get_partial_xtx();
-        const auto& partial_xty = result.get_partial_xty();
-
-        if (!partial_xtx.has_data()) {
-            throw domain_error(msg::input_data_is_empty());
-        }
-        if (!partial_xty.has_data()) {
-            throw domain_error(msg::input_data_is_empty());
-        }
+        [[maybe_unused]] const std::int64_t ext_feature_count =
+            input.get_data().get_column_count() + std::int64_t(params.get_compute_intercept());
+        ONEDAL_ASSERT(result.get_partial_xtx().get_row_count() == ext_feature_count);
+        ONEDAL_ASSERT(result.get_partial_xtx().get_column_count() == ext_feature_count);
+        ONEDAL_ASSERT(result.get_partial_xty().get_row_count() ==
+                      input.get_responses().get_column_count());
+        ONEDAL_ASSERT(result.get_partial_xty().get_column_count() == ext_feature_count);
     }
 
     /// Check that the hyperparameters of the algorithm belong to the expected ranges
@@ -102,15 +108,6 @@ struct partial_train_ops {
         ONEDAL_ASSERT(params.get_cpu_macro_block() <= 0x10000l);
         ONEDAL_ASSERT(params.get_gpu_macro_block() > 0);
         ONEDAL_ASSERT(params.get_gpu_macro_block() <= 0x100000l);
-    }
-
-    template <typename Context>
-    auto select_parameters(const Context& ctx, const Descriptor& desc, const input_t& input) const {
-        check_preconditions(desc, input);
-        return partial_train_ops_dispatcher<Context, float_t, method_t, task_t>{}.select_parameters(
-            ctx,
-            desc,
-            input);
     }
 
     template <typename Context>
@@ -124,7 +121,10 @@ struct partial_train_ops {
 
     template <typename Context>
     auto operator()(const Context& ctx, const Descriptor& desc, const input_t& input) const {
-        const auto params = select_parameters(ctx, desc, input);
+        // The parameters are selected from the input sizes, so the input is checked first.
+        check_preconditions(desc, input);
+        const auto params = partial_train_ops_dispatcher<Context, float_t, method_t, task_t>{}
+                                .select_parameters(ctx, desc, input);
         return run(ctx, desc, params, input);
     }
 

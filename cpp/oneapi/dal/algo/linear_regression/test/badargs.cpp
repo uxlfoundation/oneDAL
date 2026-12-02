@@ -17,6 +17,8 @@
 #include <vector>
 
 #include "oneapi/dal/algo/linear_regression/partial_train.hpp"
+#include "oneapi/dal/algo/linear_regression/finalize_train.hpp"
+#include "oneapi/dal/algo/linear_regression/train.hpp"
 #include "oneapi/dal/table/homogen.hpp"
 
 #include "oneapi/dal/test/engine/common.hpp"
@@ -64,6 +66,31 @@ LR_BADARG_TEST("throws if a partial block does not match the partial result") {
     REQUIRE_THROWS_AS(this->partial_train_with_parameters(params, desc, partial, x2, y2),
                       invalid_argument);
     REQUIRE_NOTHROW(this->partial_train_with_parameters(params, desc, partial, x3, y2));
+}
+
+LR_BADARG_TEST("throws if the partial result is empty or inconsistent") {
+    using Float = std::tuple_element_t<0, TestType>;
+    using Method = std::tuple_element_t<1, TestType>;
+    using Task = std::tuple_element_t<2, TestType>;
+    SKIP_IF(this->not_float64_friendly());
+    const auto desc = descriptor<Float, Method, Task>(false);
+    REQUIRE_THROWS_AS(this->finalize_train(desc, partial_train_result<Task>{}), domain_error);
+
+    const std::vector<Float> values(16, Float(1));
+    const auto x = homogen_table::wrap(values.data(), 4, 3);
+    const auto y = homogen_table::wrap(values.data(), 4, 1);
+    const auto partial = partial_train_result<Task>{}
+                             .set_partial_xtx(homogen_table::wrap(values.data(), 3, 3))
+                             .set_partial_xty(homogen_table::wrap(values.data(), 1, 2));
+    REQUIRE_THROWS_AS(this->partial_train(desc, partial, x, y), invalid_argument);
+    REQUIRE_THROWS_AS(this->finalize_train(desc, partial), invalid_argument);
+
+    INFO("the same checks run when train parameters are passed explicitly");
+    const auto params = detail::train_parameters<Task>{};
+    REQUIRE_THROWS_AS(this->finalize_train(desc, params, partial_train_result<Task>{}),
+                      domain_error);
+    REQUIRE_THROWS_AS(this->finalize_train(desc, params, partial), invalid_argument);
+    REQUIRE_THROWS_AS(this->train(desc, params, homogen_table{}, y), domain_error);
 }
 
 } // namespace oneapi::dal::linear_regression::test

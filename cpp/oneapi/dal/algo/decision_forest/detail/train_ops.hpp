@@ -84,18 +84,31 @@ struct train_ops {
                               const result_t& result) const {}
 
     template <typename Context>
-    auto select_parameters(const Context& ctx, const Descriptor& desc, const input_t& input) const {
-        check_preconditions(desc, input);
-        return train_ops_dispatcher<Context, float_t, task_t, method_t>{}.select_parameters(ctx,
-                                                                                            desc,
-                                                                                            input);
-    }
-
-    template <typename Context>
     auto operator()(const Context& ctx,
                     const Descriptor& desc,
                     const param_t& params,
                     const input_t& input) const {
+        check_preconditions(desc, input);
+        return run(ctx, desc, params, input);
+    }
+
+    template <typename Context>
+    auto operator()(const Context& ctx, const Descriptor& desc, const input_t& input) const {
+        // The parameters are selected from the input sizes, so the input is checked first.
+        check_preconditions(desc, input);
+        const auto params =
+            train_ops_dispatcher<Context, float_t, task_t, method_t>{}.select_parameters(ctx,
+                                                                                         desc,
+                                                                                         input);
+        return run(ctx, desc, params, input);
+    }
+
+private:
+    template <typename Context>
+    auto run(const Context& ctx,
+             const Descriptor& desc,
+             const param_t& params,
+             const input_t& input) const {
         /// Check that the hyperparameters of the algorithm belong to the expected ranges
         params.check_ranges();
         const auto result = train_ops_dispatcher<Context, float_t, task_t, method_t>{}(
@@ -105,11 +118,6 @@ struct train_ops {
             input);
         check_postconditions(desc, input, result);
         return result;
-    }
-    template <typename Context>
-    auto operator()(const Context& ctx, const Descriptor& desc, const input_t& input) const {
-        const auto params = select_parameters(ctx, desc, input);
-        return this->operator()(ctx, desc, params, input);
     }
 };
 

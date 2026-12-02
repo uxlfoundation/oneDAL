@@ -314,4 +314,19 @@ DF_BADARG_TEST("throws if train input data row count doesn't match weights row c
     REQUIRE_THROWS_AS(this->train(this->get_default_descriptor(), x, y, z), invalid_argument);
 }
 
+DF_BADARG_TEST("checks the train input when parameters are passed explicitly") {
+    using Task = std::tuple_element_t<2, TestType>;
+    SKIP_IF(this->not_available_on_device());
+
+    const auto params = df::detail::train_parameters<Task>{};
+    const auto [x, y] = this->get_train_data();
+    REQUIRE_THROWS_AS(this->train(this->get_default_descriptor(), params, dal::homogen_table{}, y),
+                      domain_error);
+
+    auto desc = this->get_default_descriptor();
+    desc.set_bootstrap(false);
+    desc.set_variable_importance_mode(variable_importance_mode::mda_raw);
+    REQUIRE_THROWS_AS(this->train(desc, params, x, y), invalid_argument);
+}
+
 } // namespace oneapi::dal::decision_forest::test

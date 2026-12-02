@@ -19,6 +19,7 @@
 
 #include "oneapi/dal/algo/basic_statistics/compute.hpp"
 #include "oneapi/dal/algo/basic_statistics/partial_compute.hpp"
+#include "oneapi/dal/algo/basic_statistics/finalize_compute.hpp"
 #include "oneapi/dal/table/row_accessor.hpp"
 
 #include "oneapi/dal/test/engine/common.hpp"
@@ -66,6 +67,32 @@ BS_BADARG_TEST("throws if a partial block does not match the partial result") {
 
     REQUIRE_THROWS_AS(this->partial_compute(desc, partial, narrow), invalid_argument);
     REQUIRE_NOTHROW(this->partial_compute(desc, partial, wide));
+}
+
+BS_BADARG_TEST("throws if the partial result is empty or inconsistent") {
+    using Float = std::tuple_element_t<0, TestType>;
+    SKIP_IF((std::is_same_v<Float, double> && !this->get_policy().has_native_float64()));
+    const auto desc =
+        this->get_descriptor().set_result_options(result_options::min | result_options::mean);
+    REQUIRE_THROWS_AS(this->finalize_compute(desc, partial_compute_result<>{}), domain_error);
+
+    const std::vector<Float> values(16, Float(1));
+    const auto data = homogen_table::wrap(values.data(), 4, 4);
+    const auto n_rows = homogen_table::wrap(values.data(), 1, 1);
+    const auto stat = homogen_table::wrap(values.data(), 1, 4);
+    const auto partial = partial_compute_result<>{}
+                             .set_partial_n_rows(n_rows)
+                             .set_partial_min(stat)
+                             .set_partial_max(stat)
+                             .set_partial_sum(homogen_table::wrap(values.data(), 1, 3));
+    REQUIRE_THROWS_AS(this->partial_compute(desc, partial, data), invalid_argument);
+    REQUIRE_THROWS_AS(this->finalize_compute(desc, partial), invalid_argument);
+
+    INFO("the mean needs the partial sum");
+    const auto no_sum =
+        partial_compute_result<>{}.set_partial_n_rows(n_rows).set_partial_min(stat).set_partial_max(
+            stat);
+    REQUIRE_THROWS_AS(this->finalize_compute(desc, no_sum), invalid_argument);
 }
 
 } // namespace oneapi::dal::basic_statistics::test

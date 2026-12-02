@@ -29,6 +29,36 @@ struct partial_compute_ops_dispatcher {
                                             const partial_compute_input<Task>&) const;
 };
 
+/// Checks that the tables of a non-empty partial result have consistent sizes.
+///
+/// @param[in] partial  A partial result with `partial_n_rows` set
+/// @return             The column count of its statistics, or -1 if none is present
+template <typename Task>
+inline std::int64_t check_partial_result(const partial_compute_result<Task>& partial) {
+    using msg = dal::detail::error_messages;
+    const auto& n_rows = partial.get_partial_n_rows();
+    if (n_rows.get_row_count() != 1 || n_rows.get_column_count() != 1) {
+        throw invalid_argument(msg::partial_result_is_inconsistent());
+    }
+    std::int64_t column_count = -1;
+    for (const table* statistic : { &partial.get_partial_min(),
+                                    &partial.get_partial_max(),
+                                    &partial.get_partial_sum(),
+                                    &partial.get_partial_sum_squares(),
+                                    &partial.get_partial_sum_squares_centered() }) {
+        if (!statistic->has_data()) {
+            continue;
+        }
+        if (column_count < 0) {
+            column_count = statistic->get_column_count();
+        }
+        if (statistic->get_row_count() != 1 || statistic->get_column_count() != column_count) {
+            throw invalid_argument(msg::partial_result_is_inconsistent());
+        }
+    }
+    return column_count;
+}
+
 template <typename Descriptor>
 struct partial_compute_ops {
     using float_t = typename Descriptor::float_t;
@@ -54,14 +84,11 @@ struct partial_compute_ops {
                 throw domain_error(msg::weights_column_count_ne_1());
         }
 
-        // The kernels update the previous statistics in place and trust their sizes.
+        // The kernels update a non-empty partial result in place and trust its sizes.
         const auto& prev = input.get_prev();
-        for (const table* statistic : { &prev.get_partial_min(),
-                                        &prev.get_partial_max(),
-                                        &prev.get_partial_sum(),
-                                        &prev.get_partial_sum_squares(),
-                                        &prev.get_partial_sum_squares_centered() }) {
-            if (statistic->has_data() && statistic->get_column_count() != data.get_column_count()) {
+        if (prev.get_partial_n_rows().has_data()) {
+            const std::int64_t column_count = check_partial_result(prev);
+            if (column_count >= 0 && column_count != data.get_column_count()) {
                 throw invalid_argument(msg::input_data_cc_neq_partial_result_cc());
             }
         }
@@ -69,7 +96,10 @@ struct partial_compute_ops {
 
     void check_postconditions(const Descriptor& params,
                               const input_t& input,
-                              const result_t& result) const {}
+                              const result_t& result) const {
+        ONEDAL_ASSERT(result.get_partial_n_rows().get_row_count() == 1);
+        ONEDAL_ASSERT(result.get_partial_n_rows().get_column_count() == 1);
+    }
 
     template <typename Context>
     auto operator()(const Context& ctx,

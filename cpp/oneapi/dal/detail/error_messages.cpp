@@ -182,6 +182,8 @@ MSG(input_responses_table_has_wrong_cc_expect_one,
 MSG(iteration_count_lt_zero, "Iteration count is lower than zero")
 MSG(max_iteration_count_leq_zero, "Max iteration count lower than or equal to zero")
 MSG(max_iteration_count_lt_zero, "Max iteration count lower than zero")
+MSG(partial_result_is_empty, "Partial result is empty")
+MSG(partial_result_is_inconsistent, "Partial result tables are missing or have inconsistent sizes")
 
 /* K-Means */
 MSG(cluster_count_leq_zero, "Cluster count is lower than or equal to zero")

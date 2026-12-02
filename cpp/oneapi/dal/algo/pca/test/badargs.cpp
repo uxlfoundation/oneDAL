@@ -20,6 +20,7 @@
 #include "oneapi/dal/algo/pca/infer.hpp"
 #include "oneapi/dal/algo/pca/partial_train.hpp"
 #include "oneapi/dal/algo/pca/train.hpp"
+#include "oneapi/dal/algo/pca/finalize_train.hpp"
 #include "oneapi/dal/table/row_accessor.hpp"
 
 #include "oneapi/dal/test/engine/common.hpp"
@@ -130,6 +131,26 @@ PCA_BADARG_TEST("throws if a partial block does not match the partial result") {
 
     REQUIRE_THROWS_AS(this->partial_train(desc, partial, narrow), invalid_argument);
     REQUIRE_NOTHROW(this->partial_train(desc, partial, wide));
+}
+
+PCA_BADARG_TEST("throws if train data is empty and parameters are passed explicitly") {
+    const auto pca_desc = this->get_descriptor().set_component_count(2);
+    const auto params = detail::train_parameters<pca::task::dim_reduction>{};
+    REQUIRE_THROWS_AS(this->train(pca_desc, params, homogen_table{}), domain_error);
+}
+
+PCA_BADARG_TEST("throws if the partial result is empty or inconsistent") {
+    const auto pca_desc = this->get_descriptor().set_component_count(2);
+    REQUIRE_THROWS_AS(this->finalize_train(pca_desc, partial_train_result<>{}), domain_error);
+
+    const std::vector<float> values(9, 1.0f);
+    const auto partial = partial_train_result<>{}
+                             .set_partial_n_rows(homogen_table::wrap(values.data(), 1, 1))
+                             .set_partial_sum(homogen_table::wrap(values.data(), 1, 2))
+                             .set_partial_crossproduct(homogen_table::wrap(values.data(), 3, 3));
+    REQUIRE_THROWS_AS(this->partial_train(pca_desc, partial, this->get_train_data()),
+                      invalid_argument);
+    REQUIRE_THROWS_AS(this->finalize_train(pca_desc, partial), invalid_argument);
 }
 
 } // namespace oneapi::dal::pca::test

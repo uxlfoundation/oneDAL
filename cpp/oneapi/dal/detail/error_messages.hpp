@@ -183,6 +183,8 @@ public:
     MSG(iteration_count_lt_zero);
     MSG(max_iteration_count_leq_zero);
     MSG(max_iteration_count_lt_zero);
+    MSG(partial_result_is_empty);
+    MSG(partial_result_is_inconsistent);
 
     /* Decision Forest */
     MSG(bootstrap_is_incompatible_with_error_metric);

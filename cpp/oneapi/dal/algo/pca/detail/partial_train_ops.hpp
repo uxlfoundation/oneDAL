@@ -29,6 +29,26 @@ struct partial_train_ops_dispatcher {
                                           const partial_train_input<Task>&) const;
 };
 
+/// Checks that the tables of a non-empty partial result have consistent sizes. The
+/// cross-product is `p x p` for the covariance method and `1 x p` for the SVD one.
+///
+/// @param[in] partial  A partial result with `partial_n_rows` set
+/// @return             The column count the partial result was computed for
+template <typename Task>
+inline std::int64_t check_partial_result(const partial_train_result<Task>& partial) {
+    using msg = dal::detail::error_messages;
+    const auto& n_rows = partial.get_partial_n_rows();
+    const auto& sum = partial.get_partial_sum();
+    const auto& crossproduct = partial.get_partial_crossproduct();
+    const std::int64_t column_count = sum.get_column_count();
+    if (n_rows.get_row_count() != 1 || n_rows.get_column_count() != 1 || !sum.has_data() ||
+        sum.get_row_count() != 1 || !crossproduct.has_data() ||
+        crossproduct.get_column_count() != column_count) {
+        throw invalid_argument(msg::partial_result_is_inconsistent());
+    }
+    return column_count;
+}
+
 template <typename Descriptor>
 struct partial_train_ops {
     using float_t = typename Descriptor::float_t;
@@ -44,21 +64,23 @@ struct partial_train_ops {
             throw domain_error(msg::input_data_is_empty());
         }
 
-        // The kernels add the block to the previous partial result in place and trust its sizes.
-        // The cross-product is `p x p` for the covariance method and `1 x p` for the SVD one.
-        const std::int64_t column_count = input.get_data().get_column_count();
-        const auto& prev_sum = input.get_prev().get_partial_sum();
-        const auto& prev_crossproduct = input.get_prev().get_partial_crossproduct();
-        if ((prev_sum.has_data() && prev_sum.get_column_count() != column_count) ||
-            (prev_crossproduct.has_data() &&
-             prev_crossproduct.get_column_count() != column_count)) {
+        // The kernels add the block to a non-empty partial result in place and trust its sizes.
+        const auto& prev = input.get_prev();
+        if (prev.get_partial_n_rows().has_data() &&
+            check_partial_result(prev) != input.get_data().get_column_count()) {
             throw invalid_argument(msg::input_data_cc_neq_partial_result_cc());
         }
     }
 
     void check_postconditions(const Descriptor& params,
                               const input_t& input,
-                              const result_t& result) const {}
+                              const result_t& result) const {
+        ONEDAL_ASSERT(result.get_partial_n_rows().get_row_count() == 1);
+        ONEDAL_ASSERT(result.get_partial_sum().get_column_count() ==
+                      input.get_data().get_column_count());
+        ONEDAL_ASSERT(result.get_partial_crossproduct().get_column_count() ==
+                      input.get_data().get_column_count());
+    }
 
     template <typename Context>
     auto operator()(const Context& ctx,
