@@ -26,6 +26,7 @@
 
 #include "src/services/service_utils.h"
 #include "src/algorithms/service_heap.h"
+#include "src/services/service_arrays.h"
 #include "src/threading/threading.h"
 #include "services/collection.h"
 
@@ -133,6 +134,13 @@ size_t moveNaNsToEnd(size_t n, algorithmDataType * x, algorithmIndexType * index
 template <typename algorithmDataType, CpuType cpu>
 void qSort(size_t n, algorithmDataType * x)
 {
+#if defined(DAAL_SIMD_SORT_ENABLED)
+    if constexpr (useSimdSort<cpu, algorithmDataType>)
+    {
+        x86simdsortStatic::qsort(x, n, false);
+        return;
+    }
+#endif
     daal::parallel_sort(x, x + n);
 }
 
@@ -165,14 +173,7 @@ size_t qSort(size_t n, algorithmDataType * x, algorithmIndexType * index, bool h
 {
     // Not the library's hasnan: its std::isnan check can be folded away under -ffast-math.
     const size_t nNotNaN = hasNaN ? moveNaNsToEnd<algorithmDataType, algorithmIndexType, cpu>(n, x, index) : n;
-#if defined(DAAL_SIMD_SORT_ENABLED)
-    if constexpr (useSimdSort<cpu, algorithmDataType, algorithmIndexType>)
-    {
-        x86simdsortStatic::keyvalue_qsort(x, index, nNotNaN, false);
-        return nNotNaN;
-    }
-#endif
-    // Avoid the threading layer call for 2-element arrays.
+    // Avoid the calls for 2-element arrays.
     if (nNotNaN <= 2)
     {
         if (nNotNaN == 2 && x[1] < x[0])
@@ -182,6 +183,13 @@ size_t qSort(size_t n, algorithmDataType * x, algorithmIndexType * index, bool h
         }
         return nNotNaN;
     }
+#if defined(DAAL_SIMD_SORT_ENABLED)
+    if constexpr (useSimdSort<cpu, algorithmDataType, algorithmIndexType>)
+    {
+        x86simdsortStatic::keyvalue_qsort(x, index, nNotNaN, false);
+        return nNotNaN;
+    }
+#endif
     daal::parallel_index_sort(nNotNaN, x, index);
     return nNotNaN;
 }
