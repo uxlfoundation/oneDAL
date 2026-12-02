@@ -10,6 +10,7 @@ dal_test_suite(
     compile_as = ["c++"],
     dal_deps = [
         "@onedal//cpp/daal:core",
+        "@onedal//cpp/daal/src/algorithms/linear_regression:kernel",
     ],
     private = True,
 )

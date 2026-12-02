@@ -42,5 +42,10 @@ webimage_extracted\bootstrapper.exe -s --action install --components %COMPONENTS
 set installer_exit_code=%ERRORLEVEL%
 rd /s/q "webimage_extracted"
 if not "%installer_exit_code%"=="0" exit /b %installer_exit_code%
+rem A trailing backslash would escape the closing quote in the PowerShell argument.
+set "LINK_ROOT=%DIRECTORY%"
+if "%LINK_ROOT:~-1%"=="\" set "LINK_ROOT=%LINK_ROOT:~0,-1%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0remove_toolkit_links.ps1" -Root "%LINK_ROOT%"
+if errorlevel 1 exit /b 1
 >"%SOURCE_FILE%" echo %URL% %COMPONENTS%
 exit /b 0
