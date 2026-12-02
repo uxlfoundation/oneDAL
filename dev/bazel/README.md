@@ -524,6 +524,28 @@ libraries are declared outputs of the DLL link (`/IMPLIB:`), CRLF staging is an
 script that remains is listed in `dev/bazel/TODO.md` together with what it is
 waiting on.
 
+### Known differences from the Make release
+
+A difference between the Make and Bazel packages is fixed, not kept, unless it
+is listed here with its cause.
+
+- **Windows `onedal_dpc` is about 280 KB smaller in `.text`.** Two Make flag
+  gaps cause it, and Bazel's flags are the intended ones:
+  - Make passes no `-DNDEBUG` on any platform. That does not touch oneDAL's own
+    checks (`DAAL_ASSERT` and `ONEDAL_ASSERT` need `DEBUG_ASSERT` /
+    `ONEDAL_ENABLE_ASSERT`, set only for debug builds), but it leaves the
+    `assert()` calls of the standard library and SYCL headers in the release
+    DLL: Make's `onedal_dpc.4.dll` imports `_wassert`, Bazel's does not.
+    Dropping `-DNDEBUG` from the Bazel Windows build adds 442 KB of `.text`.
+  - Make compiles DPC++ sources without `-Qopenmp-simd` (`dpcpp.mk`), although
+    its host compiles use it (`icx.mkl.32e.mk`). Bazel uses it for both, so
+    `#pragma omp simd` loops in DPC++ sources are vectorized; that adds 150 KB.
+
+  Measured at 925c7a181 (December 2026): Make 10,183,343 B, Bazel 9,901,279 B,
+  Bazel without `-DNDEBUG` 10,343,199 B, Bazel without `-Qopenmp-simd`
+  9,751,263 B. Exports are identical. The fix belongs in Make (`-DNDEBUG`
+  for release builds, `-Qopenmp-simd` / `-fopenmp-simd` for DPC++ compiles).
+
 ### Run oneAPI examples
 - To run all oneAPI C++ example use the following commands:
   ```sh
