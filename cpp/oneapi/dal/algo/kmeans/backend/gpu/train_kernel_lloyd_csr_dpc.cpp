@@ -134,6 +134,12 @@ struct train_kernel_gpu<Float, method::lloyd_csr, task::clustering> {
             pr::ndarray<std::int32_t, 2>::empty(queue, { row_count, 1 }, sycl::usm::alloc::device);
         auto cluster_counts =
             pr::ndarray<std::int32_t, 1>::empty(queue, cluster_count, sycl::usm::alloc::device);
+        const auto partition_count =
+            get_centroid_partition_count(queue, row_count, cluster_count, column_count);
+        auto centroid_partial_sums =
+            pr::ndarray<Float, 1>::empty(queue,
+                                         cluster_count * partition_count * column_count,
+                                         sycl::usm::alloc::device);
 
         Float prev_objective_function = de::limits<Float>::max();
         std::int64_t iter;
@@ -171,10 +177,8 @@ struct train_kernel_gpu<Float, method::lloyd_csr, task::clustering> {
             auto objective_function =
                 calc_objective_function(queue, arr_closest_distances, { count_event });
 
-            // `update_centroids` reads `arr_responses` (produced by `assign_event`) and, to decide
-            // which rows to zero, `cluster_counts` (produced by `count_event`, which already
-            // depends on `assign_event`). The queue is out-of-order, so that has to be an explicit
-            // dependency.
+            // The queue is out-of-order: `count_event` covers both `arr_responses` and
+            // `cluster_counts`, which `update_centroids` reads.
             auto update_event = update_centroids(queue,
                                                  values,
                                                  column_indices,
@@ -183,6 +187,7 @@ struct train_kernel_gpu<Float, method::lloyd_csr, task::clustering> {
                                                  arr_responses,
                                                  arr_centroids,
                                                  cluster_counts,
+                                                 centroid_partial_sums,
                                                  { count_event });
 
             const std::int64_t empty_cluster_count =

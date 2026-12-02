@@ -471,7 +471,6 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
                      kmeans_types_csr) {
     SKIP_IF(!this->is_sparse_method());
     SKIP_IF(this->not_float64_friendly());
-    SKIP_IF(this->get_policy().is_gpu());
     using Float = std::tuple_element_t<0, TestType>;
 
     // Guards against uninitialized reads in the centroid-shift path:
@@ -510,6 +509,46 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
         const auto trial_centroids =
             row_accessor<const Float>(trial.get_model().get_centroids()).pull({ 0, -1 });
         REQUIRE(trial_centroids.get_count() == baseline_centroids.get_count());
+        for (std::int64_t i = 0; i < baseline_centroids.get_count(); ++i) {
+            REQUIRE(trial_centroids[i] == baseline_centroids[i]);
+        }
+    }
+}
+
+// Enough rows per cluster that several GPU work-groups add into the same centroid.
+TEMPLATE_LIST_TEST_M(kmeans_batch_test,
+                     "KMeans sparse repeated runs on many rows are deterministic",
+                     "[kmeans][batch]",
+                     kmeans_types_csr) {
+    SKIP_IF(!this->is_sparse_method());
+    SKIP_IF(this->not_float64_friendly());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    constexpr std::int64_t cluster_count = 8;
+    constexpr std::int64_t row_count = 20000;
+    constexpr std::int64_t column_count = 32;
+    constexpr float nnz_fraction = 0.2;
+    constexpr int trials = 5;
+
+    auto input = oneapi::dal::test::engine::csr_make_blobs<Float>(cluster_count,
+                                                                  row_count,
+                                                                  column_count,
+                                                                  nnz_fraction,
+                                                                  sparse_indexing::one_based);
+    const auto data = input.get_data(this->get_policy());
+    const auto initial_centroids = input.get_initial_centroids();
+    const auto desc = this->get_descriptor(cluster_count, 20, 0.0);
+
+    const auto baseline = this->train(desc, data, initial_centroids);
+    const auto baseline_centroids =
+        row_accessor<const Float>(baseline.get_model().get_centroids()).pull({ 0, -1 });
+
+    for (int t = 1; t < trials; ++t) {
+        const auto trial = this->train(desc, data, initial_centroids);
+        REQUIRE(trial.get_iteration_count() == baseline.get_iteration_count());
+        REQUIRE(trial.get_objective_function_value() == baseline.get_objective_function_value());
+        const auto trial_centroids =
+            row_accessor<const Float>(trial.get_model().get_centroids()).pull({ 0, -1 });
         for (std::int64_t i = 0; i < baseline_centroids.get_count(); ++i) {
             REQUIRE(trial_centroids[i] == baseline_centroids[i]);
         }
