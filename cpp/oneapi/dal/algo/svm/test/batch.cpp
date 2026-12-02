@@ -1468,6 +1468,54 @@ TEMPLATE_LIST_TEST_M(svm_batch_test,
 }
 
 TEMPLATE_LIST_TEST_M(svm_batch_test,
+                     "svr rbf training is stable across repeated calls",
+                     "[svm][integration][batch]",
+                     svm_nightly_types) {
+    SKIP_IF(this->get_policy().is_gpu());
+    SKIP_IF(this->not_float64_friendly());
+
+    using float_t = std::tuple_element_t<0, TestType>;
+    using method_t = std::tuple_element_t<1, TestType>;
+    using kernel_t = rbf::descriptor<float_t, rbf::method::dense>;
+    using desc_t = svm::descriptor<float_t, method_t, svm::task::regression, kernel_t>;
+
+    // Large enough that a thread waiting in MKL gemm inside the RBF kernel picks up another block.
+    constexpr std::int64_t row_count = 5000;
+    constexpr std::int64_t column_count = 58;
+
+    const auto x_dataframe =
+        GENERATE_DATAFRAME(te::dataframe_builder{ row_count, column_count }.fill_normal(0, 1, 26));
+    const auto w_dataframe = GENERATE_DATAFRAME(
+        te::dataframe_builder{ std::int64_t(1), column_count }.fill_uniform(0, 100, 27));
+    const auto x_table = x_dataframe.get_table(this->get_homogen_table_id());
+    const auto x = row_accessor<const float_t>(x_table).pull({ 0, -1 });
+    const auto w = row_accessor<const float_t>(w_dataframe.get_table(this->get_homogen_table_id()))
+                       .pull({ 0, -1 });
+    auto y = array<float_t>::zeros(row_count);
+    float_t* y_ptr = y.get_mutable_data();
+    for (std::int64_t i = 0; i < row_count; ++i) {
+        for (std::int64_t j = 0; j < column_count; ++j) {
+            y_ptr[i] += x[i * column_count + j] * w[j];
+        }
+    }
+    const auto y_table = homogen_table::wrap(y, row_count, 1);
+
+    const auto desc = desc_t{ kernel_t{}.set_sigma(std::sqrt(500.0)) }
+                          .set_c(50.0)
+                          .set_epsilon(0.1)
+                          .set_accuracy_threshold(0.01);
+
+    const auto reference = this->train(desc, x_table, y_table);
+    for (std::int64_t r = 0; r < 2; ++r) {
+        INFO("repeat " << r);
+        const auto result = this->train(desc, x_table, y_table);
+        REQUIRE(result.get_support_vector_count() == reference.get_support_vector_count());
+        this->check_table_match(reference.get_model().get_coeffs(),
+                                result.get_model().get_coeffs());
+    }
+}
+
+TEMPLATE_LIST_TEST_M(svm_batch_test,
                      "svm refuses csr data on gpu for two classes",
                      "[svm][integration][batch][manual-model][csr]",
                      svm_nightly_types) {
