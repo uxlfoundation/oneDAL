@@ -272,6 +272,19 @@ bool counterDrawsSupported()
     return probe.init(1).ok();
 }
 
+TEST("fits take NUMA arenas only with many threads, several trees and more than two packages", "[unit]")
+{
+    using training::internal::numaMinPackages;
+    using training::internal::numaMinThreads;
+    using training::internal::numaNodesForFit;
+    REQUIRE(numaNodesForFit<cpu>(numaMinThreads - 1, 100) == 1);
+    REQUIRE(numaNodesForFit<cpu>(4 * numaMinThreads, 1) == 1);
+    const size_t packages = daal::services::internal::_internal_daal_GetProcessorPackageCount();
+    REQUIRE(packages >= 1);
+    const size_t expected = packages >= numaMinPackages && threader_numa_count() > 1 ? 0 : 1;
+    REQUIRE(numaNodesForFit<cpu>(numaMinThreads, 100) == expected);
+}
+
 TEST("philox forests, OOB results and MDA are identical across thread counts and memory saving modes", "[unit]")
 {
     SKIP_IF(!counterDrawsSupported());

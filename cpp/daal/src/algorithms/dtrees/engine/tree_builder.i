@@ -277,6 +277,7 @@ public:
         NodePool<cpu> nodes;
         CounterRng<cpu> rng;
         CarryList<Record, cpu> carries;
+        const BinMatrix<cpu> * bins = nullptr; // the arena's copy of the bin rows
     };
 
     TreeBuilder(const TreeData<algorithmFPType, cpu> & data, const TreeParams & params, TreeInputs<Record, cpu> & inputs)
@@ -312,9 +313,10 @@ public:
         return services::Status();
     }
 
-    // Runs on the runner's thread, which first touches the context's buffers.
-    services::Status initContext(TreeContext & ctx)
+    // Runs inside the arena of the runner's NUMA node, so the context's buffers are first touched there.
+    services::Status initContext(TreeContext & ctx, int numaNode)
     {
+        ctx.bins = _data.binCopies && numaNode >= 0 && size_t(numaNode) < _data.nBinCopies ? _data.binCopies[numaNode] : _data.bins;
         ctx.rng.useStreams(&_streams);
         return ctx.records.allocate(_data.nRows);
     }
@@ -473,9 +475,9 @@ public:
         if (!split.byBin)
             s = partition(in, out, item.n, split.nLeft, nChunks, ValueRoute { _data.x->data(), _data.nFeatures, split });
         else if (_data.bins->binBytes() == 1)
-            s = partitionByBin<uint8_t>(in, out, item.n, nChunks, split, targets);
+            s = partitionByBin<uint8_t>(*ctx.bins, in, out, item.n, nChunks, split, targets);
         else
-            s = partitionByBin<uint16_t>(in, out, item.n, nChunks, split, targets);
+            s = partitionByBin<uint16_t>(*ctx.bins, in, out, item.n, nChunks, split, targets);
         DAAL_CHECK_STATUS_VAR(s);
 
         TreeNode & node       = ctx.nodes[item.node];
@@ -750,15 +752,15 @@ private:
     }
 
     template <typename BinT>
-    services::Status partitionByBin(const Record * in, Record * out, size_t n, size_t nChunks, const Candidate & split,
-                                    const hist::Target<Record, cpu> (&targets)[2]) const
+    services::Status partitionByBin(const BinMatrix<cpu> & rowBins, const Record * in, Record * out, size_t n, size_t nChunks,
+                                    const Candidate & split, const hist::Target<Record, cpu> (&targets)[2]) const
     {
-        const BinRoute<BinT> route(*_data.bins, split);
+        const BinRoute<BinT> route(rowBins, split);
         if (!targets[0].planes && !targets[1].planes) return partition(in, out, n, split.nLeft, nChunks, route);
         const size_t f = split.feature;
         return hist::fusedPartition<Record, BinT>(
-            in, out, n, split.nLeft, *_data.bins, split.feature, [&](const BinT * b) { return route.leftBin(b[f]); }, targets, _params.nClasses,
-            nChunks, _prefetch);
+            in, out, n, split.nLeft, rowBins, split.feature, [&](const BinT * b) { return route.leftBin(b[f]); }, targets, _params.nClasses, nChunks,
+            _prefetch);
     }
 
     static void setResponse(Scratch & s, size_t i, const Record & r)
@@ -959,7 +961,7 @@ private:
                 }
                 else
                 {
-                    status = hist::build(records, n, *_data.bins, pass, nLanes, _params.nClasses, nChunks, _prefetch, nodeCenter(cost), own);
+                    status = hist::build(records, n, *ctx.bins, pass, nLanes, _params.nClasses, nChunks, _prefetch, nodeCenter(cost), own);
                     if (!status) return best;
                 }
                 for (size_t j = 0; j < nLanes; ++j)
@@ -1408,6 +1410,7 @@ services::Status trainTrees(const TreeData<algorithmFPType, cpu> & data, const T
     executorParams.nTrees        = nTrees;
     executorParams.maxLeafNodes  = params.maxLeafNodes;
     executorParams.treesInFlight = params.treesInFlight;
+    executorParams.numaNodes     = params.numaNodes;
     Executor<TreeBuilder<algorithmFPType, Record, cpu>, cpu> executor(builder, executorParams);
     return executor.run();
 }

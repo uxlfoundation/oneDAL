@@ -57,8 +57,12 @@ constexpr size_t simdSearchBorders = 256;
 constexpr size_t simdSearchBlock   = 16;
 
 // A feature's sample is sorted as chunks of at least this many values, in parallel, when the group
-// has fewer features than threads. Untuned initial value.
+// has fewer than sortTasks features. Untuned initial value.
 constexpr size_t minSortChunk = size_t(1) << 16;
+
+// Sort tasks of a feature group, whatever the thread count: more chunks only add merges and spread the scratch
+// over NUMA nodes. Within 1.3x of the best chunk count on 1M-4M rows, 4-32 features, 32-256 threads.
+constexpr size_t sortTasks = 16;
 
 // Data-bin cap of categorical features, which get one bin per category; the u16 limit is checked after.
 constexpr size_t unlimitedBins = ~size_t(0);
@@ -593,11 +597,11 @@ services::Status QuantileBinner<algorithmFPType, cpu>::build(const data_manageme
         services::Status st = binner::gatherSample<algorithmFPType, cpu>(x, rows, f0, nf, values);
         DAAL_CHECK_STATUS_VAR(st);
         size_t nChunks = 1;
-        if (nf < nThreads)
+        if (nf < sortTasks)
         {
-            const size_t byThreads = (nThreads + nf - 1) / nf;
-            const size_t bySize    = k / minSortChunk ? k / minSortChunk : 1;
-            nChunks                = byThreads < bySize ? byThreads : bySize;
+            const size_t byTasks = (sortTasks + nf - 1) / nf;
+            const size_t bySize  = k / minSortChunk ? k / minSortChunk : 1;
+            nChunks              = byTasks < bySize ? byTasks : bySize;
         }
         st = binner::sortGroup<algorithmFPType, cpu>(nf, k, nChunks, values, sampleScratch.tmp.get(), sorted.get(), nNotNaN.get());
         DAAL_CHECK_STATUS_VAR(st);
@@ -642,11 +646,10 @@ services::Status QuantileBinner<algorithmFPType, cpu>::build(const data_manageme
             st = binner::gatherSample<algorithmFPType, cpu>(x, rows, f, 1, values);
             DAAL_CHECK_STATUS_VAR(st);
             const size_t k                 = end - begin;
-            const size_t byThreads         = nThreads > 1 ? nThreads : 1;
             const size_t bySize            = k / minSortChunk ? k / minSortChunk : 1;
             const algorithmFPType * sorted = nullptr;
             size_t m                       = 0;
-            st = binner::sortGroup<algorithmFPType, cpu>(1, k, byThreads < bySize ? byThreads : bySize, values, sampleScratch.tmp.get(), &sorted, &m);
+            st = binner::sortGroup<algorithmFPType, cpu>(1, k, sortTasks < bySize ? sortTasks : bySize, values, sampleScratch.tmp.get(), &sorted, &m);
             DAAL_CHECK_STATUS_VAR(st);
             nNotNaN += m;
             if (!m) continue;

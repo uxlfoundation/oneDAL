@@ -347,7 +347,26 @@ TEST("the binning sample and the bins do not depend on the thread count, for eve
     }
 }
 
-TEST("a sample sorted in merged chunks bins as one sorted on one thread", "[unit]")
+TEST("a copy of a bin matrix holds the same bins and rows", "[unit]")
+{
+    MixedTable t(5000, 21);
+    NumericTablePtr x = makeTable(t.data, MixedTable::p, { 4 });
+    BinningParams params;
+    Built<baseCpu> built;
+    build(*x, params, 11, built);
+    REQUIRE(built.status.ok());
+    REQUIRE(built.binned);
+    for (size_t blockRows : { size_t(1), size_t(7), tableBlockRows })
+    {
+        CAPTURE(blockRows);
+        BinMatrix<baseCpu> copy;
+        REQUIRE(copy.copyFrom(built.bins, blockRows).ok());
+        requireEqual(built.bins, copy);
+        requireConsistent(copy, t.data);
+    }
+}
+
+TEST("a sample sorted in merged chunks gives exact quantiles at every thread count", "[unit]")
 {
     // Above 2 * minSortChunk rows a feature is sorted in chunks whose payload shares the merge buffer.
     const size_t n = 300000;

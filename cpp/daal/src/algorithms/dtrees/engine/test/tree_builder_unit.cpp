@@ -143,7 +143,7 @@ bool counterDrawsSupported()
 /// with counter draws (the TreeParams default) skip themselves where counterDrawsSupported() is false.
 template <typename Record, CpuType cpu>
 std::vector<EmittedTree> train(const Dataset & d, const TreeParams & params, size_t nTrees, const std::vector<std::vector<uint16_t> > & counts,
-                               uint64_t seed = 777, const BinningParams * binning = nullptr, bool constantNodeDraws = false)
+                               uint64_t seed = 777, const BinningParams * binning = nullptr, bool constantNodeDraws = false, size_t binCopies = 0)
 {
     std::vector<double> xCopy = d.x;
     NumericTablePtr xt        = HomogenNumericTable<double>::create(xCopy.data(), d.p, d.nRows);
@@ -176,6 +176,16 @@ std::vector<EmittedTree> train(const Dataset & d, const TreeParams & params, siz
         REQUIRE(binned);
         data.bins = &bins;
     }
+    // Arena i of the run reads copies[i], as a fit on NUMA arenas reads its package's copy.
+    std::vector<BinMatrix<cpu> > copies(binning ? binCopies : 0);
+    std::vector<const BinMatrix<cpu> *> copyPtrs;
+    for (auto & c : copies)
+    {
+        REQUIRE(c.copyFrom(bins, tableBlockRows).ok());
+        copyPtrs.push_back(&c);
+    }
+    data.binCopies  = copyPtrs.empty() ? nullptr : copyPtrs.data();
+    data.nBinCopies = copyPtrs.size();
     Inputs<Record, cpu> inputs(src, counts, seed, nTrees, constantNodeDraws);
     REQUIRE((trainTrees<double, Record, cpu>(data, params, nTrees, inputs)).ok());
     return std::move(inputs.trees);
@@ -535,6 +545,43 @@ TEST("trees do not depend on threads or trees in flight", "[unit]")
             }
         }
     });
+}
+
+TEST("trees do not depend on the NUMA nodes the runners are split over", "[unit]")
+{
+    SKIP_IF(!counterDrawsSupported());
+    constexpr size_t nTrees = 6;
+    const Dataset c         = classificationData(6000, 6, 3, 141);
+    const Dataset r         = regressionData(6000, 6, 142);
+    const auto counts       = bootstrapCounts(nTrees, 6000, 143);
+    BinningParams binning;
+    for (bool hist : { false, true })
+    {
+        TreeParams params;
+        params.featuresPerNode = 3;
+        params.numaNodes       = 1;
+        params.nClasses        = 3;
+        const auto refC        = train<ClsCountRecord, baseCpu>(c, params, nTrees, counts, 777, hist ? &binning : nullptr);
+        params.nClasses        = 0;
+        const auto refR        = train<RegCountRecord<double>, baseCpu>(r, params, nTrees, counts, 777, hist ? &binning : nullptr);
+        // 0 takes the host's nodes; 3 splits the runners into three groups even on a one-node host, each reading
+        // its own copy of the bins.
+        for (size_t nodes : { size_t(0), size_t(3) })
+        {
+            CAPTURE(hist, nodes);
+            const size_t copies = nodes == 3 ? 3 : 0;
+            params.numaNodes    = nodes;
+            params.nClasses     = 3;
+            const auto tc       = train<ClsCountRecord, baseCpu>(c, params, nTrees, counts, 777, hist ? &binning : nullptr, false, copies);
+            params.nClasses     = 0;
+            const auto tr       = train<RegCountRecord<double>, baseCpu>(r, params, nTrees, counts, 777, hist ? &binning : nullptr, false, copies);
+            for (size_t t = 0; t < nTrees; ++t)
+            {
+                requireSameTables(refC[t], tc[t]);
+                requireSameTables(refR[t], tr[t]);
+            }
+        }
+    }
 }
 
 TEST("maxDepth, minLeafRecords and maxLeafNodes bound the trees", "[unit]")

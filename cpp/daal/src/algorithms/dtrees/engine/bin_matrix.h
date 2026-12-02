@@ -120,6 +120,34 @@ public:
         return reinterpret_cast<const BinT *>(_rows.data() + iRow * _stride);
     }
 
+    /// A copy of src whose rows are written in parallel by the calling arena, so their pages are first touched there.
+    services::Status copyFrom(const BinMatrix & src, size_t blockRows)
+    {
+        services::Status s = allocateFeatures(src._nFeatures);
+        DAAL_CHECK_STATUS_VAR(s);
+        const size_t nBorders = src._borderOffset[src._nFeatures];
+        if (nBorders) DAAL_CHECK_MALLOC(_borders.reset(nBorders));
+        services::internal::tmemcpy<size_t, cpu>(_borderOffset.get(), src._borderOffset.get(), _nFeatures + 1);
+        if (nBorders) services::internal::tmemcpy<double, cpu>(_borders.get(), src._borders.get(), nBorders);
+        for (size_t f = 0; f < _nFeatures; ++f)
+        {
+            _nBins[f]      = src._nBins[f];
+            _hasMissing[f] = src._hasMissing[f];
+            _exactBins[f]  = src._exactBins[f];
+            _min[f]        = src._min[f];
+            _max[f]        = src._max[f];
+        }
+        s = allocateRows(src._nRows, src._binBytes);
+        DAAL_CHECK_STATUS_VAR(s);
+        const size_t nBlocks = (_nRows + blockRows - 1) / blockRows;
+        return _rows.forEachBlock(nBlocks, [&](size_t b) -> services::Status {
+            const size_t begin = b * blockRows;
+            const size_t n     = begin + blockRows < _nRows ? blockRows : _nRows - begin;
+            services::internal::tmemcpy<uint8_t, cpu>(_rows.data() + begin * _stride, src._rows.data() + begin * _stride, n * _stride);
+            return services::Status();
+        });
+    }
+
     // Writers used while the matrix is built.
     uint8_t * rowBytes(size_t iRow) { return _rows.data() + iRow * _stride; }
     BlockArray<uint8_t, cpu> & storage() { return _rows; }

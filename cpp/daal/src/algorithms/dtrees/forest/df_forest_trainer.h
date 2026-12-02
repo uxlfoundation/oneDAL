@@ -30,6 +30,8 @@
 #include "data_management/data/numeric_table.h"
 #include "src/algorithms/dtrees/dtrees_model_impl.h"
 #include "src/algorithms/dtrees/forest/df_hyperparameter_impl.h"
+#include "src/services/service_topo.h"
+#include "src/threading/threading.h"
 
 namespace daal
 {
@@ -42,6 +44,20 @@ namespace training
 namespace internal
 {
 using daal::internal::CpuType;
+
+// NUMA arenas pay only when a fit's threads span more than two packages: neutral on two (design 4.9), 2.4x on four.
+constexpr size_t numaMinPackages = 3;
+// Below this many threads a fit does not query the topology, which costs 65-370 ms once per process (design 4.9).
+constexpr size_t numaMinThreads = 64;
+
+/// Value for TreeParams::numaNodes: 0 (every node, through the executor) or 1 (the calling arena).
+template <CpuType cpu>
+inline size_t numaNodesForFit(size_t nThreads, size_t nTrees)
+{
+    if (nThreads < numaMinThreads || nTrees < 2) return 1;
+    if (daal::services::internal::_internal_daal_GetProcessorPackageCount() < numaMinPackages) return 1;
+    return threader_numa_count() > 1 ? 0 : 1;
+}
 
 /// Result tables of a fit, allocated by the caller; null when not requested.
 struct ForestResults

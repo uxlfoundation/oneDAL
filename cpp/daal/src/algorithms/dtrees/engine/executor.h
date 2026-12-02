@@ -17,8 +17,9 @@
 
 /*
 //++
-//  Schedules tree building: trees are taken from one shared counter by runners,
-//  and the nodes of a tree run as tasks.
+//  Schedules tree building: trees are taken from one shared counter by runners
+//  inside one arena per NUMA node, and the nodes of a tree run as tasks in the
+//  tree's arena.
 //--
 */
 
@@ -53,15 +54,31 @@ struct ExecutorParams
     size_t nTrees        = 0;
     size_t maxLeafNodes  = 0; // 0 builds depth-first; otherwise best-first with this many leaves at most
     size_t treesInFlight = 0; // 0 means no limit
+    size_t numaNodes     = 0; // arenas: 0 queries the topology for every NUMA node; 1 runs in the calling arena
 };
+
+/// Trees built at once: nTrees, or fewer with params.treesInFlight.
+inline size_t treesInFlight(const ExecutorParams & params)
+{
+    return params.treesInFlight && params.treesInFlight < params.nTrees ? params.treesInFlight : params.nTrees;
+}
+
+/// Arenas a run uses, [0, arenaCount) as initContext's numaNode: one per NUMA node, at most one per tree in flight.
+inline size_t arenaCount(const ExecutorParams & params)
+{
+    const size_t inFlight  = treesInFlight(params);
+    const size_t numaNodes = params.numaNodes ? params.numaNodes : size_t(threader_numa_count());
+    return numaNodes < inFlight ? numaNodes : inFlight;
+}
 
 /**
  *  \brief Builds params.nTrees trees through a Builder
  *
  *  Builder provides:
  *  - WorkItem, a copyable node description, and TreeContext, default-constructible per-runner state.
- *  - Status initContext(TreeContext &): called once per runner, by the runner's thread. Per-tree buffers
- *    allocated here are reused by every tree the runner builds.
+ *  - Status initContext(TreeContext &, int numaNode): called once per runner, inside the arena of NUMA
+ *    node numaNode, in [0, ExecutorParams::numaNodes). Per-tree buffers allocated here are reused by every
+ *    tree the runner builds and stay on that node.
  *  - Status beginTree(TreeContext &, size_t iTree, WorkItem & root)
  *  - Status evaluate(TreeContext &, WorkItem &, bool & splittable): finds the item's split. In
  *    best-first trees it also sets the improvement the heap orders by.
@@ -75,6 +92,8 @@ struct ExecutorParams
  *  evaluate, commit and makeLeaf run concurrently for distinct items of one tree and for items of
  *  different trees. Every node goes through evaluate and then commit or makeLeaf, in that order, by
  *  the same split routine in all scheduling modes, so the trees do not depend on the mode.
+ *
+ *  Code run here uses daal::tls, not static_tls: thread indices are arena-relative (threading.h).
  */
 template <typename Builder, CpuType cpu>
 class Executor
@@ -89,16 +108,29 @@ public:
     {
         _nextTree.set(0);
         SafeStatus safeStat;
-        const size_t inFlight = treesInFlight(_params);
+        const size_t inFlight = internal::treesInFlight(_params);
         if (!inFlight) return services::Status();
-        runRunners(inFlight, safeStat);
+        const size_t nArenas = arenaCount(_params);
+        if (nArenas == 1)
+        {
+            runArena(0, inFlight, safeStat);
+        }
+        else
+        {
+            daal::threader_for(nArenas, 1, [&](size_t iArena) {
+                daal::threader_execute_in_numa(static_cast<int>(iArena),
+                                               [&]() { runArena(static_cast<int>(iArena), runnersPerArena(inFlight, nArenas, iArena), safeStat); });
+            });
+        }
         return safeStat.detach();
     }
 
-    /// Trees built at once: nTrees, or fewer with params.treesInFlight.
-    static size_t treesInFlight(const ExecutorParams & params)
+    static size_t treesInFlight(const ExecutorParams & params) { return internal::treesInFlight(params); }
+
+    /// Runners arena iArena of nArenas starts for inFlight trees in flight, before its thread count caps them.
+    static size_t runnersPerArena(size_t inFlight, size_t nArenas, size_t iArena)
     {
-        return params.treesInFlight && params.treesInFlight < params.nTrees ? params.treesInFlight : params.nTrees;
+        return inFlight / nArenas + (iArena < inFlight % nArenas ? 1 : 0);
     }
 
 private:
@@ -127,20 +159,19 @@ private:
         void operator()() { executor->processNode(*tree, item); }
     };
 
-    // Up to nRunners runners, at most one per thread; each runs trees one at a time until none are left. A runner
-    // owns its tree (buffers, begin, wait, emit); the tree's node tasks run on every thread, so runners beyond the
-    // trees in flight would only wake threads, and on a first fit create them, to find no tree.
-    void runRunners(size_t nRunners, SafeStatus & safeStat)
+    // At most one runner per thread of the arena, each building trees one at a time; a tree's node tasks use every
+    // thread of the arena, so more runners than trees in flight would only wake threads to find no tree.
+    void runArena(int numaNode, size_t nRunners, SafeStatus & safeStat)
     {
         const size_t nThreads = size_t(threader_get_max_threads_number());
         if (nRunners > nThreads) nRunners = nThreads;
         daal::task_group group;
-        auto runner = [&]() { runTrees(safeStat); };
+        auto runner = [&]() { runTrees(numaNode, safeStat); };
         for (size_t i = 0; i < nRunners; ++i) group.run(runner);
         group.wait();
     }
 
-    void runTrees(SafeStatus & safeStat)
+    void runTrees(int numaNode, SafeStatus & safeStat)
     {
         TreeContext ctx;
         bool initialized = false;
@@ -150,7 +181,7 @@ private:
             if (iTree >= _params.nTrees) return;
             if (!initialized)
             {
-                const services::Status s = _builder.initContext(ctx);
+                const services::Status s = _builder.initContext(ctx, numaNode);
                 DAAL_CHECK_STATUS_THR(s);
                 initialized = true;
             }

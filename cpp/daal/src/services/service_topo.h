@@ -52,6 +52,10 @@ namespace internal
 unsigned _internal_daal_GetProcessorCoreCount();
 unsigned _internal_daal_GetStatus();
 unsigned _internal_daal_GetSysLogicalProcessorCount();
+/// Packages of the processors in the process affinity mask at library load; 1 if the topology is unknown.
+unsigned _internal_daal_GetProcessorPackageCount();
+/// Package ID of the processor the calling thread runs on, from its APIC ID; 0 if the topology is unknown.
+unsigned _internal_daal_GetCurrentPackageId();
 } // namespace internal
 } // namespace services
 } // namespace daal
@@ -68,6 +72,8 @@ namespace services
 namespace internal
 {
 unsigned _internal_daal_GetStatus();
+unsigned _internal_daal_GetProcessorPackageCount();
+unsigned _internal_daal_GetCurrentPackageId();
 } // namespace internal
 } // namespace services
 } // namespace daal

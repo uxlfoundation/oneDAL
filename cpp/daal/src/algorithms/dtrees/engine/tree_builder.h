@@ -67,6 +67,7 @@ struct TreeParams
     bool randomSplitter        = false;
     bool counterDraws          = true; // philox4x32x10 node draws by counter; otherwise TreeInputs::nodeUniform
     size_t treesInFlight       = 0;
+    size_t numaNodes           = 1; // see ExecutorParams::numaNodes
     // hist: nodes of fewer than denseThreshold * denseBins records take the exact phase.
     double denseThreshold = 2;
     size_t maxBins        = 256;
@@ -105,6 +106,8 @@ struct TreeData
     const ResponseSource<algorithmFPType, cpu> * responses = nullptr;
     const bool * categorical                               = nullptr; // per feature; nullptr: all ordered
     const BinMatrix<cpu> * bins                            = nullptr; // hist: the binned table; nullptr for defaultDense
+    const BinMatrix<cpu> * const * binCopies               = nullptr; // per arena: the copy of bins its trees read, or nullptr
+    size_t nBinCopies                                      = 0;
     size_t nRows                                           = 0;
     size_t nFeatures                                       = 0;
 };

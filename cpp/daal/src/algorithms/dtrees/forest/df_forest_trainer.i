@@ -580,6 +580,85 @@ services::Status train(const eng::TreeData<algorithmFPType, cpu> & data, const e
     return eng::trainTrees<algorithmFPType, Record, cpu>(data, params, nTrees, inputs);
 }
 
+/**
+ *  \brief Where a fit on NUMA arenas bins, and which copy of the bins each arena's trees read
+ *
+ *  Binning runs in an arena on the caller's package and every other package gets one copy. Copies are filled in
+ *  rounds in which each filled matrix is the source of at most one new copy, so no matrix is read by more than one
+ *  other package at a time.
+ */
+template <CpuType cpu>
+class BinPlacement
+{
+public:
+    /// Reads each arena's package from inside it; home is the first arena on the caller's package, else arena 0.
+    services::Status init(size_t nArenas)
+    {
+        _nArenas = nArenas;
+        DAAL_CHECK_MALLOC(_package.reset(nArenas) && _source.reset(nArenas) && _reads.reset(nArenas));
+        for (size_t a = 0; a < nArenas; ++a)
+            daal::threader_execute_in_numa(int(a), [&]() { _package[a] = daal::services::internal::_internal_daal_GetCurrentPackageId(); });
+        const unsigned caller = daal::services::internal::_internal_daal_GetCurrentPackageId();
+        _home                 = 0;
+        for (size_t a = nArenas; a-- > 0;)
+            if (_package[a] == caller) _home = a;
+        return services::Status();
+    }
+
+    size_t home() const { return _home; }
+
+    /// Copies bins, filled in the home arena, to the first arena of each other package.
+    services::Status distribute(const eng::BinMatrix<cpu> & bins)
+    {
+        TArray<size_t, cpu> targets(_nArenas);
+        TArray<size_t, cpu> holders(_nArenas);
+        DAAL_CHECK_MALLOC(targets.get() && holders.get() && _copies.reset(_nArenas));
+        size_t nTargets = 0;
+        for (size_t a = 0; a < _nArenas; ++a)
+        {
+            size_t first = a;
+            for (size_t b = 0; b < a; ++b)
+                if (_package[b] == _package[a])
+                {
+                    first = b;
+                    break;
+                }
+            _source[a] = _package[a] == _package[_home] ? _home : first;
+            if (_source[a] == a && a != _home) targets[nTargets++] = a;
+        }
+        auto matrix            = [&](size_t a) -> const eng::BinMatrix<cpu> & { return a == _home ? bins : _copies[a]; };
+        const size_t blockRows = eng::passBlockRows<cpu>(bins.nRows(), threader_get_threads_number(), 1, bins.rowStride(), bins.rowStride());
+        SafeStatus safeStat;
+        size_t nHolders = 1;
+        holders[0]      = _home;
+        for (size_t next = 0; next < nTargets;)
+        {
+            const size_t k = nHolders < nTargets - next ? nHolders : nTargets - next;
+            daal::threader_for(k, 1, [&](size_t j) {
+                const size_t dst = targets[next + j];
+                daal::threader_execute_in_numa(int(dst), [&]() { safeStat |= _copies[dst].copyFrom(matrix(holders[j]), blockRows); });
+            });
+            for (size_t j = 0; j < k; ++j) holders[nHolders++] = targets[next + j];
+            next += k;
+        }
+        for (size_t a = 0; a < _nArenas; ++a) _reads[a] = &matrix(_source[a]);
+        services::Status s = safeStat.detach();
+        _distributed       = s.ok();
+        return s;
+    }
+
+    /// Per arena, the matrix its trees read; nullptr until distribute succeeds.
+    const eng::BinMatrix<cpu> * const * reads() const { return _distributed ? _reads.get() : nullptr; }
+
+private:
+    size_t _nArenas   = 0;
+    size_t _home      = 0;
+    bool _distributed = false;
+    TArray<unsigned, cpu> _package;
+    TArray<size_t, cpu> _source;
+    TArray<const eng::BinMatrix<cpu> *, cpu> _reads;
+    TArray<eng::BinMatrix<cpu>, cpu> _copies;
+};
 } // namespace trainer
 
 template <typename algorithmFPType, CpuType cpu>
@@ -623,6 +702,18 @@ services::Status trainForest(const data_management::NumericTable & x, const data
     engines::EnginePtr base = par.engine->clone();
     auto baseImpl           = dynamic_cast<engines::internal::BatchBaseImpl *>(base.get());
     DAAL_CHECK(baseImpl, services::ErrorEngineNotSupported);
+    // With NUMA arenas the fit bins on the caller's package and gives every other package a copy (BinPlacement).
+    eng::ExecutorParams arenas;
+    arenas.nTrees        = nTrees;
+    arenas.treesInFlight = size_t(hp.treesInFlight);
+    arenas.numaNodes     = numaNodesForFit<cpu>(threader_get_threads_number(), nTrees);
+    const size_t nArenas = eng::arenaCount(arenas);
+    trainer::BinPlacement<cpu> placement;
+    if (nArenas > 1)
+    {
+        s = placement.init(nArenas);
+        DAAL_CHECK_STATUS_VAR(s);
+    }
     eng::BinMatrix<cpu> bins;
     bool binned = false;
     if (hist)
@@ -631,8 +722,17 @@ services::Status trainForest(const data_management::NumericTable & x, const data
         bp.maxBins    = par.maxBins;
         bp.minBinSize = par.minBinSize;
         bp.strategy   = par.binningStrategy;
-        s             = eng::QuantileBinner<algorithmFPType, cpu>::build(x, bp, baseImpl->getState(), bins, binned);
+        auto bin      = [&]() { s = eng::QuantileBinner<algorithmFPType, cpu>::build(x, bp, baseImpl->getState(), bins, binned); };
+        if (nArenas > 1)
+            daal::threader_execute_in_numa(int(placement.home()), bin);
+        else
+            bin();
         DAAL_CHECK_STATUS_VAR(s);
+        if (binned && nArenas > 1)
+        {
+            s = placement.distribute(bins);
+            DAAL_CHECK_STATUS_VAR(s);
+        }
     }
 
     // Node draws follow what the engine's skips cost: philox addressed by counter needs skips past 2^64, which the
@@ -680,6 +780,7 @@ services::Status trainForest(const data_management::NumericTable & x, const data
     tp.randomSplitter      = par.splitter == decision_forest::training::random;
     tp.counterDraws        = counter;
     tp.treesInFlight       = size_t(hp.treesInFlight);
+    tp.numaNodes           = arenas.numaNodes;
     tp.denseThreshold      = hp.denseThreshold;
     tp.maxBins             = par.maxBins;
     tp.chunkRows           = size_t(hp.chunkRows);
@@ -693,6 +794,8 @@ services::Status trainForest(const data_management::NumericTable & x, const data
     data.responses   = &src;
     data.categorical = categorical.get();
     data.bins        = binned ? &bins : nullptr;
+    data.binCopies   = placement.reads();
+    data.nBinCopies  = data.binCopies ? nArenas : 0;
     data.nRows       = nRows;
     data.nFeatures   = p;
 
