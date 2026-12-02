@@ -30,6 +30,7 @@
 #include <new>
 
 #include "src/externals/service_rng.h"
+#include "src/services/service_arrays.h"
 #include "src/services/service_defines.h"
 #include "src/threading/threading.h"
 
@@ -183,9 +184,14 @@ inline uint32_t boundedWord(uint32_t range, NextWord && next)
 constexpr size_t nodeDrawBlock = 16;
 
 // A node's feature draws use words [0, 2^62) of its stream and its splitter draws (random thresholds and
-// categories) words from 2^62, so the two kinds do not depend on how a phase interleaves them: the
-// histogram phase draws its features before any threshold, the exact phase one feature at a time.
+// categories) words from 2^62, so the two kinds do not depend on how a phase interleaves them.
 constexpr uint64_t nodeThresholdWords = uint64_t(1) << 62;
+// A feature's splitter draw takes the slotWords words of its slot (CounterSlotDraws); a bounded draw that rejects
+// past them continues at nodeOverflowWords + 2^32 * slot.
+constexpr uint64_t slotWords         = 2;
+constexpr uint64_t nodeOverflowWords = uint64_t(3) << 62;
+// Tie keys of a node that searches every feature: word nodeTieWords + feature.
+constexpr uint64_t nodeTieWords = uint64_t(1) << 63;
 
 // 2^53 and 2^26: a unit draw takes 26 + 27 bits from two words, as for a 53-bit double.
 constexpr double twoPow53 = 9007199254740992.0;
@@ -279,6 +285,180 @@ private:
     services::Status _status;
 };
 
+/**
+ *  \brief Splitter draws of one node with philox4x32x10, keyed by slot
+ *
+ *  A slot is a feature's position in the node's draw order, or the feature itself when the node searches every
+ *  feature. Slot s reads words [nodeThresholdWords + slotWords * s, + slotWords) of the node's stream, so the draw a
+ *  feature gets does not depend on the order in which a phase scans its features. Tie keys come from the same stream.
+ */
+template <CpuType cpu>
+class CounterSlotDraws
+{
+public:
+    CounterSlotDraws(const CounterRng<cpu> & rng, uint64_t nodeKey) : _rng(rng), _nodeKey(nodeKey) {}
+
+    /// The draws of one slot: one below() or unit() per feature.
+    class Slot
+    {
+    public:
+        Slot(CounterSlotDraws & owner, uint64_t slot) : _owner(owner), _slot(slot) {}
+        uint32_t below(uint32_t range)
+        {
+            return boundedWord<cpu>(range, [this]() { return next(); });
+        }
+        double unit()
+        {
+            const double hi = double(next() >> 6);
+            const double lo = double(next() >> 5);
+            return (hi * twoPow26 * 2 + lo) / twoPow53;
+        }
+
+    private:
+        uint32_t next() { return _owner.word(_slot, _used++); }
+        CounterSlotDraws & _owner;
+        uint64_t _slot;
+        uint64_t _used = 0;
+    };
+
+    Slot forSlot(uint64_t slot) { return Slot(*this, slot); }
+
+    /// Reads slots [lo, hi) at once, so a batch scanned in any order costs one read.
+    void prepare(uint64_t lo, uint64_t hi)
+    {
+        if (lo >= _lo && hi <= _hi && _hi > _lo) return;
+        const size_t n = size_t(hi - lo > windowSlots ? hi - lo : windowSlots);
+        if (n * slotWords > _capacity)
+        {
+            if (!_words.reset(n * slotWords))
+            {
+                _status |= services::Status(services::ErrorMemoryAllocationFailed);
+                _lo = _hi = 0;
+                return;
+            }
+            _capacity = n * slotWords;
+        }
+        _status |= _rng.read(_nodeKey, nodeThresholdWords + slotWords * lo, n * slotWords, _words.get());
+        _lo = lo;
+        _hi = lo + n;
+    }
+
+    /// A uniform 64-bit key of feature f for ties between features, read in blocks of tieBlock features.
+    uint64_t tieKey(uint32_t f)
+    {
+        const uint64_t block = f / tieBlock;
+        if (block != _tieBlockIndex)
+        {
+            _status |= _rng.read(_nodeKey, nodeTieWords + 2 * block * tieBlock, 2 * tieBlock, _tieWords);
+            _tieBlockIndex = block;
+        }
+        const size_t i = 2 * (f % tieBlock);
+        return (uint64_t(_tieWords[i]) << 32) | _tieWords[i + 1];
+    }
+
+    const services::Status & status() const { return _status; }
+
+private:
+    // Slots a forward scan reads per call when a phase asks for one slot at a time; tie keys per read.
+    static constexpr size_t windowSlots = 64;
+    static constexpr uint64_t tieBlock  = 64;
+
+    uint32_t word(uint64_t slot, uint64_t i)
+    {
+        if (i >= slotWords)
+        {
+            uint32_t w = ~uint32_t(0);
+            _status |= _rng.read(_nodeKey, nodeOverflowWords + (slot << 32) + (i - slotWords), 1, &w);
+            return w;
+        }
+        prepare(slot, slot + 1);
+        if (!(slot >= _lo && slot < _hi)) return ~uint32_t(0); // allocation failed; status() reports it
+        return _words[size_t((slot - _lo) * slotWords + i)];
+    }
+
+    const CounterRng<cpu> & _rng;
+    uint64_t _nodeKey;
+    uint64_t _lo = 0, _hi = 0;
+    size_t _capacity = 0;
+    services::internal::TArray<uint32_t, cpu> _words;
+    uint64_t _tieBlockIndex = ~uint64_t(0);
+    uint32_t _tieWords[2 * tieBlock] {};
+    services::Status _status;
+};
+
+/**
+ *  \brief Splitter draws of one node for engines other than philox4x32x10, one uniform per slot of a batch
+ *
+ *  prepare draws one double of the user's stream per slot in [lo, hi), in slot order, so the draw a feature gets
+ *  does not depend on the order in which the histogram phase scans its lanes.
+ */
+template <CpuType cpu, typename Source>
+class StreamSlotDraws
+{
+public:
+    explicit StreamSlotDraws(StreamNodeDraws<cpu, Source> & draws) : _draws(draws) {}
+
+    /// The draw of one slot, made only when the splitter asks for it.
+    class Slot
+    {
+    public:
+        Slot(StreamSlotDraws & owner, uint64_t slot) : _owner(owner), _slot(slot) {}
+        uint32_t below(uint32_t range)
+        {
+            const uint32_t v = uint32_t(unit() * double(range));
+            return v < range ? v : range - 1;
+        }
+        double unit() { return _owner.value(_slot); }
+
+    private:
+        StreamSlotDraws & _owner;
+        uint64_t _slot;
+    };
+
+    Slot forSlot(uint64_t slot) { return Slot(*this, slot); }
+
+    void prepare(uint64_t lo, uint64_t hi)
+    {
+        if (lo >= _lo && hi <= _hi && _hi > _lo) return;
+        const size_t n = size_t(hi - lo);
+        if (n > _capacity)
+        {
+            if (!_u.reset(n))
+            {
+                _status |= services::Status(services::ErrorMemoryAllocationFailed);
+                _lo = _hi = 0;
+                return;
+            }
+            _capacity = n;
+        }
+        for (size_t i = 0; i < n; ++i) _u[i] = _draws.unit();
+        _lo = lo;
+        _hi = hi;
+    }
+
+    uint64_t tieKey(uint32_t) { return uint64_t(_draws.unit() * twoPow53); }
+
+    double value(uint64_t slot)
+    {
+        prepare(slot, slot + 1);
+        return slot >= _lo && slot < _hi ? _u[size_t(slot - _lo)] : 0.0;
+    }
+
+    services::Status status() const
+    {
+        services::Status s = _status;
+        s |= _draws.status();
+        return s;
+    }
+
+private:
+    StreamNodeDraws<cpu, Source> & _draws;
+    uint64_t _lo = 0, _hi = 0;
+    size_t _capacity = 0;
+    services::internal::TArray<double, cpu> _u;
+    services::Status _status;
+};
+
 // A node's permutation is a full identity array, reset per node, below this many features or when the
 // node may draw at least 1/8 of them; otherwise a table of the swapped positions, so a node with few
 // draws over many features costs O(draws^2) with small draws rather than O(p).
@@ -307,6 +487,8 @@ public:
     }
 
     bool exhausted() const { return _drawn == _p; }
+    /// Draws made so far: the position, in this node's draw order, of the next draw.
+    uint32_t drawn() const { return _drawn; }
 
     template <typename Draws>
     uint32_t next(Draws & draws)

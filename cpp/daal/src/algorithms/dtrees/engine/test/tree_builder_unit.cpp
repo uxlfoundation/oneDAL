@@ -595,6 +595,41 @@ TEST("the drawn feature is uniform over the features", "[unit]")
     REQUIRE(chiSquare(hits) < chiSquare7Dof999);
 }
 
+/// d with its single feature copied into p identical columns, so every split ties across the copies.
+Dataset copiesOf(const Dataset & d, size_t p)
+{
+    Dataset c = d;
+    c.p       = p;
+    c.x.assign(d.nRows * p, 0);
+    for (size_t i = 0; i < d.nRows; ++i)
+        for (size_t f = 0; f < p; ++f) c.x[i * p + f] = d.x[i];
+    return c;
+}
+
+TEST("a tie between features goes to each of them with equal chance", "[unit]")
+{
+    SKIP_IF(!counterDrawsSupported());
+    // Eight copies of one feature tie at every split; depth 1 shows the root's choice.
+    const Dataset d = copiesOf(classificationData(400, 1, 2, 52), 8);
+    BinningParams binning;
+    binning.maxBins         = 32;
+    constexpr size_t nTrees = 4000;
+    const std::vector<std::vector<uint16_t> > noBootstrap;
+    for (size_t k : { size_t(8), size_t(3) })
+        for (bool hist : { false, true })
+        {
+            TreeParams params;
+            params.nClasses        = 2;
+            params.featuresPerNode = k;
+            params.maxDepth        = 1;
+            params.denseThreshold  = 0;
+            std::vector<size_t> hits(d.p, 0);
+            for (const auto & t : train<ClsCountRecord, baseCpu>(d, params, nTrees, noBootstrap, 777, hist ? &binning : nullptr))
+                if (rowsOf(t)[0].featureIndex >= 0) ++hits[size_t(rowsOf(t)[0].featureIndex)];
+            REQUIRE(chiSquare(hits) < chiSquare7Dof999);
+        }
+}
+
 TEST("random thresholds are uniform over the node's range", "[unit]")
 {
     SKIP_IF(!counterDrawsSupported());
@@ -1010,6 +1045,36 @@ TEST("other engines fuse partitions, and fused nodes scan the histograms of thei
                                            train<RegCountRecord<double>, baseCpu>(d, unfused, nTrees, counts, 777, &binning, true);
         for (size_t t = 0; t < nTrees; ++t) requireSameTables(fused[t], plain[t]);
     }
+}
+
+TEST("the pass size does not change the trees", "[unit]")
+{
+    // Wide regression with every feature, and with most of them, takes several passes per node at the smallest pass.
+    constexpr size_t nTrees = 3;
+    const Dataset d         = regressionData(1500, 96, 78);
+    const auto counts       = bootstrapCounts(nTrees, 1500, 79);
+    BinningParams binning;
+    binning.maxBins = 32;
+    ThreadCountGuard one(1); // the stream order is fixed on one thread
+    for (bool counter : { true, false })
+        for (bool random : { false, true })
+            for (size_t k : { size_t(96), size_t(60) })
+            {
+                if (counter && !counterDrawsSupported()) continue;
+                TreeParams params;
+                params.featuresPerNode = k;
+                params.randomSplitter  = random;
+                params.counterDraws    = counter;
+                params.denseThreshold  = 0; // the histogram phase at every node
+                const auto base        = train<RegCountRecord<double>, baseCpu>(d, params, nTrees, counts, 777, &binning);
+                for (size_t bytes : { size_t(1), size_t(0) }) // 16 lanes per pass; one pass
+                {
+                    TreeParams other = params;
+                    other.passBytes  = bytes;
+                    const auto b     = train<RegCountRecord<double>, baseCpu>(d, other, nTrees, counts, 777, &binning);
+                    for (size_t t = 0; t < nTrees; ++t) requireSameTables(base[t], b[t]);
+                }
+            }
 }
 
 TEST("chunked histograms and partitions do not depend on chunking or the thread count", "[unit]")

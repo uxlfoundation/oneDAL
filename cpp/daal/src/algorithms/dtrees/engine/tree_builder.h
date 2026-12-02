@@ -49,6 +49,10 @@ namespace internal
 using daal::internal::CpuType;
 
 /// Tree-growing parameters, resolved once per fit from the public Parameter.
+// A histogram pass's planes take at most passPlaneBytes by default, so they stay in L2 (0: all of a node's lanes in
+// one pass). Batches of draws are made and ordered without regard to it, so the pass size does not change the trees.
+constexpr size_t passPlaneBytes = size_t(1) << 20;
+
 struct TreeParams
 {
     size_t nClasses            = 0; // 0 for regression
@@ -73,6 +77,7 @@ struct TreeParams
     // Partition passes build the children's histograms. With counter draws it does not change the trees; tests
     // turn it off to show it.
     bool fusePartition = true;
+    size_t passBytes   = passPlaneBytes; // tests vary it to show that it does not change the trees
 };
 
 /// Bins per feature that denseThreshold multiplies. With exact bins on every non-constant feature a

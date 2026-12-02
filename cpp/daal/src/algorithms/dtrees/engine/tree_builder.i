@@ -74,7 +74,11 @@ struct Candidate
     double sLeft      = 0;     // regression: weighted response sum going left, for the children's centers
     bool byBin        = false; // histogram split: rows route by bin, which agrees with threshold on the training rows
     uint32_t splitBin = 0;     // ordered: bins <= splitBin and the missing bin go left; categorical: bin == splitBin
+    uint64_t priority = 0;     // between features with equal proxies the smaller wins: draw position, or a tie key
 };
+
+// A candidate whose tie key is drawn only when it ties (nodes that search every feature).
+constexpr uint64_t unkeyedPriority = ~uint64_t(0);
 
 /// Scratch for one node. A node that calls no parallel algorithm uses its thread's scratch, as the thread
 /// never runs another node while it holds it. A node that sorts or builds histograms in parallel can have
@@ -91,14 +95,16 @@ struct NodeScratch
     LargeArray<uint32_t, cpu> label;
     LargeArray<double, cpu> classWeights;
     LargeArray<uint32_t, cpu> permutation;
-    LargeArray<uint32_t, cpu> lanes; // histogram phase: the features of a pass
+    LargeArray<uint32_t, cpu> lanes; // a node's batch of drawn features
+    LargeArray<uint32_t, cpu> ranks; // their positions in the node's draw order (slots of their splitter draws)
     size_t capacity = 0;
     bool baseReady  = false; // set only once every base array is allocated, so a failed call is retried
 
     bool ensureBase(size_t nClasses, size_t nFeatures)
     {
         if (baseReady) return true;
-        baseReady = permutation.reset(2 * nFeatures) && lanes.reset(nFeatures) && (!nClasses || classWeights.reset(2 * nClasses));
+        baseReady =
+            permutation.reset(2 * nFeatures) && lanes.reset(nFeatures) && ranks.reset(nFeatures) && (!nClasses || classWeights.reset(2 * nClasses));
         return baseReady;
     }
 
@@ -139,11 +145,6 @@ inline double randomThreshold(double lo, double hi, bool anyFinite, double flo, 
     return t >= a && (std::isfinite(hi) ? t < b : t <= b) ? t : a;
 }
 } // namespace exact
-
-// A histogram pass's planes take at most passPlaneBytes, so they stay in L2 (0: all of a node's lanes in one pass).
-// A fixed size rather than the host's L2: with stream engines the pass size orders feature and threshold draws, so
-// it would make the trees depend on the host.
-constexpr size_t passPlaneBytes = size_t(1) << 20;
 
 /// The largest algorithmFPType value at or below threshold t. Float prediction compares x > float(t), so a t
 /// rounded up onto a training value would send that value right; no float lies between the result and t, so
@@ -187,6 +188,7 @@ struct NodeCarry
     // the exact phase, as rows in one bin can still differ in value.
     NodeArray<uint64_t, cpu> bits;
     NodeArray<uint32_t, cpu> lanes;
+    NodeArray<uint32_t, cpu> ranks; // each lane's position in the node's draw order
     size_t nLanes = 0;
     hist::Planes<Record, cpu> planes;
 };
@@ -282,6 +284,7 @@ public:
           _params(params),
           _inputs(inputs),
           _k(params.featuresPerNode && params.featuresPerNode < data.nFeatures ? params.featuresPerNode : data.nFeatures),
+          _allFeatures(_k == data.nFeatures),
           _passLanes(passLanes(params, _k)),
           _denseRecords(params.denseThreshold * (data.bins ? denseBins<cpu>(*data.bins, params.maxBins) : double(params.maxBins))),
           _words(bitWords<cpu>(data.nFeatures)),
@@ -388,7 +391,7 @@ public:
             // An exact phase after an all-constant histogram phase restarts the feature draws.
             CounterNodeDraws<cpu> features(ctx.rng, item.key);
             CounterNodeDraws<cpu> restart(ctx.rng, item.key);
-            CounterNodeDraws<cpu> splits(ctx.rng, item.key, nodeThresholdWords);
+            CounterSlotDraws<cpu> splits(ctx.rng, item.key);
             best = searchNode(ctx, item.carry, records, item.n, histNode, nChunks, *scratch, cost, features, restart, splits, s);
             s |= features.status();
             s |= restart.status();
@@ -397,8 +400,9 @@ public:
         else
         {
             StreamNodeDraws<cpu, TreeInputs<Record, cpu> > draws(_inputs);
-            best = searchNode(ctx, item.carry, records, item.n, histNode, nChunks, *scratch, cost, draws, draws, draws, s);
-            s |= draws.status();
+            StreamSlotDraws<cpu, TreeInputs<Record, cpu> > splits(draws);
+            best = searchNode(ctx, item.carry, records, item.n, histNode, nChunks, *scratch, cost, draws, draws, splits, s);
+            s |= splits.status();
         }
         if (item.carry) item.carry->planes.release();
         DAAL_CHECK_STATUS_VAR(s);
@@ -455,8 +459,9 @@ public:
                 break;
             }
             if (!fuse) continue;
-            s = drawChildLanes(ctx, child);
-            if (s && child.carry->nLanes) targets[c] = { child.carry->lanes.get(), child.carry->nLanes, &child.carry->planes, child.center };
+            s                      = drawChildLanes(ctx, child);
+            const size_t firstPass = child.carry->nLanes < _passLanes ? child.carry->nLanes : _passLanes;
+            if (s && firstPass) targets[c] = { child.carry->lanes.get(), firstPass, &child.carry->planes, child.center };
         }
         ctx.carries.destroy(item.carry);
         item.carry = nullptr;
@@ -629,59 +634,119 @@ private:
         if (byValue || (_data.bins && _data.bins->exactBins(f))) setBit<cpu>(c->bits.get() + _words, f);
     }
 
-    /// Lanes of one histogram pass: as many as keep its planes within passPlaneBytes, a multiple of laneAlign.
+    /// Lanes of one histogram pass: as many as keep its planes within passBytes, a multiple of laneAlign.
     static size_t passLanes(const TreeParams & params, size_t k)
     {
-        if (!passPlaneBytes) return k;
+        if (!params.passBytes) return k;
         const size_t perLane = hist::planeBytes<cpu, Record>(params.maxBins + 1, hist::laneAlign, params.nClasses) / hist::laneAlign;
-        size_t lanes         = perLane ? passPlaneBytes / perLane / hist::laneAlign * hist::laneAlign : k;
+        size_t lanes         = perLane ? params.passBytes / perLane / hist::laneAlign * hist::laneAlign : k;
         if (lanes < hist::laneAlign) lanes = hist::laneAlign;
         return lanes < k ? lanes : k;
     }
 
-    /// The next up to want draws of the permutation that are not in the constant list.
+    /// The next up to want draws of the permutation that are not in the constant list, with their positions.
     template <typename Draws>
-    static size_t drawLanes(FeaturePermutation<cpu> & permutation, Draws & draws, const uint64_t * constant, size_t want, uint32_t * lanes)
+    static size_t drawLanes(FeaturePermutation<cpu> & permutation, Draws & draws, const uint64_t * constant, size_t want, uint32_t * lanes,
+                            uint32_t * ranks)
     {
         size_t n = 0;
         while (n < want && !permutation.exhausted())
         {
-            const uint32_t f = permutation.next(draws);
-            if (!testBit<cpu>(constant, f)) lanes[n++] = f;
+            const uint32_t rank = permutation.drawn();
+            const uint32_t f    = permutation.next(draws);
+            if (testBit<cpu>(constant, f)) continue;
+            lanes[n] = f;
+            ranks[n] = rank;
+            ++n;
         }
         return n;
     }
 
-    /// A child's first histogram pass draws: with counter draws as its histSearch will make them again, from
-    /// a stream for its histSearch to take (takeLanes).
+    /// With k = p: every feature not in the constant list, in index order; a feature is its own slot.
+    size_t allLanes(const uint64_t * constant, uint32_t * lanes, uint32_t * ranks) const
+    {
+        size_t n = 0;
+        for (uint32_t f = 0; f < uint32_t(_data.nFeatures); ++f)
+        {
+            if (testBit<cpu>(constant, f)) continue;
+            lanes[n] = f;
+            ranks[n] = f;
+            ++n;
+        }
+        return n;
+    }
+
+    /// c over best: the larger proxy; between equal proxies the smaller priority, a uniform choice among the tied
+    /// features that does not depend on scan order. Nodes that search every feature draw tie keys only on a tie.
+    template <typename SplitDraws>
+    static bool better(Candidate & c, Candidate & best, SplitDraws & splits)
+    {
+        if (!c.valid) return false;
+        if (!best.valid || c.proxy > best.proxy) return true;
+        if (!(c.proxy == best.proxy)) return false;
+        if (best.priority == exact::unkeyedPriority) best.priority = splits.tieKey(best.feature);
+        if (c.priority == exact::unkeyedPriority) c.priority = splits.tieKey(c.feature);
+        return c.priority < best.priority;
+    }
+
+    /// A batch of more than one pass sorted by feature, so its passes read disjoint lines of a bin row.
+    void arrange(size_t n, uint32_t * lanes, uint32_t * ranks) const
+    {
+        if (n > _passLanes) daal::algorithms::internal::qSort<uint32_t, uint32_t, cpu>(n, lanes, ranks);
+    }
+
+    /// A child's first batch, arranged as its histSearch will arrange it; the fused partition builds its first pass.
+    /// With counter draws, or k = p, its histSearch makes the batch again; from a stream it takes it (takeLanes).
     services::Status drawChildLanes(TreeContext & ctx, WorkItem & child) const
     {
+        NodeCarry<Record, cpu> & c = *child.carry;
+        DAAL_CHECK_MALLOC(c.lanes.reset(_k) && c.ranks.reset(_k));
+        if (_allFeatures)
+        {
+            c.nLanes = allLanes(c.bits.get(), c.lanes.get(), c.ranks.get());
+            return services::Status();
+        }
         // No parallel call until the draws are made, so the thread's scratch is free (NodeScratch).
         Scratch * scratch = _scratch.local();
         DAAL_CHECK_MALLOC(scratch && scratch->ensureBase(_params.nClasses, _data.nFeatures));
-        DAAL_CHECK_MALLOC(child.carry->lanes.reset(_k));
         FeaturePermutation<cpu> permutation(uint32_t(_data.nFeatures), _k, scratch->permutation.get());
+        services::Status s;
         if (!_params.counterDraws)
         {
             StreamNodeDraws<cpu, TreeInputs<Record, cpu> > draws(_inputs);
-            child.carry->nLanes = drawLanes(permutation, draws, child.carry->bits.get(), _passLanes, child.carry->lanes.get());
-            return draws.status();
+            c.nLanes = drawLanes(permutation, draws, c.bits.get(), _k, c.lanes.get(), c.ranks.get());
+            s        = draws.status();
         }
-        CounterNodeDraws<cpu> draws(ctx.rng, child.key);
-        child.carry->nLanes = drawLanes(permutation, draws, child.carry->bits.get(), _passLanes, child.carry->lanes.get());
-        return draws.status();
+        else
+        {
+            CounterNodeDraws<cpu> draws(ctx.rng, child.key);
+            c.nLanes = drawLanes(permutation, draws, c.bits.get(), _k, c.lanes.get(), c.ranks.get());
+            s        = draws.status();
+        }
+        arrange(c.nLanes, c.lanes.get(), c.ranks.get());
+        return s;
     }
 
-    /// A stream fit's first pass at a fused node: the lanes its parent drew, which a stream cannot repeat,
-    /// taken from the permutation in draw order so later draws continue it.
-    static DAAL_FORCENOINLINE size_t takeLanes(FeaturePermutation<cpu> & permutation, const NodeCarry<Record, cpu> & carry, uint32_t * lanes)
+    /// A stream fit's first batch at a fused node: the lanes its parent drew, which a stream cannot repeat, taken
+    /// into the permutation in the parent's draw order, so their positions keep that order and later draws follow.
+    static DAAL_FORCENOINLINE size_t takeLanes(FeaturePermutation<cpu> & permutation, const NodeCarry<Record, cpu> & carry, uint32_t * lanes,
+                                               uint32_t * ranks)
     {
-        for (size_t j = 0; j < carry.nLanes; ++j)
+        const size_t n = carry.nLanes;
+        // lanes first holds lane indices sorted by the parent's positions, then the carry's lanes.
+        for (size_t j = 0; j < n; ++j)
         {
-            permutation.take(carry.lanes[j]);
-            lanes[j] = carry.lanes[j];
+            ranks[j] = carry.ranks[j];
+            lanes[j] = uint32_t(j);
         }
-        return carry.nLanes;
+        daal::algorithms::internal::qSort<uint32_t, uint32_t, cpu>(n, ranks, lanes);
+        for (size_t t = 0; t < n; ++t)
+        {
+            permutation.take(carry.lanes[lanes[t]]);
+            ranks[lanes[t]] = uint32_t(t);
+        }
+        for (size_t j = 0; j < n; ++j) lanes[j] = carry.lanes[j];
+        return n;
     }
 
     template <typename BinT>
@@ -790,86 +855,128 @@ private:
         return exactSearch(ctx, carry, records, n, scratch, cost, histNode ? restart : features, splits, status);
     }
 
-    /// The best split over the node's first k non-constant features in draw order.
-    /// Features on the by-value constant list are skipped as the search would find them constant.
+    /// The best split over the node's first k non-constant features in draw order, or over every feature in index
+    /// order when k = p. Features on the by-value constant list are skipped as the search would find them constant.
     template <typename FeatureDraws, typename SplitDraws>
     Candidate exactSearch(TreeContext & ctx, NodeCarry<Record, cpu> * carry, const Record * records, size_t n, Scratch & scratch, Cost & cost,
                           FeatureDraws & features, SplitDraws & splits, services::Status & status) const
     {
-        FeaturePermutation<cpu> permutation(uint32_t(_data.nFeatures), _k, scratch.permutation.get());
         const uint64_t * known = exactConstantBits(carry);
         Candidate best;
-        size_t visited = 0;
-        while (visited < _k && !permutation.exhausted())
+        // Constant features do not count toward k, as in sklearn.
+        auto search = [&](uint32_t f, uint64_t slot, uint64_t priority) {
+            bool constant = false;
+            auto draw     = splits.forSlot(slot);
+            Candidate c   = splitOnFeature(ctx, records, n, scratch, cost, draw, f, constant, status);
+            if (constant) markConstant(carry, f, true);
+            c.priority = priority;
+            if (status && !constant && better(c, best, splits)) best = c;
+            return status && !constant;
+        };
+        if (_allFeatures)
         {
-            const uint32_t f = permutation.next(features);
-            if (testBit<cpu>(known, f)) continue;
-            bool constant     = false;
-            const Candidate c = splitOnFeature(ctx, records, n, scratch, cost, splits, f, constant, status);
-            if (!status) return best;
-            if (constant) // constant features do not count toward k, as in sklearn
-            {
-                markConstant(carry, f, true);
-                continue;
-            }
-            ++visited;
-            if (c.valid && (!best.valid || c.proxy > best.proxy)) best = c;
+            for (uint32_t f = 0; f < uint32_t(_data.nFeatures) && status; ++f)
+                if (!testBit<cpu>(known, f)) search(f, f, exact::unkeyedPriority);
+            return best;
+        }
+        FeaturePermutation<cpu> permutation(uint32_t(_data.nFeatures), _k, scratch.permutation.get());
+        size_t visited = 0;
+        while (visited < _k && !permutation.exhausted() && status)
+        {
+            const uint32_t rank = permutation.drawn();
+            const uint32_t f    = permutation.next(features);
+            if (!testBit<cpu>(known, f) && search(f, rank, rank)) ++visited;
         }
         return best;
     }
 
-    /// The histogram phase's search: each pass draws the features still needed for k non-constant ones
-    /// and histograms them together; lanes constant by bins, and features on the node's list, do not
-    /// count toward k. The first pass uses the histograms the parent built, if any.
+    /// The histogram phase's search: each batch draws the features still needed for k non-constant ones (with
+    /// k = p, every feature in index order) and histograms them in passes of up to _passLanes; lanes constant by bins,
+    /// and features on the node's list, do not count toward k. The first pass uses the histograms the parent built.
     template <typename FeatureDraws, typename SplitDraws>
     Candidate histSearch(TreeContext & ctx, NodeCarry<Record, cpu> * carry, const Record * records, size_t n, size_t nChunks, Scratch & scratch,
                          Cost & cost, FeatureDraws & features, SplitDraws & splits, bool & allConstant, services::Status & status) const
     {
-        FeaturePermutation<cpu> permutation(uint32_t(_data.nFeatures), _k, scratch.permutation.get());
+        // Unused with k = p, so empty there: a dense permutation costs O(p) to set up.
+        FeaturePermutation<cpu> permutation(_allFeatures ? 0 : uint32_t(_data.nFeatures), _k, scratch.permutation.get());
         const uint64_t * known = constantBits(carry);
         uint32_t * lanes       = scratch.lanes.get();
+        uint32_t * ranks       = scratch.ranks.get();
         hist::Planes<Record, cpu> own;
         bool carried = carry && carry->nLanes;
         Candidate best;
         size_t visited = 0;
+        bool drawnAll  = false;
         allConstant    = true;
-        while (visited < _k)
+        while (visited < _k && !drawnAll)
         {
-            const size_t want   = _k - visited < _passLanes ? _k - visited : _passLanes;
-            const bool take     = carried && !_params.counterDraws;
-            const size_t nLanes = take ? takeLanes(permutation, *carry, lanes) : drawLanes(permutation, features, known, want, lanes);
-            if (!nLanes) break;
-            const hist::Planes<Record, cpu> * planes = &own;
+            const bool take = carried && !_params.counterDraws && !_allFeatures;
+            size_t nBatch   = 0;
+            if (_allFeatures)
+            {
+                nBatch   = allLanes(known, lanes, ranks);
+                drawnAll = true;
+            }
+            else
+            {
+                nBatch = take ? takeLanes(permutation, *carry, lanes, ranks) : drawLanes(permutation, features, known, _k - visited, lanes, ranks);
+                if (!take) arrange(nBatch, lanes, ranks);
+            }
+            if (!nBatch) break;
+            bool fromParent = carried;
             if (carried)
             {
-                // With counter draws the parent drew these lanes from the same key and lists.
-                bool same = carry->nLanes == nLanes;
-                for (size_t j = 0; j < nLanes && same && !take; ++j) same = carry->lanes[j] == lanes[j];
+                // With counter draws, or k = p, the parent made these lanes from the same key and lists.
+                bool same = carry->nLanes == nBatch;
+                for (size_t j = 0; j < nBatch && same && !take; ++j) same = carry->lanes[j] == lanes[j] && carry->ranks[j] == ranks[j];
                 if (!same)
                 {
                     status = services::Status(services::ErrorIncorrectInternalFunctionParameter);
                     return best;
                 }
-                planes  = &carry->planes;
                 carried = false;
             }
-            else
+            if (_params.randomSplitter)
             {
-                status = hist::build(records, n, *_data.bins, lanes, nLanes, _params.nClasses, nChunks, _prefetch, nodeCenter(cost), own);
-                if (!status) return best;
-            }
-            for (size_t j = 0; j < nLanes; ++j)
-            {
-                bool constant     = false;
-                const Candidate c = scanLane(*planes, j, lanes[j], n, cost, splits, constant);
-                if (constant)
+                uint64_t lo = ranks[0], hi = ranks[0];
+                for (size_t j = 1; j < nBatch; ++j)
                 {
-                    markConstant(carry, lanes[j], false);
-                    continue;
+                    lo = ranks[j] < lo ? ranks[j] : lo;
+                    hi = ranks[j] > hi ? ranks[j] : hi;
                 }
-                allConstant = false;
-                ++visited;
-                if (c.valid && (!best.valid || c.proxy > best.proxy)) best = c;
+                splits.prepare(lo, hi + 1);
+            }
+            for (size_t first = 0; first < nBatch; first += _passLanes)
+            {
+                const uint32_t * pass                    = lanes + first;
+                const uint32_t * passRanks               = ranks + first;
+                const size_t nLanes                      = nBatch - first < _passLanes ? nBatch - first : _passLanes;
+                const hist::Planes<Record, cpu> * planes = &own;
+                if (fromParent)
+                {
+                    planes     = &carry->planes;
+                    fromParent = false;
+                }
+                else
+                {
+                    status = hist::build(records, n, *_data.bins, pass, nLanes, _params.nClasses, nChunks, _prefetch, nodeCenter(cost), own);
+                    if (!status) return best;
+                }
+                for (size_t j = 0; j < nLanes; ++j)
+                {
+                    bool constant = false;
+                    auto draw     = splits.forSlot(passRanks[j]);
+                    Candidate c   = scanLane(*planes, j, pass[j], n, cost, draw, constant);
+                    if (constant)
+                    {
+                        markConstant(carry, pass[j], false);
+                        continue;
+                    }
+                    allConstant = false;
+                    ++visited;
+                    c.priority = _allFeatures ? exact::unkeyedPriority : passRanks[j];
+                    if (better(c, best, splits)) best = c;
+                }
             }
         }
         return best;
@@ -1279,6 +1386,7 @@ private:
     const TreeParams _params;
     TreeInputs<Record, cpu> & _inputs;
     const size_t _k;
+    const bool _allFeatures;    // k = p: every feature in index order, no feature draws
     const size_t _passLanes;    // lanes of one histogram pass
     const double _denseRecords; // nodes of fewer records take the exact phase
     const size_t _words;        // per constant list

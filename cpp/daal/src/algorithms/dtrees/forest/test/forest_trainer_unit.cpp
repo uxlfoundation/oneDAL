@@ -830,13 +830,31 @@ TEST("a fractional denseThreshold is read, and a negative or NaN one is rejected
         hpc::Hyperparameter hp;
         REQUIRE(hp.set(hpc::denseThreshold, value).ok());
         return decision_forest::internal::readEngineHyperparameters(&hp, hpc::denseThreshold, hpc::chunkRows, hpc::maxChunks, hpc::treesInFlight,
-                                                                    hpc::legacyTraining, out);
+                                                                    hpc::legacyTraining, hpc::passBytes, out);
     };
     decision_forest::internal::EngineHyperparameters out;
     REQUIRE(read(0.25, out).ok());
     REQUIRE(out.denseThreshold == 0.25);
     REQUIRE(!read(-0.5, out).ok());
     REQUIRE(!read(std::nan(""), out).ok());
+}
+
+TEST("passBytes is read, 0 included, and a negative one is rejected", "[unit]")
+{
+    namespace hpc = cls::training::internal;
+    auto read     = [](DAAL_INT64 value, decision_forest::internal::EngineHyperparameters & out) {
+        hpc::Hyperparameter hp;
+        REQUIRE(hp.set(hpc::passBytes, value).ok());
+        return decision_forest::internal::readEngineHyperparameters(&hp, hpc::denseThreshold, hpc::chunkRows, hpc::maxChunks, hpc::treesInFlight,
+                                                                        hpc::legacyTraining, hpc::passBytes, out);
+    };
+    decision_forest::internal::EngineHyperparameters out;
+    REQUIRE(out.passBytes == 1 << 20);
+    REQUIRE(read(1 << 19, out).ok());
+    REQUIRE(out.passBytes == 1 << 19);
+    REQUIRE(read(0, out).ok());
+    REQUIRE(out.passBytes == 0);
+    REQUIRE(!read(-1, out).ok());
 }
 
 TEST("MDA_Scaled is the mean over its standard error, the mean at zero variance, and 0 for one tree", "[unit]")

@@ -56,12 +56,13 @@ struct EngineHyperparameters
     DAAL_INT64 maxChunks     = 64;
     DAAL_INT64 treesInFlight = 0; // 0: no limit
     bool legacyTraining      = false;
+    DAAL_INT64 passBytes     = 1 << 20; // the engine's passPlaneBytes, checked where both are visible
 };
 
 /// Reads the ids that are set over the defaults; a set value out of range gives ErrorHyperparameterBadValue.
 template <typename HyperparameterType, typename DoubleIdType, typename IdType>
 services::Status readEngineHyperparameters(const HyperparameterType * hp, DoubleIdType denseThresholdId, IdType chunkRowsId, IdType maxChunksId,
-                                           IdType treesInFlightId, IdType legacyTrainingId, EngineHyperparameters & out)
+                                           IdType treesInFlightId, IdType legacyTrainingId, IdType passBytesId, EngineHyperparameters & out)
 {
     if (!hp) return services::Status();
     double d = 0;
@@ -71,11 +72,12 @@ services::Status readEngineHyperparameters(const HyperparameterType * hp, Double
     if (hp->find(maxChunksId, v)) out.maxChunks = v;
     if (hp->find(treesInFlightId, v)) out.treesInFlight = v;
     if (hp->find(legacyTrainingId, v)) out.legacyTraining = v != 0;
+    if (hp->find(passBytesId, v)) out.passBytes = v;
     // NaN by its bits, as fast-math builds may fold a comparison with NaN.
     DAAL_UINT64 bits = 0;
     std::memcpy(&bits, &out.denseThreshold, sizeof(bits));
     const bool isNaN = (bits & 0x7fffffffffffffffull) > 0x7ff0000000000000ull;
-    if (isNaN || out.denseThreshold < 0 || out.chunkRows < 0 || out.maxChunks < 1 || out.treesInFlight < 0)
+    if (isNaN || out.denseThreshold < 0 || out.chunkRows < 0 || out.maxChunks < 1 || out.treesInFlight < 0 || out.passBytes < 0)
         return services::Status(services::ErrorHyperparameterBadValue);
     return services::Status();
 }
@@ -106,7 +108,8 @@ enum HyperparameterId
     maxChunks             = 4,
     treesInFlight         = 5,
     legacyTraining        = 6,
-    hyperparameterIdCount = 7
+    passBytes             = 7, // histogram planes per pass; 0: one pass
+    hyperparameterIdCount = 8
 };
 
 enum DoubleHyperparameterId
@@ -199,7 +202,8 @@ enum HyperparameterId
     maxChunks             = 3,
     treesInFlight         = 4,
     legacyTraining        = 5,
-    hyperparameterIdCount = 6
+    passBytes             = 6, // histogram planes per pass; 0: one pass
+    hyperparameterIdCount = 7
 };
 
 enum DoubleHyperparameterId

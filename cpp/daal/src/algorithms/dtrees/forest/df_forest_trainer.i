@@ -684,6 +684,9 @@ services::Status trainForest(const data_management::NumericTable & x, const data
     tp.maxBins             = par.maxBins;
     tp.chunkRows           = size_t(hp.chunkRows);
     tp.maxChunks           = size_t(hp.maxChunks);
+    tp.passBytes           = size_t(hp.passBytes);
+    static_assert(decision_forest::internal::EngineHyperparameters().passBytes == static_cast<DAAL_INT64>(eng::passPlaneBytes),
+                  "the passBytes default is the engine's passPlaneBytes");
 
     eng::TreeData<algorithmFPType, cpu> data;
     data.x           = &xr;
