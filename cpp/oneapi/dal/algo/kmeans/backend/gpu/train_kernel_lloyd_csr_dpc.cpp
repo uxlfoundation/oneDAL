@@ -135,7 +135,7 @@ struct train_kernel_gpu<Float, method::lloyd_csr, task::clustering> {
         auto cluster_counts =
             pr::ndarray<std::int32_t, 1>::empty(queue, cluster_count, sycl::usm::alloc::device);
         const auto partition_count =
-            get_centroid_partition_count(queue, row_count, cluster_count, column_count);
+            get_centroid_partition_count<Float>(queue, row_count, cluster_count, column_count);
         auto centroid_partial_sums =
             pr::ndarray<Float, 1>::empty(queue,
                                          cluster_count * partition_count * column_count,

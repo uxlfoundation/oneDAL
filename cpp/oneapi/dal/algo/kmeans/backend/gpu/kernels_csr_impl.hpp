@@ -203,18 +203,21 @@ Float calc_objective_function(sycl::queue& q,
 }
 
 /// Number of row partitions whose per-cluster partial sums `update_centroids` keeps in its
-/// scratch buffer; bounded so the buffer holds at most :expr:`2^24` values.
+/// scratch buffer; bounded so the buffer takes at most 128 MiB.
 ///
+/// @tparam Float             The floating-point type of the partial sums
 /// @param[in] q              The SYCL* queue object
 /// @param[in] row_count      Number of rows in the input dataset
 /// @param[in] cluster_count  Number of clusters
 /// @param[in] column_count   Number of columns in the input dataset
 /// @return                   The partition count, at least 1
+template <typename Float>
 inline std::int64_t get_centroid_partition_count(sycl::queue& q,
                                                  std::int64_t row_count,
                                                  std::int64_t cluster_count,
                                                  std::int64_t column_count) {
-    constexpr std::int64_t max_partial_sum_count = std::int64_t(1) << 24;
+    constexpr std::int64_t max_scratch_bytes = std::int64_t(128) << 20;
+    constexpr std::int64_t max_partial_sum_count = max_scratch_bytes / sizeof(Float);
     const std::int64_t by_rows =
         std::min<std::int64_t>(bk::device_max_wg_size(q) * 8, bk::down_pow2(row_count));
     const std::int64_t by_memory = max_partial_sum_count / (cluster_count * column_count);
