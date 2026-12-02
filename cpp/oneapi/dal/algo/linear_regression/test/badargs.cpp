@@ -18,6 +18,7 @@
 
 #include "oneapi/dal/algo/linear_regression/partial_train.hpp"
 #include "oneapi/dal/algo/linear_regression/finalize_train.hpp"
+#include "oneapi/dal/algo/linear_regression/infer.hpp"
 #include "oneapi/dal/algo/linear_regression/train.hpp"
 #include "oneapi/dal/table/homogen.hpp"
 
@@ -91,6 +92,27 @@ LR_BADARG_TEST("throws if the partial result is empty or inconsistent") {
                       domain_error);
     REQUIRE_THROWS_AS(this->finalize_train(desc, params, partial), invalid_argument);
     REQUIRE_THROWS_AS(this->train(desc, params, homogen_table{}, y), domain_error);
+}
+
+LR_BADARG_TEST("throws if the model does not match the infer data") {
+    using Float = std::tuple_element_t<0, TestType>;
+    using Method = std::tuple_element_t<1, TestType>;
+    using Task = std::tuple_element_t<2, TestType>;
+    SKIP_IF(this->not_float64_friendly());
+    constexpr std::int64_t row_count = 8;
+    std::vector<Float> values(row_count * 3);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        values[i] = Float((i * 7) % 11);
+    }
+    const auto x3 = homogen_table::wrap(values.data(), row_count, 3);
+    const auto x2 = homogen_table::wrap(values.data(), row_count, 2);
+    const auto y = homogen_table::wrap(values.data(), row_count, 1);
+
+    const auto desc = descriptor<Float, Method, Task>(true);
+    const auto model = this->train(desc, x3, y).get_model();
+    REQUIRE_THROWS_AS(this->infer(desc, x2, model), invalid_argument);
+    REQUIRE_THROWS_AS(this->infer(desc, x3, linear_regression::model<Task>{}), domain_error);
+    REQUIRE_NOTHROW(this->infer(desc, x3, model));
 }
 
 } // namespace oneapi::dal::linear_regression::test

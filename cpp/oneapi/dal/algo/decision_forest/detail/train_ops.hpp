@@ -65,6 +65,9 @@ struct train_ops {
             input.get_data().get_row_count() != input.get_weights().get_row_count()) {
             throw invalid_argument(msg::input_data_rc_neq_input_weights_rc());
         }
+        if (input.get_weights().has_data() && input.get_weights().get_column_count() != 1) {
+            throw invalid_argument(msg::weights_column_count_ne_1());
+        }
         if (!params.get_bootstrap() &&
             (params.get_variable_importance_mode() == variable_importance_mode::mda_raw ||
              params.get_variable_importance_mode() == variable_importance_mode::mda_scaled)) {

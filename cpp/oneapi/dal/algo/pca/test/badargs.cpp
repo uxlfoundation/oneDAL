@@ -153,4 +153,30 @@ PCA_BADARG_TEST("throws if the partial result is empty or inconsistent") {
     REQUIRE_THROWS_AS(this->finalize_train(pca_desc, partial), invalid_argument);
 }
 
+PCA_BADARG_TEST("throws if the model statistics do not match the infer data") {
+    const auto pca_desc = this->get_descriptor().set_component_count(2);
+    const std::vector<float> values(3, 1.0f);
+    const auto wide = homogen_table::wrap(values.data(), 1, 3);
+    // Copies of a model share their tables, so each case trains its own model.
+    const auto train = [&]() {
+        return this->train(pca_desc, this->get_train_data()).get_model();
+    };
+
+    REQUIRE_THROWS_AS(this->infer(pca_desc, train().set_means(wide), this->get_infer_data()),
+                      invalid_argument);
+    REQUIRE_THROWS_AS(this->infer(pca_desc, train().set_variances(wide), this->get_infer_data()),
+                      invalid_argument);
+    REQUIRE_NOTHROW(this->infer(pca_desc, train(), this->get_infer_data()));
+}
+
+using pca_precomputed_types = COMBINE_TYPES((float), (pca::method::precomputed));
+
+TEMPLATE_LIST_TEST_M(pca_badarg_test,
+                     "throws if the precomputed matrix is not square",
+                     "[pca][badarg]",
+                     pca_precomputed_types) {
+    REQUIRE_THROWS_AS(this->train(this->get_descriptor(), this->get_train_data()),
+                      invalid_argument);
+}
+
 } // namespace oneapi::dal::pca::test

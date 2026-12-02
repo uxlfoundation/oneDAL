@@ -166,6 +166,13 @@ MSG(conv_tol_lt_zero, "Convergence tolerance is less than zero")
 MSG(input_data_cc_neq_partial_result_cc,
     "Input data column count is not equal to the column count the partial result was computed for")
 MSG(input_data_is_empty, "Input data is empty")
+MSG(input_model_class_count_neq_desc_class_count,
+    "Input model class count is not equal to class count provided in descriptor")
+MSG(input_model_coeffs_cc_neq_input_data_cc,
+    "Input model coefficient column count is not equal to input data column count plus one")
+MSG(input_model_coeffs_rc_neq_one, "Input model coefficient row count is not equal to one")
+MSG(input_model_data_cc_neq_input_data_cc,
+    "Input model training data column count is not equal to input data column count")
 MSG(input_data_rc_neq_input_responses_rc,
     "Input data row count is not equal to input responses row count")
 MSG(input_data_rc_neq_input_weights_rc,
@@ -288,12 +295,19 @@ MSG(target_graph_is_smaller_than_pattern_graph, "Target graph is smaller than pa
 MSG(component_count_lt_zero, "Component count is lower than zero")
 MSG(input_data_cc_lt_desc_component_count,
     "Input data column count is lower than component count provided in descriptor")
+MSG(input_data_is_not_square, "Input data is not a square matrix")
+MSG(input_model_eigenvalues_cc_lt_desc_component_count,
+    "Input model eigenvalues column count is lower than component count")
 MSG(input_model_eigenvectors_cc_neq_input_data_cc,
     "Input model eigenvectors column count is not equal to input data column count")
 MSG(input_model_eigenvectors_rc_neq_desc_component_count,
     "Eigenvectors' row count in input model is not equal to component count provided in descriptor")
 MSG(input_model_eigenvectors_rc_neq_input_data_cc,
     "Eigenvectors' row count in input model is not equal to input data column count")
+MSG(input_model_means_cc_neq_input_data_cc,
+    "Input model means column count is not equal to input data column count")
+MSG(input_model_variances_cc_neq_input_data_cc,
+    "Input model variances column count is not equal to input data column count")
 MSG(pca_svd_based_method_is_not_implemented_for_gpu,
     "PCA SVD-based method is not implemented for GPU")
 

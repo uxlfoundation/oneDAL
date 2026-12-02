@@ -84,8 +84,6 @@ struct train_ops {
         [[maybe_unused]] const std::int64_t r_count = //
             input.get_responses().get_column_count();
 
-        ONEDAL_ASSERT(r_count == 1);
-
         if (res.test(result_options::coefficients)) {
             [[maybe_unused]] const table& coefficients = //
                 result.get_coefficients();

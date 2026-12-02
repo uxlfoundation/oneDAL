@@ -55,4 +55,25 @@ TEMPLATE_LIST_TEST_M(log_reg_batch_test,
     this->run_test();
 }
 
+TEMPLATE_LIST_TEST_M(log_reg_batch_test,
+                     "LogReg throws if the model does not match the infer data",
+                     "[logreg][batch][badarg]",
+                     log_reg_types) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->get_policy().is_cpu());
+    this->gen_dimensions();
+    this->gen_input(true, 0.5);
+    const auto desc = this->get_descriptor();
+    const std::int64_t column_count = this->X_test_.get_column_count();
+
+    REQUIRE_THROWS_AS(this->infer(desc, this->X_test_, model<>{}), domain_error);
+    std::vector<typename TestFixture::float_t> values(2 * (column_count + 1), 0);
+    const auto narrow = homogen_table::wrap(values.data(), 1, column_count);
+    REQUIRE_THROWS_AS(this->infer(desc, this->X_test_, model<>{}.set_packed_coefficients(narrow)),
+                      invalid_argument);
+    const auto two_rows = homogen_table::wrap(values.data(), 2, column_count + 1);
+    REQUIRE_THROWS_AS(this->infer(desc, this->X_test_, model<>{}.set_packed_coefficients(two_rows)),
+                      invalid_argument);
+}
+
 } // namespace oneapi::dal::logistic_regression::test

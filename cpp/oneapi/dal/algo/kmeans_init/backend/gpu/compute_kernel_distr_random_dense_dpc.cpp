@@ -44,7 +44,7 @@ compute_result<Task> compute_kernel_distr<Float, Method, Task>::operator()(
     const auto feature_count = data_table.get_column_count();
 
     ONEDAL_ASSERT(0 < cluster_count);
-    ONEDAL_ASSERT(cluster_count < sample_count);
+    ONEDAL_ASSERT(cluster_count <= sample_count);
 
     auto data = pr::table2ndarray<Float>(queue, data_table, sycl::usm::alloc::device);
 
@@ -74,7 +74,7 @@ namespace misc {
 ids_arr_t generate_random_indices(std::int64_t count, std::int64_t scount, std::int64_t seed) {
     ids_arr_t result = ids_arr_t::empty(count);
     auto ndres = pr::ndview<std::int64_t, 1>::wrap(result.get_mutable_data(), { count });
-    ONEDAL_ASSERT(count < scount);
+    ONEDAL_ASSERT(count <= scount);
     pr::partial_fisher_yates_shuffle(ndres, scount, seed);
     return result;
 }

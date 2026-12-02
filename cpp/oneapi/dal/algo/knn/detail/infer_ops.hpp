@@ -49,6 +49,9 @@ struct infer_ops {
                               const input_t& input,
                               const result_t& result) const {
         if constexpr (!std::is_same_v<task_t, task::search>) {
+            if (!result.get_result_options().test(result_options::responses)) {
+                return;
+            }
             ONEDAL_ASSERT(result.get_responses().get_column_count() == 1);
             ONEDAL_ASSERT(result.get_responses().get_row_count() ==
                           input.get_data().get_row_count());

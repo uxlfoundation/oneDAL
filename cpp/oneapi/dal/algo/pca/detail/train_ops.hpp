@@ -55,21 +55,33 @@ struct train_ops {
         if (input.get_data().get_column_count() < desc.get_component_count()) {
             throw invalid_argument(msg::input_data_cc_lt_desc_component_count());
         }
+        if constexpr (std::is_same_v<method_t, method::precomputed>) {
+            if (input.get_data().get_row_count() != input.get_data().get_column_count()) {
+                throw invalid_argument(msg::input_data_is_not_square());
+            }
+        }
     }
 
     void check_postconditions(const Descriptor& desc,
                               const input_t& input,
                               const result_t& result) const {
-        ONEDAL_ASSERT(result.get_variances().get_row_count() == 1);
-        ONEDAL_ASSERT(result.get_variances().get_column_count() ==
-                      input.get_data().get_column_count());
-        ONEDAL_ASSERT(result.get_eigenvalues().get_row_count() == 1);
-        ONEDAL_ASSERT(result.get_eigenvectors().get_column_count() ==
-                      input.get_data().get_column_count());
-        if (desc.get_component_count() > 0) {
-            ONEDAL_ASSERT(result.get_eigenvalues().get_column_count() ==
-                          desc.get_component_count());
-            ONEDAL_ASSERT(result.get_eigenvectors().get_row_count() == desc.get_component_count());
+        const auto& res = result.get_result_options();
+        const std::int64_t component_count = desc.get_component_count();
+        if (res.test(result_options::vars)) {
+            ONEDAL_ASSERT(result.get_variances().get_row_count() == 1);
+            ONEDAL_ASSERT(result.get_variances().get_column_count() ==
+                          input.get_data().get_column_count());
+        }
+        if (res.test(result_options::eigenvalues)) {
+            ONEDAL_ASSERT(result.get_eigenvalues().get_row_count() == 1);
+            ONEDAL_ASSERT(component_count == 0 ||
+                          result.get_eigenvalues().get_column_count() == component_count);
+        }
+        if (res.test(result_options::eigenvectors)) {
+            ONEDAL_ASSERT(result.get_eigenvectors().get_column_count() ==
+                          input.get_data().get_column_count());
+            ONEDAL_ASSERT(component_count == 0 ||
+                          result.get_eigenvectors().get_row_count() == component_count);
         }
     }
 

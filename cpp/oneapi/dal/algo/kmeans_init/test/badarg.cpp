@@ -14,6 +14,8 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <vector>
+
 #include "oneapi/dal/algo/kmeans_init/compute.hpp"
 #include "oneapi/dal/table/homogen.hpp"
 
@@ -79,6 +81,24 @@ KMEANS_INIT_BADARG_TEST("throws if  cluster count leads to overflow") {
 
     const auto desc = this->get_descriptor().set_cluster_count(0x7FFFFFFFFFFFFFFF);
     REQUIRE_THROWS_AS(this->compute(desc, data_table), domain_error);
+}
+
+KMEANS_INIT_BADARG_TEST("accepts cluster_count up to the row count") {
+    using Float = std::tuple_element_t<0, TestType>;
+    SKIP_IF(this->not_available_on_device());
+    SKIP_IF(this->not_float64_friendly());
+    const std::vector<Float> values = { 1, 2, 3, 4, 5, 6 };
+    const auto data = homogen_table::wrap(values.data(), 3, 2);
+    using Method = std::tuple_element_t<1, TestType>;
+    if constexpr (std::is_same_v<Method, kmeans_init::method::parallel_plus_dense>) {
+        REQUIRE_THROWS_AS(this->compute(this->get_descriptor().set_cluster_count(3), data),
+                          domain_error);
+    }
+    else {
+        REQUIRE_NOTHROW(this->compute(this->get_descriptor().set_cluster_count(3), data));
+    }
+    REQUIRE_THROWS_AS(this->compute(this->get_descriptor().set_cluster_count(4), data),
+                      domain_error);
 }
 
 } // namespace oneapi::dal::kmeans_init::test

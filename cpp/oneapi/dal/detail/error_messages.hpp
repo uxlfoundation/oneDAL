@@ -173,6 +173,10 @@ public:
     MSG(conv_tol_lt_zero);
     MSG(input_data_cc_neq_partial_result_cc);
     MSG(input_data_is_empty);
+    MSG(input_model_class_count_neq_desc_class_count);
+    MSG(input_model_coeffs_cc_neq_input_data_cc);
+    MSG(input_model_coeffs_rc_neq_one);
+    MSG(input_model_data_cc_neq_input_data_cc);
     MSG(input_data_rc_neq_input_responses_rc);
     MSG(input_data_rc_neq_input_weights_rc);
     MSG(input_responses_are_empty);
@@ -306,9 +310,13 @@ public:
     /* PCA */
     MSG(component_count_lt_zero);
     MSG(input_data_cc_lt_desc_component_count);
+    MSG(input_data_is_not_square);
+    MSG(input_model_eigenvalues_cc_lt_desc_component_count);
     MSG(input_model_eigenvectors_cc_neq_input_data_cc);
     MSG(input_model_eigenvectors_rc_neq_desc_component_count);
     MSG(input_model_eigenvectors_rc_neq_input_data_cc);
+    MSG(input_model_means_cc_neq_input_data_cc);
+    MSG(input_model_variances_cc_neq_input_data_cc);
     MSG(pca_svd_based_method_is_not_implemented_for_gpu);
 
     /* Shortest Paths */

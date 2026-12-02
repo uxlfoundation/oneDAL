@@ -44,16 +44,16 @@ struct compute_ops {
             throw domain_error(msg::input_data_is_empty());
         }
         if (!input.get_parameters().has_data()) {
-            throw domain_error(msg::input_data_is_empty());
+            throw domain_error(msg::params_column_count_is_not_eq_to_one());
         }
         if (!input.get_responses().has_data()) {
-            throw domain_error(msg::input_data_is_empty());
+            throw domain_error(msg::input_responses_are_empty());
         }
         if (input.get_data().get_row_count() != input.get_responses().get_row_count()) {
             throw domain_error(msg::input_data_rc_neq_input_responses_rc());
         }
         if (input.get_data().get_column_count() + 1 != input.get_parameters().get_row_count()) {
-            throw domain_error(msg::input_data_rc_neq_input_weights_rc());
+            throw domain_error(msg::params_column_count_is_not_eq_to_one());
         }
         if (input.get_responses().get_column_count() != 1) {
             throw domain_error(msg::resp_column_count_is_not_eq_to_one());
@@ -66,36 +66,18 @@ struct compute_ops {
     void check_postconditions(const Descriptor& params,
                               const input_t& input,
                               const result_t& result) const {
-        using msg = dal::detail::error_messages;
-        std::int64_t p = input.get_data().get_column_count();
+        [[maybe_unused]] const std::int64_t p = input.get_data().get_column_count();
         if (result.get_result_options().test(result_options::value)) {
-            if (!result.get_value().has_data()) {
-                throw domain_error(msg::value_is_not_provided());
-            }
-            if (result.get_value().get_row_count() != 1 ||
-                result.get_value().get_column_count() != 1) {
-                throw domain_error(msg::incorrect_output_table_size());
-            }
+            ONEDAL_ASSERT(result.get_value().get_row_count() == 1);
+            ONEDAL_ASSERT(result.get_value().get_column_count() == 1);
         }
-
         if (result.get_result_options().test(result_options::gradient)) {
-            if (!result.get_gradient().has_data()) {
-                throw domain_error(msg::gradient_is_not_provided());
-            }
-            if (result.get_gradient().get_row_count() != (p + 1) ||
-                result.get_gradient().get_column_count() != 1) {
-                throw domain_error(msg::incorrect_output_table_size());
-            }
+            ONEDAL_ASSERT(result.get_gradient().get_row_count() == p + 1);
+            ONEDAL_ASSERT(result.get_gradient().get_column_count() == 1);
         }
-
         if (result.get_result_options().test(result_options::hessian)) {
-            if (!result.get_hessian().has_data()) {
-                throw domain_error(msg::hessian_is_not_provided());
-            }
-            if (result.get_hessian().get_row_count() != (p + 1) ||
-                result.get_hessian().get_column_count() != (p + 1)) {
-                throw domain_error(msg::incorrect_output_table_size());
-            }
+            ONEDAL_ASSERT(result.get_hessian().get_row_count() == p + 1);
+            ONEDAL_ASSERT(result.get_hessian().get_column_count() == p + 1);
         }
     }
 
