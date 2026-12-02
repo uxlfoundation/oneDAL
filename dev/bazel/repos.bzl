@@ -176,10 +176,11 @@ def _present_entries(repo_ctx, root, entries, substitutions, mapping):
             present.append(entry)
     return present
 
-def _create_optional_symlinks(repo_ctx, root, entries, substitutions, mapping, source):
-    """Symlink the entries the package ships and skip the rest."""
-    present = _present_entries(repo_ctx, root, entries, substitutions, mapping)
+def _create_optional_symlinks(repo_ctx, root, entries, substitutions = None, mapping = None, source = None):
+    """Symlink the entries the package ships, skip the rest, and return the ones linked."""
+    present = _present_entries(repo_ctx, root, entries, substitutions or {}, mapping or {})
     _create_symlinks(repo_ctx, root, present, substitutions, mapping, source)
+    return present
 
 def _create_required_any_symlinks(repo_ctx, root, entries, what, substitutions, mapping, source):
     """Symlink whichever of `entries` the package ships, requiring at least one."""
@@ -539,4 +540,5 @@ repos = struct(
     download_and_extract = _download_and_extract,
     prebuilt_libs_repo_rule = _prebuilt_libs_repo_rule,
     create_symlinks = _create_symlinks,
+    create_optional_symlinks = _create_optional_symlinks,
 )
