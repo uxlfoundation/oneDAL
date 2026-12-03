@@ -71,7 +71,7 @@ dal_test_suite(
     compile_as = ["dpc++"],
     hdrs = glob([
         "test/data.hpp",
-        "test/spmd_backend_fixture.hpp",
+        "test/fixture.hpp",
         "test/spmd_backend_template.hpp",
     ]),
     srcs = glob([
@@ -90,7 +90,7 @@ dal_test_suite(
     compile_as = ["dpc++"],
     hdrs = glob([
         "test/data.hpp",
-        "test/spmd_backend_fixture.hpp",
+        "test/fixture.hpp",
         "test/spmd_backend_template.hpp",
     ]),
     srcs = glob([

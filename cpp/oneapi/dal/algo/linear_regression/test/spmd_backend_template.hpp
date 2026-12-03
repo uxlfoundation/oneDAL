@@ -25,6 +25,8 @@ namespace te = dal::test::engine;
 namespace de = dal::detail;
 namespace la = te::linalg;
 
+/// The SPMD tests of linear regression. The ranks are threads of the test process, or its
+/// processes over the SPMD backend named by `PARALLEL_BACKEND` if the including file defines it.
 template <typename TestType>
 class lr_spmd_test : public lr_test<TestType, lr_spmd_test<TestType>> {
 public:
@@ -35,11 +37,33 @@ public:
     using train_result_t = typename base_t::train_result_t;
 
     void generate_dimensions() {
-        this->t_count_ = GENERATE(307, 5097, 17777);
-        this->s_count_ = GENERATE(111, 777, 3737);
-        this->f_count_ = GENERATE(2, 17);
-        this->r_count_ = GENERATE(1, 15);
+        if (fewer_rows_than_features_) {
+            this->t_count_ = 307;
+            this->s_count_ = 24;
+            this->f_count_ = 17;
+            this->r_count_ = GENERATE(1, 3);
+        }
+        else {
+            this->t_count_ = GENERATE(307, 5097, 17777);
+            this->s_count_ = GENERATE(111, 777, 3737);
+            this->f_count_ = GENERATE(2, 17);
+            this->r_count_ = GENERATE(1, 15);
+        }
         this->intercept_ = GENERATE(0, 1);
+    }
+
+    /// Makes two or more ranks each hold fewer rows than features, so the reference
+    /// coefficients are recovered only when the ranks are reduced together.
+    void use_fewer_rows_than_features() {
+        fewer_rows_than_features_ = true;
+    }
+
+    /// Runs the calling test once per rank count where the ranks are threads. With a
+    /// `PARALLEL_BACKEND` the launcher of the test sets the rank count.
+    void use_rank_counts(std::initializer_list<std::int64_t> rank_counts) {
+#ifndef PARALLEL_BACKEND
+        rank_count_ = GENERATE_COPY(values(rank_counts));
+#endif
     }
 
     train_result_t merge_train_result_override(const std::vector<train_result_t>& results) {
@@ -67,17 +91,77 @@ public:
         return split_input;
     }
 
-    void set_rank_count(std::int64_t rank_count) {
-        rank_count_ = rank_count;
-    }
-
     template <typename... Args>
     train_result_t train_override(Args&&... args) {
+#ifdef PARALLEL_BACKEND
+        // Every rank gets the same model.
+        auto comm = this->template get_spmd_communicator<PARALLEL_BACKEND>();
+        return this->train_on_rank(comm, std::forward<Args>(args)...);
+#else
         return this->train_via_spmd_threads_and_merge(rank_count_, std::forward<Args>(args)...);
+#endif
     }
 
 private:
-    std::int64_t rank_count_;
+    std::int64_t rank_count_ = 1;
+    bool fewer_rows_than_features_ = false;
 };
+
+TEMPLATE_LIST_TEST_M(lr_spmd_test, "LR common flow", "[lr][spmd]", lr_types) {
+#ifdef ONEDAL_DATA_PARALLEL
+    // SPMD training with a queue is implemented for GPU devices only.
+    SKIP_IF(this->get_policy().is_cpu());
+    SKIP_IF(this->not_float64_friendly());
+#endif
+
+    this->generate(777);
+    this->use_rank_counts({ 2, 3 });
+
+    this->run_and_check_linear();
+}
+
+TEMPLATE_LIST_TEST_M(lr_spmd_test, "RR common flow", "[rr][spmd]", lr_types) {
+#ifdef ONEDAL_DATA_PARALLEL
+    SKIP_IF(this->get_policy().is_cpu());
+    SKIP_IF(this->not_float64_friendly());
+#endif
+
+    this->generate(777);
+    this->use_rank_counts({ 2, 3 });
+
+    this->run_and_check_ridge();
+}
+
+TEMPLATE_LIST_TEST_M(lr_spmd_test,
+                     "LR with fewer rows on a rank than features",
+                     "[lr][spmd]",
+                     lr_types) {
+#ifdef ONEDAL_DATA_PARALLEL
+    SKIP_IF(this->get_policy().is_cpu());
+    SKIP_IF(this->not_float64_friendly());
+#endif
+
+    this->use_fewer_rows_than_features();
+    this->generate(777);
+    this->use_rank_counts({ 2, 3 });
+
+    this->run_and_check_linear();
+}
+
+TEMPLATE_LIST_TEST_M(lr_spmd_test,
+                     "RR with fewer rows on a rank than features",
+                     "[rr][spmd]",
+                     lr_types) {
+#ifdef ONEDAL_DATA_PARALLEL
+    SKIP_IF(this->get_policy().is_cpu());
+    SKIP_IF(this->not_float64_friendly());
+#endif
+
+    this->use_fewer_rows_than_features();
+    this->generate(777);
+    this->use_rank_counts({ 2, 3 });
+
+    this->run_and_check_ridge();
+}
 
 } // namespace oneapi::dal::linear_regression::test
