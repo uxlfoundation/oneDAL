@@ -202,10 +202,14 @@ services::Status KernelImplRBF<defaultDense, algorithmFPType, cpu>::computeInter
             DAAL_INT lda = nFeatures;
             DAAL_INT ldb = nFeatures;
             DAAL_INT ldc = blockSize;
+            // threader_isolate keeps this thread from starting another block while it waits in MKL gemm;
+            // that block would get the same tlsLocal and overwrite mklBuff and sqrData.
             if (!isSOARes)
             {
-                BlasInst<algorithmFPType, cpu>::xxgemm(&trans, &notrans, &nRowsInBlock2, &nRowsInBlock1, (DAAL_INT *)&nFeatures, &onef, dataA2, &ldb,
-                                                       dataA1, &lda, &zero, mklBuff, &ldc);
+                daal::threader_isolate([&]() {
+                    BlasInst<algorithmFPType, cpu>::xxgemm(&trans, &notrans, &nRowsInBlock2, &nRowsInBlock1, (DAAL_INT *)&nFeatures, &onef, dataA2,
+                                                           &ldb, dataA1, &lda, &zero, mklBuff, &ldc);
+                });
 
                 algorithmFPType * const dataR = mtRRows.get();
                 for (size_t i = 0; i < nRowsInBlock1; ++i)
@@ -219,8 +223,10 @@ services::Status KernelImplRBF<defaultDense, algorithmFPType, cpu>::computeInter
             }
             else
             {
-                BlasInst<algorithmFPType, cpu>::xxgemm(&trans, &notrans, &nRowsInBlock1, &nRowsInBlock2, (DAAL_INT *)&nFeatures, &onef, dataA1, &lda,
-                                                       dataA2, &ldb, &zero, mklBuff, &ldc);
+                daal::threader_isolate([&]() {
+                    BlasInst<algorithmFPType, cpu>::xxgemm(&trans, &notrans, &nRowsInBlock1, &nRowsInBlock2, (DAAL_INT *)&nFeatures, &onef, dataA1,
+                                                           &lda, dataA2, &ldb, &zero, mklBuff, &ldc);
+                });
 
                 for (size_t j = 0; j < nRowsInBlock2; ++j)
                 {
