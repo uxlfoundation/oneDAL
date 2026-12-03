@@ -24,7 +24,6 @@
 #include "src/threading/threading.h"
 #include "src/threading/zip_iterator.h"
 #include "services/daal_memory.h"
-#include "src/algorithms/service_qsort.h"
 #include "src/services/service_arrays.h"
 #include "services/daal_shared_ptr.h"
 #include "src/threading/service_thread_pinner.h"
