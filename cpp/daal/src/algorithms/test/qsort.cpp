@@ -17,6 +17,8 @@
 #include "oneapi/dal/test/engine/common.hpp"
 #include "src/algorithms/service_sort.h"
 
+#include <cmath>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -56,5 +58,29 @@ TEST("Indexed qSort of up to two elements", "[unit]")
     qSort<float, int, DAAL_BASE_CPU>(0, x.data(), idx.data());
     REQUIRE(x == std::vector<float> { 1.f, 2.f });
     REQUIRE(idx == std::vector<int> { 20, 10 });
+}
+
+TEST("qSort moves NaN keys to the end", "[unit]")
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> x { 3.f, nan, 1.f, nan, 2.f, 0.f };
+    REQUIRE(qSort<float, DAAL_BASE_CPU>(x.size(), x.data(), true) == 4);
+    REQUIRE(std::vector<float>(x.begin(), x.begin() + 4) == std::vector<float> { 0.f, 1.f, 2.f, 3.f });
+    REQUIRE(std::isnan(x[4]));
+    REQUIRE(std::isnan(x[5]));
+
+    std::vector<float> allNaN { nan, nan };
+    REQUIRE(qSort<float, DAAL_BASE_CPU>(allNaN.size(), allNaN.data(), true) == 0);
+}
+
+TEST("Indexed qSort moves NaN keys and their indices to the end", "[unit]")
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    std::vector<double> x { nan, 2., 1., nan, 0. };
+    std::vector<int> idx { 0, 1, 2, 3, 4 };
+    REQUIRE((qSort<double, int, DAAL_BASE_CPU>(x.size(), x.data(), idx.data(), true)) == 3);
+    REQUIRE(std::vector<double>(x.begin(), x.begin() + 3) == std::vector<double> { 0., 1., 2. });
+    REQUIRE(std::vector<int>(idx.begin(), idx.begin() + 3) == std::vector<int> { 4, 2, 1 });
+    REQUIRE(((idx[3] == 0 && idx[4] == 3) || (idx[3] == 3 && idx[4] == 0)));
 }
 } // namespace daal::algorithms::internal
