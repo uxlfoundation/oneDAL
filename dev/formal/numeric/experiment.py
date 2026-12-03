@@ -22,6 +22,8 @@ import itertools, json, subprocess, sys, tempfile
 from fractions import Fraction
 import numpy as np
 
+from summarize import aggregate, format_summary
+
 HERE = sys.argv[1] if len(sys.argv) > 1 else "."
 rng = np.random.default_rng(20261111)
 
@@ -93,19 +95,11 @@ for name, x in datasets():
                                  cfg=f"chunks={chunks}", error=str(e)[:120]))
 json.dump(rows, open(f"{HERE}/results.json", "w"), indent=1)
 
-# summary: worst relative error per data/type/arm across configurations
-from collections import defaultdict
-agg = defaultdict(lambda: [0.0, 0.0, 0, ""])
+summary, _ = aggregate(rows)
+report = format_summary(summary) + "\n"
 for r in rows:
-    if "error" in r: continue
-    k = (r["data"], r["type"], r["arm"]); a = agg[k]
-    a[2] += 1
-    if r["mean_rel"] is not None: a[0] = max(a[0], r["mean_rel"])
-    if r["var_rel"] is not None and r["var_rel"] > a[1]: a[1] = r["var_rel"]; a[3] = r["cfg"]
+    if "error" in r:
+        report += f"\nerror: {r['data']} {r['type']} {r['arm']} {r['cfg']}: {r['error']}\n"
 with open(f"{HERE}/summary.md", "w") as f:
-    f.write("| data | type | arm | configs | max rel err mean | max rel err var | worst var config |\n|---|---|---|---|---|---|---|\n")
-    for (d, t, arm), (em, ev, c, w) in sorted(agg.items()):
-        f.write(f"| {d} | {t} | {arm} | {c} | {em:.2e} | {ev:.2e} | {w} |\n")
-    errs = [r for r in rows if "error" in r]
-    for r in errs: f.write(f"\nerror: {r['data']} {r['type']} {r['arm']} {r['cfg']}: {r['error']}\n")
-print(open(f"{HERE}/summary.md").read())
+    f.write(report)
+print(report)

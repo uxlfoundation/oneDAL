@@ -12,33 +12,67 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Splits results.json into supported configurations and configurations that create
-empty blocks or empty ranks (outside what get_row_block_count/SPMD produce)."""
-import json, re, sys
+"""Split numeric results into supported and empty-block or empty-rank runs."""
+import json
+import re
+import sys
 from collections import defaultdict
-rows = json.load(open(sys.argv[1]))
-def n_of(d): m = re.search(r"_n(\d+)$", d) or re.match(r"n(\d+)$", d); return int(m.group(1))
-def empty_part(r):
-    if not r["arm"].startswith("replica"): return False
-    B = re.search(r"B=(\w+)", r["cfg"]).group(1); R = int(re.search(r"ranks=(\d+)", r["cfg"]).group(1))
-    n = n_of(r["data"])
-    for k in range(R):
-        nr = n * (k + 1) // R - n * k // R
-        if nr == 0: return True
-        if B != "auto":
-            b = int(B); bs = -(-nr // b)
-            if -(-nr // bs) != b: return True
+
+
+def empty_part(row):
+    if not row["arm"].startswith("replica"):
+        return False
+    blocks = re.search(r"B=(\w+)", row["cfg"]).group(1)
+    ranks = int(re.search(r"ranks=(\d+)", row["cfg"]).group(1))
+    rows = int(re.search(r"(?:^|_)n(\d+)$", row["data"]).group(1))
+    for rank in range(ranks):
+        rank_rows = rows * (rank + 1) // ranks - rows * rank // ranks
+        if rank_rows == 0:
+            return True
+        if blocks != "auto":
+            block_count = int(blocks)
+            block_size = (rank_rows + block_count - 1) // block_count
+            if (block_count - 1) * block_size >= rank_rows:
+                return True
     return False
-agg = defaultdict(lambda: [0.0, 0.0, 0, ""]); dom = []
-for r in rows:
-    if "error" in r: continue
-    if empty_part(r): dom.append(r); continue
-    a = agg[(r["data"], r["type"], r["arm"])]; a[2] += 1
-    if r["mean_rel"] is not None: a[0] = max(a[0], r["mean_rel"])
-    if r["var_rel"] is not None and r["var_rel"] >= a[1]: a[1] = r["var_rel"]; a[3] = r["cfg"]
-print("| data | type | arm | configs | max rel err mean | max rel err var | worst var config |\n|---|---|---|---|---|---|---|")
-for (d, t, arm), (em, ev, c, w) in sorted(agg.items()):
-    print(f"| {d} | {t} | {arm} | {c} | {em:.2e} | {ev:.2e} | {w} |")
-print(f"\nOutside the supported domain (empty block or empty rank), {len(dom)} runs:")
-for r in sorted({(r['data'], r['arm'], re.sub(r' order=\w+', '', r['cfg']), str(r['var'])) for r in dom}):
-    print("-", " ".join(r))
+
+
+def aggregate(rows):
+    summary = defaultdict(lambda: [0.0, 0.0, 0, ""])
+    outside = []
+    for row in rows:
+        if "error" in row:
+            continue
+        if empty_part(row):
+            outside.append(row)
+            continue
+        stats = summary[(row["data"], row["type"], row["arm"])]
+        stats[2] += 1
+        if row["mean_rel"] is not None:
+            stats[0] = max(stats[0], row["mean_rel"])
+        if row["var_rel"] is not None and row["var_rel"] >= stats[1]:
+            stats[1] = row["var_rel"]
+            stats[3] = row["cfg"]
+    return summary, outside
+
+
+def format_summary(summary):
+    lines = ["| data | type | arm | configs | max rel err mean | max rel err var | worst var config |",
+             "|---|---|---|---|---|---|---|"]
+    for (data, dtype, arm), (mean, var, count, cfg) in sorted(summary.items()):
+        lines.append(f"| {data} | {dtype} | {arm} | {count} | {mean:.2e} | {var:.2e} | {cfg} |")
+    return "\n".join(lines)
+
+
+def main():
+    with open(sys.argv[1]) as source:
+        summary, outside = aggregate(json.load(source))
+    print(format_summary(summary))
+    print(f"\nOutside the supported domain (empty block or empty rank), {len(outside)} runs:")
+    for run in sorted({(r["data"], r["arm"], re.sub(r" order=\w+", "", r["cfg"]), str(r["var"]))
+                       for r in outside}):
+        print("-", " ".join(run))
+
+
+if __name__ == "__main__":
+    main()
