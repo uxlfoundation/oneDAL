@@ -23,9 +23,9 @@ load("@onedal//dev/bazel:repos.bzl", "repos")
 #
 # Renovate bumps _X86_VERSION; add the archive hash for the new version with:
 #   curl -fsSL https://github.com/intel/x86-simd-sort/archive/refs/tags/<version>.tar.gz | sha256sum
-_X86_VERSION = "v7.0"
+_X86_VERSION = "v8.0"
 _X86_SHA256 = {
-    "v7.0": "f1658b0562a56255b157b7ffbb81e53e78e2571db1962262e55db6ca01733907",
+    "v8.0": "f33f3469408dd8999eeeb7d1afc3bbad13f4fd71cfed1ab96fefa07067d66a18",
 }
 
 simd_sort_repo = repos.prebuilt_libs_repo_rule(

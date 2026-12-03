@@ -1259,12 +1259,12 @@ private:
         TArray<daal::IdxValType<algorithmFPType>, cpu> pairs(m);
         if (!pairs.get()) return ~size_t(0);
         daal::threader_for(m, tableBlockRows, [&](size_t i) {
-            pairs[i].value = values[i];
+            pairs[i].key   = values[i];
             pairs[i].index = size_t(order[i]);
         });
         daal::parallel_sort(pairs.get(), pairs.get() + m);
         daal::threader_for(m, tableBlockRows, [&](size_t i) {
-            values[i] = pairs[i].value;
+            values[i] = pairs[i].key;
             order[i]  = int32_t(pairs[i].index);
         });
         return m;

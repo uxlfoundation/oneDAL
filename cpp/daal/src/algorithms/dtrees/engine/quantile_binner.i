@@ -141,9 +141,9 @@ struct PassStats
 } // namespace binner
 
 template <typename algorithmFPType, CpuType cpu>
-size_t QuantileBinner<algorithmFPType, cpu>::sortSample(size_t n, algorithmFPType * values, int32_t * scratch)
+size_t QuantileBinner<algorithmFPType, cpu>::sortSample(size_t n, algorithmFPType * values)
 {
-    return daal::algorithms::internal::qSort<algorithmFPType, int32_t, cpu>(n, values, scratch, true);
+    return daal::algorithms::internal::qSort<algorithmFPType, cpu>(n, values, true);
 }
 
 template <typename algorithmFPType, CpuType cpu>
@@ -493,8 +493,6 @@ template <typename algorithmFPType, CpuType cpu>
 services::Status sortGroup(size_t nf, size_t k, size_t nChunks, algorithmFPType * values, algorithmFPType * tmp, const algorithmFPType ** sorted,
                            size_t * nNotNaN)
 {
-    // The sort's unused payload lives in tmp, which the merges only write after every chunk is sorted.
-    int32_t * scratch  = reinterpret_cast<int32_t *>(tmp);
     const size_t chunk = (k + nChunks - 1) / nChunks;
     TArray<size_t, cpu> runBegin(nf * nChunks);
     TArray<size_t, cpu> runLen(nf * nChunks);
@@ -505,7 +503,7 @@ services::Status sortGroup(size_t nf, size_t k, size_t nChunks, algorithmFPType 
         const size_t begin = c * chunk < k ? c * chunk : k;
         const size_t end   = begin + chunk < k ? begin + chunk : k;
         runBegin[t]        = begin;
-        runLen[t] = end > begin ? QuantileBinner<algorithmFPType, cpu>::sortSample(end - begin, values + j * k + begin, scratch + j * k + begin) : 0;
+        runLen[t]          = end > begin ? QuantileBinner<algorithmFPType, cpu>::sortSample(end - begin, values + j * k + begin) : 0;
     });
 
     // Merge levels: at width w the runs are at indices that are multiples of w. Runs r and r + w

@@ -116,7 +116,7 @@ public:
     static void searchBins(const double * inner, size_t nInner, const algorithmFPType * x, size_t n, size_t xStride, uint32_t * bins);
 
     /// Sorts values ascending with NaN moved to the end; returns the number of non-NaN values.
-    static size_t sortSample(size_t n, algorithmFPType * values, int32_t * scratch);
+    static size_t sortSample(size_t n, algorithmFPType * values);
 };
 
 } // namespace internal

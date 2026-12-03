@@ -24,7 +24,6 @@
 #include "src/threading/threading.h"
 #include "src/threading/zip_iterator.h"
 #include "services/daal_memory.h"
-#include "src/algorithms/service_qsort.h"
 #include "src/services/service_arrays.h"
 #include "services/daal_shared_ptr.h"
 #include "src/threading/service_thread_pinner.h"
@@ -35,7 +34,7 @@
 #include <algorithm> // std::min, std::sort
 #include <new>       // std::nothrow
 #include <cstddef>
-#include <stdlib.h>  // malloc and free
+#include <stdlib.h> // malloc and free
 #include <tbb/tbb.h>
 #include <tbb/spin_mutex.h>
 #include <tbb/scalable_allocator.h>
@@ -416,6 +415,7 @@ DAAL_PARALLEL_INDEX_SORT_IMPL(float, int, fp32_int32)
 DAAL_PARALLEL_INDEX_SORT_IMPL(double, int, fp64_int32)
 DAAL_PARALLEL_INDEX_SORT_IMPL(size_t, float, uint64_fp32)
 DAAL_PARALLEL_INDEX_SORT_IMPL(size_t, double, uint64_fp64)
+DAAL_PARALLEL_INDEX_SORT_IMPL(uint32_t, uint32_t, uint32_uint32)
 
 #undef DAAL_PARALLEL_INDEX_SORT_IMPL
 
