@@ -524,6 +524,33 @@ libraries are declared outputs of the DLL link (`/IMPLIB:`), CRLF staging is an
 script that remains is listed in `dev/bazel/TODO.md` together with what it is
 waiting on.
 
+### Known differences from the Make release
+
+A difference between the Make and Bazel packages is fixed, not kept, unless it
+is listed here with its cause.
+
+- **Windows `onedal_dpc.4.dll`: `.text` is about 280 KB smaller than Make's.**
+  Exports are identical. Two Windows flags that Bazel sets and Make does not
+  account for it, pulling in opposite directions:
+  - `-DNDEBUG` (`cc_toolchain_win.bzl`, release only). Make sets it on no
+    platform. oneDAL's own checks do not depend on it (`DAAL_ASSERT` and
+    `ONEDAL_ASSERT` need `DEBUG_ASSERT` / `ONEDAL_ENABLE_ASSERT`, which only
+    debug builds set), but without it the `assert()` calls in SYCL and oneDPL
+    headers stay in the release DLL: Make's DLL imports `_wassert`, Bazel's
+    does not. Without `-DNDEBUG` the Bazel `.text` grows by 442 KB.
+  - `-Qopenmp-simd` on DPC++ compiles, release CRT only (icx rejects it with
+    the debug CRT, so both builds drop it there). Make's Windows host compiles
+    use it (`icx.mkl.32e.mk`), its DPC++ compiles do not (`dpcpp.mk`). Bazel
+    uses it for both, so `#pragma omp simd` loops are vectorized there too.
+    Without it the Bazel `.text` shrinks by 150 KB.
+
+  `.text` VirtualSize from the EC Windows packages of 925c7a181: Make
+  10,183,343; Bazel 9,901,279; Bazel without `-DNDEBUG` 10,343,199; Bazel
+  without `-Qopenmp-simd` 9,751,263. Both Bazel flags are the usual release
+  choice, so the difference is kept rather than removed from Bazel. Adding them
+  to Make (`-Qopenmp-simd` for release-CRT DPC++ compiles only) (and `-DNDEBUG` to Linux, where neither build sets it) changes the
+  release and is left to a separate decision.
+
 ### Run oneAPI examples
 - To run all oneAPI C++ example use the following commands:
   ```sh
