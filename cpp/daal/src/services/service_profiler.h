@@ -71,8 +71,8 @@
 #define DAAL_PROFILER_MACRO_2(name, queue)                daal::internal::profiler::start_task(#name)
 #define DAAL_PROFILER_GET_MACRO(arg_1, arg_2, MACRO, ...) MACRO
 
-// Logger output: each call site once (every time at level 5), as one write, so an undrained stderr
-// pipe does not fill up and lines from different threads do not interleave.
+// Logger output: each call site once (its first runs at level 5), as one write, so an undrained
+// stderr pipe does not fill up and lines from different threads do not interleave.
 #define DAAL_PROFILER_LOG(...)                                                                                      \
     do                                                                                                              \
     {                                                                                                               \
@@ -281,7 +281,8 @@ DAAL_EXPORT void profiler_record_free(const void * ptr);
 /// @return The same address for the same type and suffix
 DAAL_EXPORT const char * profiler_kernel_task_name(const char * type, std::size_t length, const char * suffix);
 
-/// Whether a call site is to be logged now: the first time `site` is seen, or always at level 5.
+/// Whether a call site is to be logged now: the first time `site` is seen, or on its first runs
+/// at level 5.
 ///
 /// @param[in] site  Key of the call site, such as "file:line"
 DAAL_EXPORT bool profiler_claim_log_site(const char * site);

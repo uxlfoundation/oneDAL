@@ -95,9 +95,10 @@ Example output (for ``cov_dense_batch``):
     Profiler task_name: gemm, q_
 
 Each entry shows the file and line of the ``PROFILER_TASK``, its name and its arguments; level 5
-adds the ``__PRETTY_FUNCTION__``. Each call site is logged the first time it runs, and on every run
-at level 5, so a process whose ``stderr`` is a pipe nobody reads (a notebook kernel, for example)
-does not block once the pipe is full.
+adds the ``__PRETTY_FUNCTION__``. Each call site is logged the first time it runs, or on its first
+16 runs at level 5, so the output does not grow with the number of calls. Below level 5 it stays
+small enough for a ``stderr`` pipe nobody reads (a notebook kernel, for example), which would
+block the process once full.
 
 The primary purpose of the Logger is debugging, especially identifying the last called function
 before a segmentation fault or crash (if the function includes a profiler tag).
@@ -121,8 +122,9 @@ Example output (for ``cov_dense_batch``):
     CovarianceDenseBatchKernel::compute 782.13us
 
 A top-level task, usually an algorithm call, is traced on each of its first 16 runs. A nested task
-is traced the first time its call path runs. Level 5 traces every run. The output therefore stays
-small enough for a ``stderr`` pipe nobody reads, as with the Logger; the analyzer has the totals.
+is traced the first time its call path runs, or on its first 16 runs at level 5. The runs are
+counted over all threads. The output therefore does not grow with the number of calls or
+iterations, as with the Logger; the analyzer has the totals.
 
 The Tracer is particularly useful in Jupyter Notebooks or general profiling scenarios where performance insights are needed.
 
@@ -175,7 +177,9 @@ device memory separately:
 - the bytes and blocks allocated by the task and the tasks under it;
 - ``peak``, the most memory live at once while the task ran, above the level at its start. Only
   sequential rows have it. It is approximate while other threads run tasks: it counts what they
-  allocate, and their tasks starting or ending restart the window, which can hide part of the peak;
+  allocate, and their tasks starting or ending restart the window, which can hide part of the peak.
+  Threads inside a parallel region add their blocks to the live count in batches, so a peak
+  reached there can be short by up to 16 KB per thread;
 - ``held``, the bytes the task allocated that were not freed when the report was built.
 
 Example rows (for ``cov_dense_batch`` on a GPU):
@@ -203,8 +207,8 @@ except that a copy from device memory into shared memory is a copy to the host, 
 results are brought back. A copy between two host pointers is not recorded. Each copy is charged to the task open on the
 calling thread, as an allocation is.
 
-The Tracer prints the first copy of each direction on a call path as it is submitted, and every
-copy at level 5::
+The Tracer prints the first copy of each direction on a call path as it is submitted, or the first
+16 at level 5::
 
     copy host to device 8000 bytes outside any task
     copy device to device 8000 bytes in covariance_algo_compute

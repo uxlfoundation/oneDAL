@@ -59,6 +59,11 @@ static std::int64_t find_row(const rows_t& rows, const std::string& name, std::i
     return -1;
 }
 
+/// With one thread the threading layer runs its loops inline and no task is parallel.
+static bool single_threaded() {
+    return daal::threader_get_threads_number() < 2;
+}
+
 static void busy_wait(std::chrono::microseconds length) {
     const auto end = std::chrono::steady_clock::now() + length;
     while (std::chrono::steady_clock::now() < end) {
@@ -94,6 +99,7 @@ TEST("profiler merges repeated siblings and splits self time from child time") {
 }
 
 TEST("profiler attaches the tasks of a parallel loop to the task that started it") {
+    SKIP_IF(single_threaded());
     start_recording();
     constexpr std::int64_t n = 64;
     std::atomic<int> runs{ 0 };
@@ -123,6 +129,7 @@ TEST("profiler attaches the tasks of a parallel loop to the task that started it
 }
 
 TEST("profiler keeps a nested parallel loop inside the task that started it") {
+    SKIP_IF(single_threaded());
     start_recording();
     {
         auto outer = prof::profiler::start_task("outer");
@@ -151,6 +158,7 @@ TEST("profiler keeps a nested parallel loop inside the task that started it") {
 }
 
 TEST("profiler takes a chunk run while the thread waited in another task out of that task") {
+    SKIP_IF(single_threaded());
     start_recording();
     const auto& hooks = prof::profiler_threading_hooks();
     const void* region = nullptr;
@@ -307,6 +315,7 @@ TEST("profiler report can be built while another thread adds tasks") {
 }
 
 TEST("profiler prints parallel rows with their thread count") {
+    SKIP_IF(single_threaded());
     start_recording();
     {
         auto outer = prof::profiler::start_task("outer");
@@ -435,6 +444,40 @@ TEST(
     REQUIRE(rows[0].alloc_count[host_memory] == n);
     REQUIRE(rows[0].peak_bytes[host_memory] <= 100 * n);
     REQUIRE(rows[0].held_bytes[host_memory] == 0);
+}
+
+TEST(
+    "profiler counts the blocks of a parallel region in the peak and returns to the level before it") {
+    start_recording();
+    constexpr std::int64_t n = 64;
+    constexpr std::size_t large = 1 << 20;
+    std::vector<char> blocks(n);
+    char after = 0;
+    {
+        auto outer = prof::profiler::start_task("outer");
+        daal::threader_for(n, 1, [&](std::int64_t i) {
+            prof::profiler_record_alloc(&blocks[i], large, prof::profiler_memory_kind::host);
+        });
+        // Freed on other threads than the ones that allocated.
+        daal::threader_for(n, 1, [&](std::int64_t i) {
+            prof::profiler_record_free(&blocks[n - 1 - i]);
+        });
+    }
+    {
+        auto later = prof::profiler::start_task("later");
+        prof::profiler_record_alloc(&after, 1000, prof::profiler_memory_kind::host);
+        prof::profiler_record_free(&after);
+    }
+    const rows_t rows = prof::profiler_report();
+    const auto outer = find_row(rows, "outer", -1);
+    const auto later = find_row(rows, "later", -1);
+    REQUIRE(outer >= 0);
+    REQUIRE(later >= 0);
+    REQUIRE(rows[outer].alloc_bytes[host_memory] == large * n);
+    REQUIRE(rows[outer].peak_bytes[host_memory] == large * n);
+    REQUIRE(rows[outer].held_bytes[host_memory] == 0);
+    // Nothing of the region is left in the live count the next task starts from.
+    REQUIRE(rows[later].peak_bytes[host_memory] == 1000);
 }
 
 TEST("profiler ignores a free of a block it never recorded") {
@@ -581,17 +624,29 @@ TEST("profiler records the copies of the memcpy helpers only when it is on") {
 }
 #endif
 
+static void run_child_tasks() {
+    ONEDAL_PROFILER_TASK(child_top);
+    ONEDAL_PROFILER_TASK(child_nested);
+}
+
 // Run only by the test below, in a child process that has the profiler on.
 TEST("profiler child process repeats one top-level task", "[.profiler_child]") {
     for (int run = 0; run < 1000; ++run) {
-        ONEDAL_PROFILER_TASK(child_top);
-        ONEDAL_PROFILER_TASK(child_nested);
+        run_child_tasks();
         prof::profiler_record_transfer(64, prof::profiler_transfer_kind::host_to_device);
+    }
+    // A new thread records into its own tree; its runs count toward the same limits.
+    for (int started = 0; started < 32; ++started) {
+        std::thread([] {
+            for (int run = 0; run < 20; ++run) {
+                run_child_tasks();
+            }
+        }).join();
     }
 }
 
 // The mode is read once when the library loads, so the levels are tried in child processes.
-TEST("profiler output below level 5 does not grow with the number of runs") {
+TEST("profiler output does not grow with the number of runs") {
 #ifdef __linux__
     const auto count = [](const std::string& text, const std::string& what) {
         std::size_t found = 0;
@@ -625,10 +680,15 @@ TEST("profiler output below level 5 does not grow with the number of runs") {
     REQUIRE(count(tracer, "\nchild_nested ") == 1);
     REQUIRE(count(tracer, "copy host to device") == 1);
 
-    // Every level below 5 has to fit a pipe nobody reads, 64 KB on Linux, with room to spare.
-    for (int level : { 1, 2, 3, 4 }) {
+    const std::string debug = child_stderr(5);
+    REQUIRE(count(debug, "Profiler task_name: child_nested") == 16);
+    REQUIRE(count(debug, "\nchild_nested ") == 16);
+    REQUIRE(count(debug, "copy host to device") == 16);
+
+    // Every level has to fit a pipe nobody reads, 64 KB on Linux, with room to spare.
+    for (int level : { 1, 2, 3, 4, 5 }) {
         CAPTURE(level);
-        REQUIRE(child_stderr(level).size() < 16 * 1024);
+        REQUIRE(child_stderr(level).size() < 32 * 1024);
     }
 #else
     SKIP("needs /proc/self/exe");

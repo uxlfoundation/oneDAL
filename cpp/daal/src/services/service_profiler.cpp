@@ -27,8 +27,10 @@
 //  Allocations made through oneDAL's allocators are charged to the task open on the allocating
 //  thread. Live memory is counted process-wide in one peak window, so while other threads run tasks
 //  the peak of a sequential task is approximate: it includes what they allocate, and their tasks
-//  starting or ending restart the window. Copies between host and device are charged to the task
-//  the same way, without a process-wide counter.
+//  starting or ending restart the window. A thread inside a parallel region adds its blocks to the
+//  process count in batches, so a peak reached there can be short by live_batch_bytes per thread.
+//  Copies between host and device are charged to the task the same way, without a process-wide
+//  counter.
 //--
 */
 
@@ -61,9 +63,13 @@ constexpr int transfer_kinds = 3;
 
 const char * const transfer_names[transfer_kinds] = { "host to device", "device to host", "device to device" };
 
-// Runs of a top-level task that the tracer writes. Without a cap, steps that have no enclosing task
-// write a line per iteration and fill a stderr pipe nobody drains.
-constexpr std::uint64_t traced_top_level_runs = 16;
+// Runs of one call path or call site that are written where more than the first is: counted over
+// all threads, so a loop of calls cannot fill a stderr pipe nobody drains.
+constexpr std::uint64_t reported_runs = 16;
+
+// Live memory a thread inside a parallel region holds back from the process count. Without it every
+// small block makes all threads write the same counters.
+constexpr std::int64_t live_batch_bytes = 16 * 1024;
 
 inline std::uint64_t now_ns()
 {
@@ -83,8 +89,8 @@ struct node
     std::atomic<std::uint64_t> max_ns   = { 0 };
     std::atomic<bool> threading         = { false }; // ran as the body of a parallel region
     std::atomic<bool> on_queue          = { false }; // timed on a SYCL queue
-    bool traced                         = false;     // the tracer has written this path once
-    // The tracer has written a copy of this direction on this path; set by any thread, as below.
+    bool traced                         = false;     // the tracer writes no more runs of this path
+    // The tracer writes no more copies of this direction on this path; set by any thread, as below.
     std::atomic<bool> copy_traced[transfer_kinds] = {};
     // Written by any thread running a chunk under this task.
     std::atomic<std::uint64_t> alloc_bytes[memory_kinds]      = {};
@@ -139,6 +145,11 @@ struct thread_state
     std::mutex nodes_mutex; // guards `nodes` against a report that walks it while this thread adds a node
     std::vector<std::unique_ptr<node> > nodes;
     std::unordered_set<const char *, address_hash> logged_sites; // call sites this thread has asked to log
+    // Allocations recorded on this thread and not yet added to the shared counters.
+    node * charged                              = nullptr; // the task the charged blocks belong to
+    std::uint64_t charged_bytes[memory_kinds]   = {};
+    std::uint64_t charged_count[memory_kinds]   = {};
+    std::int64_t unpublished_live[memory_kinds] = {};
     // Every copy made on this thread, in a task or not. Written by this thread only.
     std::atomic<std::uint64_t> transfer_bytes[transfer_kinds] = {};
     std::atomic<std::uint64_t> transfer_count[transfer_kinds] = {};
@@ -158,7 +169,9 @@ struct block_shard
     std::unordered_map<const void *, block> blocks;
 };
 
-constexpr int shard_bits           = 6;
+// Enough shards that threads recording blocks at the same time rarely wait for one lock; with
+// fewer, the cost of a block grows with the number of threads.
+constexpr int shard_bits           = 10;
 constexpr std::size_t block_shards = std::size_t(1) << shard_bits;
 
 struct global_state
@@ -285,6 +298,53 @@ node * charge_target(const thread_state & ts)
     return f.task ? f.task : const_cast<node *>(f.anchor);
 }
 
+bool in_parallel_region(const thread_state & ts)
+{
+    return !ts.stack.empty() && ts.stack.back().parallel;
+}
+
+/// Adds the blocks this thread charged to a task to that task's counters.
+void publish_charges(thread_state & ts)
+{
+    if (!ts.charged) return;
+    for (int k = 0; k < memory_kinds; ++k)
+    {
+        if (!ts.charged_count[k]) continue;
+        ts.charged->alloc_bytes[k].fetch_add(ts.charged_bytes[k], std::memory_order_relaxed);
+        ts.charged->alloc_count[k].fetch_add(ts.charged_count[k], std::memory_order_relaxed);
+        ts.charged_bytes[k] = 0;
+        ts.charged_count[k] = 0;
+    }
+    ts.charged = nullptr;
+}
+
+/// Adds the live memory this thread held back to the process count and raises the peaks.
+void publish_live(thread_state & ts)
+{
+    global_state & global = state();
+    for (int k = 0; k < memory_kinds; ++k)
+    {
+        const std::int64_t change = ts.unpublished_live[k];
+        if (!change) continue;
+        ts.unpublished_live[k]  = 0;
+        const std::int64_t live = global.live[k].fetch_add(change, std::memory_order_relaxed) + change;
+        if (change > 0)
+        {
+            atomic_max(global.region_peak[k], live);
+            atomic_max(global.process_peak[k], live);
+        }
+    }
+}
+
+/// Counts `change` bytes of live memory: at once in sequential code, where the peak of the open
+/// task is exact, and in batches inside a parallel region.
+void add_live(thread_state & ts, int k, std::int64_t change)
+{
+    ts.unpublished_live[k] += change;
+    const std::int64_t held_back = ts.unpublished_live[k];
+    if (!in_parallel_region(ts) || held_back >= live_batch_bytes || held_back <= -live_batch_bytes) publish_live(ts);
+}
+
 node * find_node(thread_state & ts, const node * parent, const char * name)
 {
     const node_key key { parent, name };
@@ -299,30 +359,45 @@ node * find_node(thread_state & ts, const node * parent, const char * name)
     return created;
 }
 
-/// Whether the tracer has not yet written the call path of `n`, as run on any thread.
-/// A non-null `copy` asks about the copies of that direction on the path instead of the task.
-bool claim_trace(const node * n, const char * copy = nullptr)
+/// A call path the tracer has written, and how many of its runs.
+struct traced_path
+{
+    std::vector<const char *> names;
+    std::uint64_t runs;
+};
+
+/// Whether the tracer is to write this run of the call path of `n`: one of its first `limit` runs
+/// on any thread. A non-null `copy` asks about the copies of that direction on the path instead.
+bool claim_trace(const node * n, std::uint64_t limit, const char * copy = nullptr)
 {
     std::vector<const char *> path;
     if (copy) path.push_back(copy);
     for (const node * at = n; at; at = at->parent) path.push_back(at->name);
     // Never destroyed: a task may still close while the process runs its static destructors.
-    static std::vector<std::vector<const char *> > * const traced = new std::vector<std::vector<const char *> >();
+    static std::vector<traced_path> * const traced = new std::vector<traced_path>();
     std::lock_guard<std::mutex> lock(log_mutex());
-    if (std::find(traced->begin(), traced->end(), path) != traced->end()) return false;
-    traced->push_back(path);
+    const auto found = std::find_if(traced->begin(), traced->end(), [&](const traced_path & other) { return other.names == path; });
+    if (found == traced->end())
+    {
+        traced->push_back({ path, 1 });
+        return true;
+    }
+    if (found->runs >= limit) return false;
+    ++found->runs;
     return true;
 }
 
 /// Whether the tracer is to write a copy of direction `k` charged to `owner` (nullptr outside any
-/// task): the first one on that call path, and every copy at level 5.
+/// task): the first one on that call path, or the first `reported_runs` at level 5.
 bool claim_copy_trace(node * owner, int k)
 {
-    if (is_service_debug_enabled()) return true;
     static std::atomic<bool> outside_any_task[transfer_kinds] = {};
-    std::atomic<bool> & seen                                  = owner ? owner->copy_traced[k] : outside_any_task[k];
-    if (seen.exchange(true, std::memory_order_relaxed)) return false;
-    return claim_trace(owner, transfer_names[k]);
+    std::atomic<bool> & used_up                               = owner ? owner->copy_traced[k] : outside_any_task[k];
+    if (used_up.load(std::memory_order_relaxed)) return false;
+    const std::uint64_t limit = is_service_debug_enabled() ? reported_runs : 1;
+    const bool claimed        = claim_trace(owner, limit, transfer_names[k]);
+    if (!claimed || limit == 1) used_up.store(true, std::memory_order_relaxed);
+    return claimed;
 }
 
 void close_task(thread_state & ts, const frame & f, std::uint64_t end)
@@ -333,8 +408,10 @@ void close_task(thread_state & ts, const frame & f, std::uint64_t end)
     owner_add(n->count, 1);
     owner_add(n->total_ns, spent);
     if (spent > n->max_ns.load(std::memory_order_relaxed)) n->max_ns.store(spent, std::memory_order_relaxed);
+    if (ts.charged == n) publish_charges(ts);
     if (!f.parallel)
     {
+        publish_live(ts);
         global_state & global = state();
         for (int k = 0; k < memory_kinds; ++k)
         {
@@ -354,13 +431,14 @@ void close_task(thread_state & ts, const frame & f, std::uint64_t end)
             }
         }
     }
-    // A top-level task is traced on its first runs, a nested path the first time it runs, everything at level 5.
-    if (is_tracer_enabled())
+    // A nested path is traced the first time it runs; a top-level path, and any path at level 5, on its first runs.
+    if (is_tracer_enabled() && !n->traced)
     {
-        const bool first    = !n->traced && claim_trace(n);
-        const bool top_runs = ts.stack.empty() && n->count.load(std::memory_order_relaxed) <= traced_top_level_runs;
-        n->traced           = true;
-        if (top_runs || first || is_service_debug_enabled())
+        const bool several = ts.stack.empty() || is_service_debug_enabled();
+        const bool write   = claim_trace(n, several ? reported_runs : 1);
+        // Once the path's runs are used up, this thread stops asking.
+        n->traced = !write;
+        if (write)
         {
             std::ostringstream out;
             out << n->name << ' ' << format_time(spent) << '\n';
@@ -381,6 +459,7 @@ int begin_task(thread_state & ts, const char * name, bool threading, bool on_que
     f.parallel = threading || (!ts.stack.empty() && ts.stack.back().parallel);
     if (!f.parallel)
     {
+        publish_live(ts);
         global_state & global = state();
         for (int k = 0; k < memory_kinds; ++k)
         {
@@ -443,24 +522,29 @@ void region_enter(const void * region)
 
 void region_leave()
 {
-    thread_state & ts       = this_thread();
-    const std::uint64_t end = now_ns();
+    thread_state & ts = this_thread();
+    // Most chunks neither leave a task open nor interrupt another task, and then need no clock.
+    std::uint64_t end = 0;
     while (!ts.stack.empty())
     {
         const frame f = ts.stack.back();
         ts.stack.pop_back();
         if (f.task)
         {
+            if (!end) end = now_ns();
             close_task(ts, f, end);
             continue;
         }
         if (f.interrupts)
         {
+            if (!end) end = now_ns();
             const std::uint64_t elapsed = end > f.start ? end - f.start : 0;
             for (std::size_t i = f.pause_from; i < ts.stack.size(); ++i) ts.stack[i].paused += elapsed;
         }
         break;
     }
+    publish_charges(ts);
+    publish_live(ts);
 }
 
 // Merged tree used by the report.
@@ -780,14 +864,27 @@ DAAL_EXPORT const char * profiler_kernel_task_name(const char * type, std::size_
 
 DAAL_EXPORT bool profiler_claim_log_site(const char * site)
 {
-    if (is_service_debug_enabled()) return true;
-    // A site this thread has seen before takes no lock; the key is the literal's address.
-    if (!this_thread().logged_sites.insert(site).second) return false;
-    static std::vector<std::string> * const logged = new std::vector<std::string>();
-    std::lock_guard<std::mutex> lock(log_mutex());
-    if (std::find(logged->begin(), logged->end(), site) != logged->end()) return false;
-    logged->push_back(site);
-    return true;
+    thread_state & ts = this_thread();
+    // A site whose runs are used up takes no lock on this thread again; the key is the literal's address.
+    if (ts.logged_sites.count(site)) return false;
+    const std::uint64_t limit = is_service_debug_enabled() ? reported_runs : 1;
+    struct logged_site
+    {
+        std::string site;
+        std::uint64_t runs;
+    };
+    static std::vector<logged_site> * const logged = new std::vector<logged_site>();
+    bool claimed                                   = true;
+    {
+        std::lock_guard<std::mutex> lock(log_mutex());
+        const auto found = std::find_if(logged->begin(), logged->end(), [&](const logged_site & other) { return other.site == site; });
+        if (found == logged->end())
+            logged->push_back({ site, 1 });
+        else if ((claimed = found->runs < limit))
+            ++found->runs;
+    }
+    if (!claimed || limit == 1) ts.logged_sites.insert(site);
+    return claimed;
 }
 
 DAAL_EXPORT void profiler_log(const char * text, std::size_t length)
@@ -811,7 +908,8 @@ DAAL_EXPORT void profiler_record_alloc(const void * ptr, std::size_t size, profi
 {
     if (!ptr) return;
     const int k           = static_cast<int>(kind);
-    node * owner          = charge_target(this_thread());
+    thread_state & ts     = this_thread();
+    node * owner          = charge_target(ts);
     global_state & global = state();
     {
         block_shard & shard = shard_for(global, ptr);
@@ -820,7 +918,7 @@ DAAL_EXPORT void profiler_record_alloc(const void * ptr, std::size_t size, profi
         if (stale != shard.blocks.end())
         {
             // The block at this address was released without a recorded free; drop it from live memory.
-            global.live[stale->second.kind].fetch_sub(static_cast<std::int64_t>(stale->second.size), std::memory_order_relaxed);
+            ts.unpublished_live[stale->second.kind] -= static_cast<std::int64_t>(stale->second.size);
             stale->second = { size, k, owner };
         }
         else
@@ -828,14 +926,17 @@ DAAL_EXPORT void profiler_record_alloc(const void * ptr, std::size_t size, profi
             shard.blocks.emplace(ptr, block { size, k, owner });
         }
     }
+    if (owner != ts.charged)
+    {
+        publish_charges(ts);
+        ts.charged = owner;
+    }
     if (owner)
     {
-        owner->alloc_bytes[k].fetch_add(size, std::memory_order_relaxed);
-        owner->alloc_count[k].fetch_add(1, std::memory_order_relaxed);
+        ts.charged_bytes[k] += size;
+        ts.charged_count[k] += 1;
     }
-    const std::int64_t live = global.live[k].fetch_add(static_cast<std::int64_t>(size), std::memory_order_relaxed) + static_cast<std::int64_t>(size);
-    atomic_max(global.region_peak[k], live);
-    atomic_max(global.process_peak[k], live);
+    add_live(ts, k, static_cast<std::int64_t>(size));
 }
 
 DAAL_EXPORT void profiler_record_free(const void * ptr)
@@ -851,7 +952,7 @@ DAAL_EXPORT void profiler_record_free(const void * ptr)
         freed = found->second;
         shard.blocks.erase(found);
     }
-    global.live[freed.kind].fetch_sub(static_cast<std::int64_t>(freed.size), std::memory_order_relaxed);
+    add_live(this_thread(), freed.kind, -static_cast<std::int64_t>(freed.size));
 }
 
 DAAL_EXPORT void profiler_record_transfer(std::size_t size, profiler_transfer_kind kind)
@@ -978,6 +1079,12 @@ DAAL_EXPORT void profiler_reset()
     {
         ts->stack.clear();
         ts->index.clear();
+        ts->charged = nullptr;
+        for (int k = 0; k < memory_kinds; ++k)
+        {
+            ts->charged_bytes[k] = 0;
+            ts->charged_count[k] = 0;
+        }
         std::lock_guard<std::mutex> nodes_lock(ts->nodes_mutex);
         ts->nodes.clear();
         for (int k = 0; k < transfer_kinds; ++k)
