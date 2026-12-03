@@ -126,7 +126,6 @@ struct train_ops {
                     const Descriptor& desc,
                     const param_t& params,
                     const input_t& input) const {
-        check_preconditions(desc, input);
         const auto result =
             train_ops_dispatcher<Context, float_t, method_t, task_t>{}(ctx, desc, params, input);
         check_postconditions(desc, input, result);

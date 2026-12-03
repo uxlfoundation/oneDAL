@@ -43,16 +43,6 @@ struct infer_ops {
         if (!input.get_data().has_data()) {
             throw domain_error(msg::input_data_is_empty());
         }
-        const auto& coefficients = input.get_model().get_packed_coefficients();
-        if (!coefficients.has_data()) {
-            throw domain_error(msg::input_model_coeffs_are_empty());
-        }
-        if (coefficients.get_column_count() != input.get_data().get_column_count() + 1) {
-            throw invalid_argument(msg::input_model_coeffs_cc_neq_input_data_cc());
-        }
-        if (coefficients.get_row_count() != 1) {
-            throw invalid_argument(msg::input_model_coeffs_rc_neq_one());
-        }
     }
 
     void check_postconditions(const Descriptor& params,

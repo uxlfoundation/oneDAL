@@ -35,19 +35,6 @@ inline auto dynamic_cast_to_knn_model(const model<Task>& m) {
     return trained_model;
 }
 
-/// Throws if the query does not have the column count the model was trained on.
-///
-/// @param[in] train_column_count  The column count of the training data
-/// @param[in] infer_column_count  The column count of the query
-inline void check_infer_column_count(std::int64_t train_column_count,
-                                     std::int64_t infer_column_count) {
-    if (train_column_count != infer_column_count) {
-        throw invalid_argument{
-            dal::detail::error_messages::input_model_data_cc_neq_input_data_cc()
-        };
-    }
-}
-
 template <typename Float>
 inline auto create_daal_model_for_bf_knn(
     const daal::data_management::NumericTablePtr daal_train_data,
