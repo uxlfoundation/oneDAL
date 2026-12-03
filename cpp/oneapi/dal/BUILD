@@ -310,7 +310,7 @@ dal_test_suite(
     srcs = glob([
         "backend/test/*.cpp",
     ]),
-    dal_deps = [ ":common" ],
+    dal_deps = [":common"],
     private = True,
 )
 
