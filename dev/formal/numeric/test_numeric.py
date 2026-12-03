@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 from summarize import aggregate
@@ -41,3 +44,20 @@ class SummaryTests(unittest.TestCase):
 
         self.assertEqual(summary[("n2", "double", "daal4py")], [0.0, 0.0, 1, "chunks=batch"])
         self.assertEqual(outside, [])
+
+
+class ReplicaTests(unittest.TestCase):
+    def test_missing_input_reports_an_error(self):
+        source = Path(__file__).resolve().with_name("replica.cpp")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "replica"
+            missing = Path(tmp) / "missing.f64"
+            subprocess.run(["g++", "-std=c++17", "-o", exe, source], check=True)
+            result = subprocess.run(
+                [exe, missing, "double", "8", "16", "kernel", "7", "1"],
+                capture_output=True, text=True, cwd=tmp,
+            )
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(missing.name, result.stderr)
+        self.assertEqual(result.stdout, "")

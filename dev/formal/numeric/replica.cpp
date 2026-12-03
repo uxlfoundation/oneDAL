@@ -150,6 +150,10 @@ int main(int argc, char** argv) {
     // replica <file.f64> <float|double> <B or 0=auto> <L> <kernel|seq|rev|shuffle> <seed> <ranks>
     if (argc != 8) return 2;
     FILE* f = std::fopen(argv[1], "rb");
+    if (!f) {
+        std::perror(argv[1]);
+        return 2;
+    }
     std::vector<double> xd;
     double v;
     while (std::fread(&v, sizeof v, 1, f) == 1) xd.push_back(v);
