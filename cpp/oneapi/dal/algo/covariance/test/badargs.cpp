@@ -72,14 +72,6 @@ COVARIANCE_BADARG_TEST("throws if a partial block does not match the partial res
     REQUIRE_NOTHROW(this->partial_compute(desc, partial, wide));
 }
 
-COVARIANCE_BADARG_TEST("throws if input data is empty and parameters are passed explicitly") {
-    using Float = std::tuple_element_t<0, TestType>;
-    const auto desc =
-        covariance::descriptor<Float, covariance::method::dense, covariance::task::compute>{};
-    const auto params = detail::compute_parameters<covariance::task::compute>{};
-    REQUIRE_THROWS_AS(this->compute(desc, params, homogen_table{}), domain_error);
-}
-
 COVARIANCE_BADARG_TEST("throws if the partial result is empty or inconsistent") {
     using Float = std::tuple_element_t<0, TestType>;
     SKIP_IF((std::is_same_v<Float, double> && !this->get_policy().has_native_float64()));

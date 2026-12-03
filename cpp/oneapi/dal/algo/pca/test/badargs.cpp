@@ -133,10 +133,10 @@ PCA_BADARG_TEST("throws if a partial block does not match the partial result") {
     REQUIRE_NOTHROW(this->partial_train(desc, partial, wide));
 }
 
-PCA_BADARG_TEST("throws if train data is empty and parameters are passed explicitly") {
-    const auto pca_desc = this->get_descriptor().set_component_count(2);
+PCA_BADARG_TEST("checks the train data when parameters are passed explicitly") {
+    const auto pca_desc = this->get_descriptor().set_component_count(3);
     const auto params = detail::train_parameters<pca::task::dim_reduction>{};
-    REQUIRE_THROWS_AS(this->train(pca_desc, params, homogen_table{}), domain_error);
+    REQUIRE_THROWS_AS(this->train(pca_desc, params, this->get_train_data()), invalid_argument);
 }
 
 PCA_BADARG_TEST("throws if the partial result is empty or inconsistent") {

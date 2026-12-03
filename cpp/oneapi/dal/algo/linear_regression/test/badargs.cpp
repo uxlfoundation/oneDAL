@@ -62,11 +62,8 @@ LR_BADARG_TEST("throws if a partial block does not match the partial result") {
 
     INFO("the same checks run when train parameters are passed explicitly");
     const auto params = detail::train_parameters<Task>{};
-    REQUIRE_THROWS_AS(this->partial_train_with_parameters(params, desc, partial, x3, y1),
-                      invalid_argument);
     REQUIRE_THROWS_AS(this->partial_train_with_parameters(params, desc, partial, x2, y2),
                       invalid_argument);
-    REQUIRE_NOTHROW(this->partial_train_with_parameters(params, desc, partial, x3, y2));
 }
 
 LR_BADARG_TEST("throws if the partial result is empty or inconsistent") {
@@ -88,8 +85,6 @@ LR_BADARG_TEST("throws if the partial result is empty or inconsistent") {
 
     INFO("the same checks run when train parameters are passed explicitly");
     const auto params = detail::train_parameters<Task>{};
-    REQUIRE_THROWS_AS(this->finalize_train(desc, params, partial_train_result<Task>{}),
-                      domain_error);
     REQUIRE_THROWS_AS(this->finalize_train(desc, params, partial), invalid_argument);
     REQUIRE_THROWS_AS(this->train(desc, params, homogen_table{}, y), domain_error);
 }

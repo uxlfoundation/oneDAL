@@ -65,23 +65,16 @@ struct train_ops {
     void check_postconditions(const Descriptor& desc,
                               const input_t& input,
                               const result_t& result) const {
-        const auto& res = result.get_result_options();
-        const std::int64_t component_count = desc.get_component_count();
-        if (res.test(result_options::vars)) {
-            ONEDAL_ASSERT(result.get_variances().get_row_count() == 1);
-            ONEDAL_ASSERT(result.get_variances().get_column_count() ==
-                          input.get_data().get_column_count());
-        }
-        if (res.test(result_options::eigenvalues)) {
-            ONEDAL_ASSERT(result.get_eigenvalues().get_row_count() == 1);
-            ONEDAL_ASSERT(component_count == 0 ||
-                          result.get_eigenvalues().get_column_count() == component_count);
-        }
-        if (res.test(result_options::eigenvectors)) {
-            ONEDAL_ASSERT(result.get_eigenvectors().get_column_count() ==
-                          input.get_data().get_column_count());
-            ONEDAL_ASSERT(component_count == 0 ||
-                          result.get_eigenvectors().get_row_count() == component_count);
+        ONEDAL_ASSERT(result.get_variances().get_row_count() == 1);
+        ONEDAL_ASSERT(result.get_variances().get_column_count() ==
+                      input.get_data().get_column_count());
+        ONEDAL_ASSERT(result.get_eigenvalues().get_row_count() == 1);
+        ONEDAL_ASSERT(result.get_eigenvectors().get_column_count() ==
+                      input.get_data().get_column_count());
+        if (desc.get_component_count() > 0) {
+            ONEDAL_ASSERT(result.get_eigenvalues().get_column_count() ==
+                          desc.get_component_count());
+            ONEDAL_ASSERT(result.get_eigenvectors().get_row_count() == desc.get_component_count());
         }
     }
 
@@ -92,36 +85,30 @@ struct train_ops {
     }
 
     template <typename Context>
+    auto select_parameters(const Context& ctx, const Descriptor& desc, const input_t& input) const {
+        check_preconditions(desc, input);
+        return train_ops_dispatcher<Context, float_t, method_t, task_t>{}.select_parameters(ctx,
+                                                                                            desc,
+                                                                                            input);
+    }
+
+    template <typename Context>
     auto operator()(const Context& ctx,
                     const Descriptor& desc,
                     const param_t& params,
                     const input_t& input) const {
         check_preconditions(desc, input);
-        return run(ctx, desc, params, input);
-    }
-
-    template <typename Context>
-    auto operator()(const Context& ctx, const Descriptor& desc, const input_t& input) const {
-        // The parameters are selected from the input sizes, so the input is checked first.
-        check_preconditions(desc, input);
-        const auto params =
-            train_ops_dispatcher<Context, float_t, method_t, task_t>{}.select_parameters(ctx,
-                                                                                         desc,
-                                                                                         input);
-        return run(ctx, desc, params, input);
-    }
-
-private:
-    template <typename Context>
-    auto run(const Context& ctx,
-             const Descriptor& desc,
-             const param_t& params,
-             const input_t& input) const {
         check_parameters_ranges(params, input);
         const auto result =
             train_ops_dispatcher<Context, float_t, method_t, task_t>{}(ctx, desc, params, input);
         check_postconditions(desc, input, result);
         return result;
+    }
+
+    template <typename Context>
+    auto operator()(const Context& ctx, const Descriptor& desc, const input_t& input) const {
+        const auto params = select_parameters(ctx, desc, input);
+        return this->operator()(ctx, desc, params, input);
     }
 };
 

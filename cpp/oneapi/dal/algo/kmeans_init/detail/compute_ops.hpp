@@ -52,9 +52,7 @@ struct compute_ops {
             throw domain_error(msg::cluster_count_leq_zero());
         }
 
-        // The parallel plus kernel does not finish when every row has to become a centroid.
-        constexpr bool needs_spare_row = std::is_same_v<method_t, method::parallel_plus_dense>;
-        if (cluster_count > sample_count || (needs_spare_row && cluster_count == sample_count)) {
+        if (cluster_count >= sample_count) {
             throw domain_error(msg::cluster_count_exceeds_data_row_count());
         }
     }

@@ -93,13 +93,17 @@ struct partial_train_ops {
     void check_postconditions(const Descriptor& params,
                               const input_t& input,
                               const result_t& result) const {
-        [[maybe_unused]] const std::int64_t ext_feature_count =
-            input.get_data().get_column_count() + std::int64_t(params.get_compute_intercept());
-        ONEDAL_ASSERT(result.get_partial_xtx().get_row_count() == ext_feature_count);
-        ONEDAL_ASSERT(result.get_partial_xtx().get_column_count() == ext_feature_count);
-        ONEDAL_ASSERT(result.get_partial_xty().get_row_count() ==
-                      input.get_responses().get_column_count());
-        ONEDAL_ASSERT(result.get_partial_xty().get_column_count() == ext_feature_count);
+        using msg = dal::detail::error_messages;
+
+        const auto& partial_xtx = result.get_partial_xtx();
+        const auto& partial_xty = result.get_partial_xty();
+
+        if (!partial_xtx.has_data()) {
+            throw domain_error(msg::input_data_is_empty());
+        }
+        if (!partial_xty.has_data()) {
+            throw domain_error(msg::input_data_is_empty());
+        }
     }
 
     /// Check that the hyperparameters of the algorithm belong to the expected ranges
@@ -111,29 +115,20 @@ struct partial_train_ops {
     }
 
     template <typename Context>
+    auto select_parameters(const Context& ctx, const Descriptor& desc, const input_t& input) const {
+        check_preconditions(desc, input);
+        return partial_train_ops_dispatcher<Context, float_t, method_t, task_t>{}.select_parameters(
+            ctx,
+            desc,
+            input);
+    }
+
+    template <typename Context>
     auto operator()(const Context& ctx,
                     const Descriptor& desc,
                     const param_t& params,
                     const input_t& input) const {
         check_preconditions(desc, input);
-        return run(ctx, desc, params, input);
-    }
-
-    template <typename Context>
-    auto operator()(const Context& ctx, const Descriptor& desc, const input_t& input) const {
-        // The parameters are selected from the input sizes, so the input is checked first.
-        check_preconditions(desc, input);
-        const auto params = partial_train_ops_dispatcher<Context, float_t, method_t, task_t>{}
-                                .select_parameters(ctx, desc, input);
-        return run(ctx, desc, params, input);
-    }
-
-private:
-    template <typename Context>
-    auto run(const Context& ctx,
-             const Descriptor& desc,
-             const param_t& params,
-             const input_t& input) const {
         check_parameters_ranges(params, input);
         const auto result =
             partial_train_ops_dispatcher<Context, float_t, method_t, task_t>{}(ctx,
@@ -142,6 +137,12 @@ private:
                                                                                input);
         check_postconditions(desc, input, result);
         return result;
+    }
+
+    template <typename Context>
+    auto operator()(const Context& ctx, const Descriptor& desc, const input_t& input) const {
+        const auto params = select_parameters(ctx, desc, input);
+        return this->operator()(ctx, desc, params, input);
     }
 };
 
