@@ -181,6 +181,7 @@ extern "C"
     DAAL_PARALLEL_INDEX_SORT_DECL(double, int, fp64_int32)
     DAAL_PARALLEL_INDEX_SORT_DECL(size_t, float, uint64_fp32)
     DAAL_PARALLEL_INDEX_SORT_DECL(size_t, double, uint64_fp64)
+    DAAL_PARALLEL_INDEX_SORT_DECL(uint32_t, uint32_t, uint32_uint32)
 #undef DAAL_PARALLEL_INDEX_SORT_DECL
 
 #define DAAL_PARALLEL_INDEX2_SORT_DECL(DATATYPE, INDEXTYPE1, INDEXTYPE2, NAMESUFFIX) \
@@ -283,6 +284,12 @@ template <>
 inline void parallel_index_sort<size_t, double>(size_t n, size_t * dataPtr, double * indexPtr)
 {
     _daal_parallel_index_sort_uint64_fp64(n, dataPtr, indexPtr);
+}
+
+template <>
+inline void parallel_index_sort<uint32_t, uint32_t>(size_t n, uint32_t * dataPtr, uint32_t * indexPtr)
+{
+    _daal_parallel_index_sort_uint32_uint32(n, dataPtr, indexPtr);
 }
 
 // Sorts dataPtr[0..n) in place and permutes indexPtr1 and indexPtr2 the same way.

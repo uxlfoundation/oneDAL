@@ -116,6 +116,35 @@ TEMPLATE_TEST("parallel_sort on already sorted and reversed data", "[unit][paral
     REQUIRE(firstMismatch == n);
 }
 
+// Mirrors decision forest training, which sorts feature lanes by draw rank.
+TEST("parallel_index_sort keeps uint32 keys and indices paired", "[unit][parallel_sort]")
+{
+    const std::size_t n = GENERATE(0, 1, 2, 7, 1000, 4096, 30000);
+    std::mt19937 gen(911u + unsigned(n));
+    std::uniform_int_distribution<std::uint32_t> keyDist(0, 50);
+    std::vector<std::uint32_t> keys(n);
+    std::vector<std::uint32_t> index(n);
+    std::vector<std::pair<std::uint32_t, std::uint32_t> > expected(n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        keys[i]     = keyDist(gen);
+        index[i]    = std::uint32_t(i);
+        expected[i] = { keys[i], index[i] };
+    }
+
+    daal::parallel_index_sort<std::uint32_t, std::uint32_t>(n, keys.data(), index.data());
+
+    REQUIRE(std::is_sorted(keys.begin(), keys.end()));
+    std::vector<std::pair<std::uint32_t, std::uint32_t> > actual(n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        actual[i] = { keys[i], index[i] };
+    }
+    std::sort(expected.begin(), expected.end());
+    std::sort(actual.begin(), actual.end());
+    REQUIRE(actual == expected);
+}
+
 // Mirrors the CSR to CSC conversion in implicit ALS: column indices are the keys.
 template <typename FPType>
 void checkTwoIndexSort(std::size_t n, std::size_t nCols, unsigned seed)

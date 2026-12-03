@@ -15,8 +15,8 @@
 # limitations under the License.
 #===============================================================================
 
-# Fetches the SIMD sort release pinned in dev/bazel/deps/simd_sort.bzl into __deps/simd_sort.
-# Usage: dev/download_simd_sort.sh [intel64]
+# Fetches the x86-simd-sort release pinned in dev/bazel/deps/simd_sort.bzl into __deps/simd_sort, where the
+# Make build looks when SIMD_SORT_ROOT is unset. Usage: dev/download_simd_sort.sh [intel64] (default: intel64)
 
 set -euo pipefail
 
