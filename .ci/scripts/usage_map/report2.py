@@ -81,11 +81,7 @@ def load_time(f):
     return _load_time[f]
 
 
-def main():
-    uni = load(f"{U}/data/{B}/universe.json.gz")
-    funcs = uni["functions"]                   # mangled -> [file, line, demangled]
-    ulines = {f: set(v) for f, v in uni["lines"].items()}
-    units = {u["uid"]: u for u in load_units(B)}
+def load_cpu_coverage(units):
     hit = defaultdict(set)                     # group -> mangled executed
     uline = {}                                 # uid -> {file: set(lines)}
     gline = {g: defaultdict(set) for g in GROUPS}
@@ -104,33 +100,44 @@ def main():
     if skipped:
         print(f"warning: {len(skipped)} unit(s) without coverage data, left out: {', '.join(skipped[:5])}"
               + (" ..." if len(skipped) > 5 else ""), file=sys.stderr)
+    return hit, uline, gline, skipped
 
-    # GPU build (collect-gpu.py): host-side hits of the sklearnex/onedal GPU and SPMD runs.
+
+def add_gpu_coverage(ulines, units, uline, gline):
+    # Host-side hits of the sklearnex/onedal GPU and SPMD runs.
     # llvm-cov names functions by demangled name only, so they join on (file, normalized name).
-    gpu_fn = {}                                # (file, normalized) -> GPU-only record source
-    if os.path.exists(f"{U}/data/gpu/universe.json.gz"):
-        guni = load(f"{U}/data/gpu/universe.json.gz")
-        for f, v in guni["lines"].items():
-            ulines.setdefault(f, set()).update(v)
-        gsec = {x["uid"]: x for x in json.load(open(f"{U}/units-gpu.json"))} if os.path.exists(
-            f"{U}/units-gpu.json") else {}
-        for p in sorted(glob.glob(f"{U}/data/gpu/gpu_*.json.gz")):
-            uid = os.path.basename(p)[:-8]
-            d = load(p)
-            units[uid] = dict(uid=uid, id=f"gpu:{uid[4:]}", consumer="sklearnex-gpu",
-                              seconds=gsec.get(uid, {}).get("seconds", 0), rc=gsec.get(uid, {}).get("rc", 0))
-            uline[uid] = {f: set(v) - load_time(f) for f, v in d["lines"].items()}
-            for f, v in uline[uid].items():
-                gline["sklearnex-gpu"][f] |= set(v)
-            for name in d["functions"]:
-                if name in guni["functions"]:
-                    f, line, dem = guni["functions"][name]
-                    if line in load_time(f):
-                        continue
+    universe_path = f"{U}/data/gpu/universe.json.gz"
+    if not os.path.exists(universe_path):
+        return {}
+    guni = load(universe_path)
+    for f, v in guni["lines"].items():
+        ulines.setdefault(f, set()).update(v)
+    metadata_path = f"{U}/units-gpu.json"
+    metadata = {}
+    if os.path.exists(metadata_path):
+        with open(metadata_path) as fh:
+            metadata = {x["uid"]: x for x in json.load(fh)}
+    gpu_fn = {}
+    for p in sorted(glob.glob(f"{U}/data/gpu/gpu_*.json.gz")):
+        uid = os.path.basename(p)[:-8]
+        d = load(p)
+        info = metadata.get(uid, {})
+        units[uid] = dict(uid=uid, id=f"gpu:{uid[4:]}", consumer="sklearnex-gpu",
+                          seconds=info.get("seconds", 0), rc=info.get("rc", 0))
+        uline[uid] = {f: set(v) - load_time(f) for f, v in d["lines"].items()}
+        for f, v in uline[uid].items():
+            gline["sklearnex-gpu"][f] |= set(v)
+        for name in d["functions"]:
+            if name in guni["functions"]:
+                f, line, dem = guni["functions"][name]
+                if line not in load_time(f):
                     gpu_fn.setdefault((f, CPU.sub("CPU", dem)), [f, line, True])
-        for name, (f, line, dem) in guni["functions"].items():
-            gpu_fn.setdefault((f, CPU.sub("CPU", dem)), [f, line, False])
+    for f, line, dem in guni["functions"].values():
+        gpu_fn.setdefault((f, CPU.sub("CPU", dem)), [f, line, False])
+    return gpu_fn
 
+
+def load_reachability(hit):
     a_set = set().union(*(hit[g] for g in REAL))
     # static reach from executed A code over direct calls
     cg_path = f"{U}/data/{B}/callgraph.json.gz"
@@ -143,9 +150,20 @@ def main():
             if c not in reach:
                 reach.add(c)
                 stack.append(c)
+    return reach, bool(cg)
 
-    exp = exported()
+
+def function_class(record):
+    used = record["used"]
+    for cls, consumers in (("A", REAL), ("P", PUBLIC), ("C", FILTERED)):
+        if used.intersection(consumers):
+            return cls
+    return "B" if record["reach"] else "E"
+
+
+def group_functions(funcs, hit, reach, exp, gpu_fn):
     grp = {}                                   # (file, normalized) -> record
+    at = {}                                    # (file, line) -> CPU group, for names llvm-cov spells differently
     for m, (f, line, dem) in funcs.items():
         key = (f, CPU.sub("CPU", dem))
         r = grp.setdefault(key, dict(file=f, line=line, name=key[1], inst=0, used=set(), reach=False, abi=False))
@@ -154,19 +172,28 @@ def main():
         r["used"].update(g for g in GROUPS if m in hit[g])
         r["reach"] |= m in reach
         r["abi"] |= m in exp
-    at = {}                                    # (file, line) -> CPU group, for names llvm-cov spells differently
-    for m, (f, line, dem) in funcs.items():
-        at.setdefault((f, line), grp[(f, CPU.sub("CPU", dem))])
+        at.setdefault((f, line), r)
     for key, (f, line, ran) in gpu_fn.items():
         # GPU-only functions have no call graph: never-run ones count as E
         r = grp.get(key) or at.get((f, line)) or grp.setdefault(key, dict(file=f, line=line, name=key[1], inst=1, used=set(), reach=False, abi=False))
         if ran:
             r["used"].add("sklearnex-gpu")
     for r in grp.values():
-        u = r["used"]
-        r["cls"] = ("A" if u & set(REAL) else "P" if u & set(PUBLIC) else "C" if u & set(FILTERED)
-                    else "B" if r["reach"] else "E")
+        r["cls"] = function_class(r)
+    return grp
 
+
+def count_reachable_lines(lines, starts):
+    count = 0
+    owner = -1
+    for line in lines:
+        while owner + 1 < len(starts) and starts[owner + 1][0] <= line:
+            owner += 1
+        count += owner >= 0 and starts[owner][1] in "ABPC"
+    return count
+
+
+def summarize_files(ulines, gline, grp):
     # line classes per file: A/P/C hit by group; B/E for never-hit lines by owning function
     fn_ranges = defaultdict(list)
     for r in grp.values():
@@ -177,31 +204,34 @@ def main():
         p = set().union(*(gline[g].get(f, set()) for g in PUBLIC)) & lines - a
         c = set().union(*(gline[g].get(f, set()) for g in FILTERED)) & lines - a - p
         rest = sorted(lines - a - p - c)
-        starts = sorted(fn_ranges.get(f, []))
-        nb = 0
-        j = -1
-        for ln in rest:   # owner = last function starting at or before the line
-            while j + 1 < len(starts) and starts[j + 1][0] <= ln:
-                j += 1
-            nb += j >= 0 and starts[j][1] in "ABPC"
+        nb = count_reachable_lines(rest, sorted(fn_ranges.get(f, [])))
         api, comp, sub = area(f)
         files[f] = dict(api=api, comp=comp, sub=sub, lines=len(lines), A=len(a), P=len(p), C=len(c),
                         B=nb, E=len(rest) - nb,
                         by={g: len(gline[g].get(f, set()) & lines) for g in GROUPS})
+    return files
 
+
+def load_build_cost():
     # build cost (release build) per source file
     cost = defaultdict(lambda: dict(sec=0.0, sec_static=0.0, bytes=0, bytes_static=0, tus=0))
     cost_path = f"{U}/data/cost-rel.json"
     if not os.path.exists(cost_path):
         print(f"warning: no build cost ({cost_path}, cost.py): build columns are 0", file=sys.stderr)
-    for t in (json.load(open(cost_path)) if os.path.exists(cost_path) else []):
+        return cost, False
+    with open(cost_path) as fh:
+        timings = json.load(fh)
+    for t in timings:
         f = os.path.normpath(t["src"])
         st = "static" in t["lib"]
         c = cost[f]
         c["sec_static" if st else "sec"] += t["sec"]
         c["bytes_static" if st else "bytes"] += t["bytes"]
         c["tus"] += not st
+    return cost, True
 
+
+def summarize_components(files, cost, grp):
     comps = {}
     for f, x in files.items():
         k = f"{x['api']}/{x['comp']}"
@@ -227,6 +257,10 @@ def main():
         c = comps[f"{api}/{comp}"]
         c["fn"][r["cls"]] += 1
         c["fn_abi"] += r["abi"] and r["cls"] != "A"
+    return comps
+
+
+def attribute_test_times(comps, files, ulines, units, uline):
     # tests touching a component: the cost of re-testing it after a change
     for uid, fl in uline.items():
         touched = defaultdict(int)
@@ -249,7 +283,8 @@ def main():
         c["test_sec_real"] = round(sum(units[u]["seconds"] for u in c["units"]
                                        if units[u]["consumer"] in REAL + PUBLIC), 1)
 
-    os.makedirs(OUT, exist_ok=True)
+
+def write_functions(grp):
     with open(f"{OUT}/functions.csv", "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["class", "abi_exported", "api", "component", "sub", "file", "line", "instances", "function", "groups"])
@@ -257,14 +292,15 @@ def main():
             api, comp, sub = area(r["file"])
             w.writerow([r["cls"], int(r["abi"]), api, comp, sub, r["file"], r["line"], r["inst"], r["name"],
                         "+".join(sorted(r["used"]))])
+
+
+def write_data(grp, comps, files, units, provenance):
     top_fn = defaultdict(list)
     for r in grp.values():
         api, comp, _ = area(r["file"])
         top_fn[f"{api}/{comp}"].append([r["cls"], r["file"], r["line"], r["name"][:160], "+".join(sorted(r["used"]))])
     data = dict(schema_version=1,
-                provenance=dict(build=B, generated=time.strftime("%Y-%m-%dT%H:%M:%S%z"), units=len(uline),
-                                skipped_units=skipped, callgraph=bool(cg), build_cost=os.path.exists(cost_path),
-                                gpu_units=sum(1 for u in units if u.startswith("gpu_"))),
+                provenance=provenance,
                 build=B, groups=GROUPS, real=REAL, public=PUBLIC, filtered=FILTERED,
                 units=[dict(uid=u["uid"], id=u["id"], consumer=u["consumer"], seconds=u["seconds"], rc=u["rc"])
                        for u in units.values()],
@@ -272,8 +308,11 @@ def main():
                                  functions=sorted(top_fn[k], key=lambda x: ("EBCPA".index(x[0]), x[1], x[2]))[:400])
                             for k, c in comps.items()],
                 files=[dict(x, file=f) for f, x in files.items()])
-    json.dump(data, open(f"{OUT}/data.json", "w"))
+    with open(f"{OUT}/data.json", "w") as fh:
+        json.dump(data, fh)
 
+
+def write_report(comps, grp, symbol_count):
     T = defaultdict(float)
     for c in comps.values():
         for kk in ("lines", "A", "P", "C", "B", "E", "sec", "sec_static", "bytes", "bytes_static"):
@@ -283,7 +322,7 @@ def main():
         F[r["cls"]] += 1
     L = T["lines"]
     md = [f"# oneDAL 2026.1.0 usage map, build `{B}` (O0, sse2+avx2+avx512, headers mapped)\n",
-          f"Function groups (ISA instances folded): {len(grp)} from {len(funcs)} symbols. "
+          f"Function groups (ISA instances folded): {len(grp)} from {symbol_count} symbols. "
           + "  ".join(f"{k}={F[k]}" for k in "APCBE") + "\n",
           "Lines: %d  A=%.1f%%  P=%.1f%%  C=%.1f%%  B=%.1f%%  E=%.1f%%\n" % (
               L, *(100 * T[k] / L for k in "APCBE")),
@@ -294,8 +333,32 @@ def main():
     for k, c in sorted(comps.items(), key=lambda kv: -(kv[1]["E"] + kv[1]["B"] + kv[1]["C"])):
         md.append(f"| {c['comp']} | {c['api']} | {c['static']} | {c['lines']} | {c['A']} | {c['P']} | {c['C']} | "
                   f"{c['B']} | {c['E']} | {c['sec']:.0f} | {c['bytes'] / 1e3:.0f} | {c['test_sec_attr']:.0f} | {c['focused']} | {c['test_sec_real']:.0f} |")
-    open(f"{OUT}/REPORT.md", "w").write("\n".join(md) + "\n")
+    with open(f"{OUT}/REPORT.md", "w") as fh:
+        fh.write("\n".join(md) + "\n")
     print("\n".join(md[:4]))
+
+
+def main():
+    uni = load(f"{U}/data/{B}/universe.json.gz")
+    funcs = uni["functions"]                   # mangled -> [file, line, demangled]
+    ulines = {f: set(v) for f, v in uni["lines"].items()}
+    units = {u["uid"]: u for u in load_units(B)}
+    hit, uline, gline, skipped = load_cpu_coverage(units)
+    gpu_fn = add_gpu_coverage(ulines, units, uline, gline)
+    reach, has_callgraph = load_reachability(hit)
+    grp = group_functions(funcs, hit, reach, exported(), gpu_fn)
+    files = summarize_files(ulines, gline, grp)
+    cost, has_cost = load_build_cost()
+    comps = summarize_components(files, cost, grp)
+    attribute_test_times(comps, files, ulines, units, uline)
+
+    os.makedirs(OUT, exist_ok=True)
+    write_functions(grp)
+    provenance = dict(build=B, generated=time.strftime("%Y-%m-%dT%H:%M:%S%z"), units=len(uline),
+                      skipped_units=skipped, callgraph=has_callgraph, build_cost=has_cost,
+                      gpu_units=sum(1 for u in units if u.startswith("gpu_")))
+    write_data(grp, comps, files, units, provenance)
+    write_report(comps, grp, len(funcs))
 
 
 if __name__ == "__main__":

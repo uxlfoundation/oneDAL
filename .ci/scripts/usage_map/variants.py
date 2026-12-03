@@ -99,35 +99,30 @@ def group_key(f, dem):
     return (f, CPU.sub("CPU", dem))
 
 
-def main():
-    uni = load(f"{U}/data/{B}/universe.json.gz")
-    funcs = uni["functions"]
-    units = load_units(B)
+def load_real_hits():
     hit_real = set()
     n_real_units = 0
-    for u in units:
+    for u in load_units(B):
         if u["consumer"] not in REAL:
             continue
         p = f"{U}/data/{B}/{u['uid']}.json.gz"
         if os.path.exists(p):
             n_real_units += 1
             hit_real.update(load(p)["functions"])
+    return hit_real, n_real_units
 
+
+def count_variants(funcs, hit_real):
     comps = {}
-
-    def comp(f):
-        api, c, _ = area(f)
-        k = f"{api}/{c}"
-        if k not in comps:
-            comps[k] = dict(
-                key=k, api=api, comp=c, instances=0, run=0,
+    for m, (f, _, dem) in funcs.items():
+        api, comp, _ = area(f)
+        key = f"{api}/{comp}"
+        if key not in comps:
+            comps[key] = dict(
+                api=api, comp=comp, instances=0, run=0,
                 fp=defaultdict(lambda: [0, 0]), isa=defaultdict(lambda: [0, 0]),
-                meth=defaultdict(lambda: [0, 0]), groups=set(), groups_run=set(),
-                fp_total=None)
-        return comps[k]
-
-    for m, (f, line, dem) in funcs.items():
-        c = comp(f)
+                meth=defaultdict(lambda: [0, 0]), groups=set(), groups_run=set())
+        c = comps[key]
         ran = m in hit_real
         fp, me, ia = fptype(dem), method(dem), isa(dem)
         c["instances"] += 1
@@ -140,34 +135,56 @@ def main():
         c["groups"].add(gk)
         if ran:
             c["groups_run"].add(gk)
+    return comps
 
-    # JSON-serializable copies
-    out = []
-    for k, c in comps.items():
-        out.append(dict(
+
+def component_rows(comps):
+    rows = [
+        dict(
             key=k, api=c["api"], comp=c["comp"], instances=c["instances"], run=c["run"],
             never=c["instances"] - c["run"], groups=len(c["groups"]), groups_run=len(c["groups_run"]),
             fptype={v: dict(total=t, run=r) for v, (t, r) in sorted(c["fp"].items())},
             isa_copies={v: dict(total=t, run=r) for v, (t, r) in sorted(c["isa"].items())},
             method={v: dict(total=t, run=r) for v, (t, r) in sorted(c["meth"].items())},
-        ))
-    out.sort(key=lambda x: -x["never"])
-    os.makedirs(OUT, exist_ok=True)
-    json.dump(dict(build=B, real=REAL, real_units=n_real_units, instances=len(funcs),
-                   run_instances=len(hit_real & set(funcs)), components=out),
-              open(f"{OUT}/VARIANTS.json", "w"))
+        )
+        for k, c in comps.items()
+    ]
+    return sorted(rows, key=lambda x: -x["never"])
 
+
+def axis_table(out, axis, heading):
+    totals = defaultdict(lambda: [0, 0])
+    for x in out:
+        for value, counts in x[axis].items():
+            totals[value][0] += counts["total"]
+            totals[value][1] += counts["run"]
+    return [f"| {heading} | total | run | % run |", "|---|---:|---:|---:|"] + [
+        f"| {value} | {t} | {r} | {100*r/max(t,1):.1f}% |" for value, (t, r) in sorted(totals.items())
+    ]
+
+
+def component_table(out):
+    rows = ["", "## Per component\n",
+            "| component | instances | run | never | groups | groups run | float tot/run | double tot/run | mixed/none tot/run | ISA copies sse2/avx2/avx512 (run) |",
+            "|---|---:|---:|---:|---:|---:|---|---|---|---|"]
+    for x in out:
+        fp = x["fptype"]
+        counts = {v: fp.get(v, {"total": 0, "run": 0}) for v in ("float", "double", "mixed", "none")}
+        float_counts = counts["float"]
+        double_counts = counts["double"]
+        other_t = counts["mixed"]["total"] + counts["none"]["total"]
+        other_r = counts["mixed"]["run"] + counts["none"]["run"]
+        isa_counts = [x["isa_copies"].get(v, {"total": 0, "run": 0}) for v in ("sse2", "avx2", "avx512")]
+        isa_s = "/".join(f"{d['total']}({d['run']})" for d in isa_counts)
+        rows.append(f"| {x['key']} | {x['instances']} | {x['run']} | {x['never']} | {x['groups']} | {x['groups_run']} | "
+                    f"{float_counts['total']}/{float_counts['run']} | {double_counts['total']}/{double_counts['run']} | "
+                    f"{other_t}/{other_r} | {isa_s} |")
+    return rows
+
+
+def write_markdown(out, n_real_units):
     T_inst = sum(x["instances"] for x in out)
     T_run = sum(x["run"] for x in out)
-    fp_tot = defaultdict(lambda: [0, 0])
-    isa_tot = defaultdict(lambda: [0, 0])
-    for x in out:
-        for v, d in x["fptype"].items():
-            fp_tot[v][0] += d["total"]
-            fp_tot[v][1] += d["run"]
-        for v, d in x["isa_copies"].items():
-            isa_tot[v][0] += d["total"]
-            isa_tot[v][1] += d["run"]
     G_tot = sum(x["groups"] for x in out)
     G_run = sum(x["groups_run"] for x in out)
 
@@ -177,26 +194,10 @@ def main():
           "so only one ISA copy executes at runtime (the run count per ISA is what this host happened to execute).\n",
           f"Instances (mangled symbols): {T_inst}, run by real consumers: {T_run} ({100*T_run/max(T_inst,1):.1f}%).",
           f"Groups (ISA folded): {G_tot}, run by real: {G_run} ({100*G_run/max(G_tot,1):.1f}%).\n",
-          "## Totals by axis (instances, run)\n",
-          "| fptype | total | run | % run |", "|---|---:|---:|---:|"]
-    for v, (t, r) in sorted(fp_tot.items()):
-        md.append(f"| {v} | {t} | {r} | {100*r/max(t,1):.1f}% |")
-    md += ["", "| ISA copy | total | run | % run |", "|---|---:|---:|---:|"]
-    for v, (t, r) in sorted(isa_tot.items()):
-        md.append(f"| {v} | {t} | {r} | {100*r/max(t,1):.1f}% |")
-    md += ["", "## Per component\n",
-           "| component | instances | run | never | groups | groups run | float tot/run | double tot/run | mixed/none tot/run | ISA copies sse2/avx2/avx512 (run) |",
-           "|---|---:|---:|---:|---:|---:|---|---|---|---|"]
-    def g(x, key, v):
-        d = x[key].get(v, dict(total=0, run=0))
-        return f"{d['total']}/{d['run']}"
-    for x in out:
-        other_t = sum(d["total"] for v, d in x["fptype"].items() if v in ("mixed", "none"))
-        other_r = sum(d["run"] for v, d in x["fptype"].items() if v in ("mixed", "none"))
-        isa_s = "/".join(f"{x['isa_copies'].get(v, dict(total=0))['total']}({x['isa_copies'].get(v, dict(run=0))['run']})"
-                         for v in ("sse2", "avx2", "avx512"))
-        md.append(f"| {x['key']} | {x['instances']} | {x['run']} | {x['never']} | {x['groups']} | {x['groups_run']} | "
-                  f"{g(x,'fptype','float')} | {g(x,'fptype','double')} | {other_t}/{other_r} | {isa_s} |")
+          "## Totals by axis (instances, run)\n"]
+    md += axis_table(out, "fptype", "fptype")
+    md += [""] + axis_table(out, "isa_copies", "ISA copy")
+    md += component_table(out)
 
     md += ["", "## Top 30 components by never-run instances\n",
            "| component | never-run | instances | run | % never | never-run groups |", "|---|---:|---:|---:|---:|---:|"]
@@ -217,8 +218,20 @@ def main():
                 md.append(f"| {x['key']} | {v} | {d['total']} |")
                 nrun += 1
     md.append(f"\n{nrun} (component, method) pairs have zero real-consumer runs.")
-    open(f"{OUT}/VARIANTS.md", "w").write("\n".join(md) + "\n")
+    with open(f"{OUT}/VARIANTS.md", "w") as fh:
+        fh.write("\n".join(md) + "\n")
     print("\n".join(md[:14]))
+
+
+def main():
+    funcs = load(f"{U}/data/{B}/universe.json.gz")["functions"]
+    hit_real, n_real_units = load_real_hits()
+    out = component_rows(count_variants(funcs, hit_real))
+    os.makedirs(OUT, exist_ok=True)
+    with open(f"{OUT}/VARIANTS.json", "w") as fh:
+        json.dump(dict(build=B, real=REAL, real_units=n_real_units, instances=len(funcs),
+                       run_instances=len(hit_real & set(funcs)), components=out), fh)
+    write_markdown(out, n_real_units)
 
 
 if __name__ == "__main__":

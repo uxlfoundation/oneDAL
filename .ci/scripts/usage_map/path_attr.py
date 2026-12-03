@@ -54,7 +54,8 @@ import os
 import re
 import subprocess
 import sys
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque, namedtuple
+from functools import lru_cache
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from usage_consts import CPU, FILTERED, PUBLIC, REAL, SRC_ROOT, U, area, load_units  # noqa: E402
@@ -63,8 +64,10 @@ B = sys.argv[1] if len(sys.argv) > 1 else "cov2"
 OUT = os.path.join(U, f"out-{B}")
 SKX = os.path.join(U, "sklearnex-2026.1")
 SK_CPU = {"sklearnex", "workloads"}
-CPU_REAL = {"sklearnex", "workloads", "daal4py", "model-builders"}
-D4P = {"daal4py", "daal4py-api", "model-builders"}
+D4P_CPU = {"daal4py", "model-builders"}
+CPU_REAL = SK_CPU | D4P_CPU
+D4P = D4P_CPU | {"daal4py-api"}
+BRIDGE_CATEGORIES = ("sk-other", "sk+daal4py-no-oneapi")
 # DAAL batch-dispatch sources: the public layer that daal4py calls into (not kernels)
 PUB_SRC = re.compile(r"^cpp/daal/src/algorithms/[^/]+/[^/]*batch[^/]*\.(cpp|i)$")
 PUB_RE = re.compile(r"(^cpp/daal/include/)|(/[^/]*(types|input|result|parameter|container|dispatcher|iface|interface)[^/]*\.(h|cpp|i)$)")
@@ -100,294 +103,326 @@ def candidate_rows():
     return rows
 
 
-def main():
-    os.makedirs(OUT, exist_ok=True)
-    # ---- universe, call graph, functions -------------------------------------------------
-    uni = load(f"{U}/data/{B}/universe.json.gz")
-    fm = uni["functions"]                                   # mangled -> [file, line, demangled]
-    ulines = {f: set(v) for f, v in uni["lines"].items()}
-    guni = load(f"{U}/data/gpu/universe.json.gz")
-    for f, v in guni["lines"].items():                      # report2: GPU lines join the universe
-        ulines.setdefault(f, set()).update(v)
-    key2m = defaultdict(set)                                # (file, CPU-normalized name) -> mangled
-    for m, (f, _, d) in fm.items():
-        key2m[(f, CPU.sub("CPU", d))].add(m)
-    cg_raw = load(f"{U}/data/{B}/callgraph.json.gz")
-    # Node = (file, CPU-normalized demangled name); ctor and dtor aliases differ in mangled name,
-    # so names absent from the universe are demangled (c++filt) and joined on the normalized name.
-    nid_of = {m: (f, CPU.sub("CPU", d)) for m, (f, _, d) in fm.items()}
+def load_graph(functions):
+    raw_graph = load(f"{U}/data/{B}/callgraph.json.gz")
+    # Constructor and destructor aliases can differ in mangled name.
+    # Resolve missing names with c++filt and join on the CPU-normalized demangled name.
+    nid_of = {m: (f, CPU.sub("CPU", d)) for m, (f, _, d) in functions.items()}
     dem2nid = defaultdict(set)
     for nid in set(nid_of.values()):
         dem2nid[nid[1]].add(nid)
-    missing = sorted({n for a, bs in cg_raw.items() for n in [a, *bs] if n not in nid_of})
-    dem = subprocess.run(["c++filt"], input="\n".join(missing), capture_output=True, text=True).stdout.splitlines()
-    alias = {}
-    for m, d in zip(missing, dem):
-        alias[m] = dem2nid.get(CPU.sub("CPU", d), set())
-    def nids(n):
-        return [nid_of[n]] if n in nid_of else list(alias.get(n, ()))
-    cg = defaultdict(set)
-    rev = defaultdict(set)
-    n_alias_edges = 0
-    for a, bs in cg_raw.items():
-        for ka in nids(a):
-            for b in bs:
-                for kb in nids(b):
-                    if ka != kb:
-                        cg[ka].add(kb)
-                        rev[kb].add(ka)
-                        n_alias_edges += (b not in nid_of)
-    print("callgraph: nodes", len(set(cg) | set(rev)), "edges", sum(map(len, cg.values())), "via alias", n_alias_edges)
+    missing = sorted({n for caller, callees in raw_graph.items() for n in [caller, *callees] if n not in nid_of})
+    demangled = subprocess.run(["c++filt"], input="\n".join(missing), capture_output=True, text=True).stdout.splitlines()
+    aliases = {m: dem2nid.get(CPU.sub("CPU", d), set()) for m, d in zip(missing, demangled)}
 
-    fn = list(csv.DictReader(open(f"{U}/out-{B}/functions.csv")))
-    by_file = defaultdict(list)                             # owner ranges per file
-    for r in fn:
-        r["groups_l"] = r["groups"].split("+") if r["groups"] else []
-        r["nid"] = (r["file"], r["function"])
-        by_file[r["file"]].append((int(r["line"]), r))
-    for f in by_file:
-        by_file[f].sort(key=lambda x: x[0])
+    def nodes(name):
+        return [nid_of[name]] if name in nid_of else aliases.get(name, ())
 
-    # ---- A / P line sets exactly as report2.py ----------------------------------------
+    graph = defaultdict(set)
+    reverse = defaultdict(set)
+    alias_edges = 0
+    for caller, callees in raw_graph.items():
+        for source in nodes(caller):
+            for callee in callees:
+                for target in nodes(callee):
+                    if source != target:
+                        graph[source].add(target)
+                        reverse[target].add(source)
+                        alias_edges += callee not in nid_of
+    print("callgraph: nodes", len(set(graph) | set(reverse)), "edges", sum(map(len, graph.values())), "via alias", alias_edges)
+    return graph, reverse
+
+
+def load_functions():
+    with open(os.path.join(OUT, "functions.csv")) as fh:
+        functions = list(csv.DictReader(fh))
+    by_file = defaultdict(list)
+    for record in functions:
+        record["groups_l"] = record["groups"].split("+") if record["groups"] else []
+        record["nid"] = (record["file"], record["function"])
+        by_file[record["file"]].append((int(record["line"]), record))
+    for starts in by_file.values():
+        starts.sort(key=lambda item: item[0])
+    return functions, by_file
+
+
+def gpu_unit_names():
+    return [name for name in sorted(os.listdir(f"{U}/data/gpu")) if name.startswith("gpu_")]
+
+
+def load_group_lines(units, gpu_names):
+    group_lines = {g: defaultdict(set) for g in REAL + PUBLIC + FILTERED}
+    for uid, unit in units.items():
+        path = f"{U}/data/{B}/{uid}.json.gz"
+        if os.path.exists(path):
+            for f, lines in load(path)["lines"].items():
+                group_lines[unit["consumer"]][f] |= set(lines)
+    for name in gpu_names:
+        for f, lines in load(f"{U}/data/gpu/{name}")["lines"].items():
+            group_lines["sklearnex-gpu"][f] |= set(lines) - load_time_lines(f)
+    return group_lines
+
+
+def line_sets(universe, group_lines):
+    real = {}
+    public = {}
+    for f, lines in universe.items():
+        real[f] = set().union(*(group_lines[g].get(f, set()) for g in REAL)) & lines
+        public[f] = set().union(*(group_lines[g].get(f, set()) for g in PUBLIC)) & lines - real[f]
+    return real, public
+
+
+def load_unit_hits(units, gpu_names, real_lines):
+    consumers = {}
+    hits = {}
+    for uid, unit in units.items():
+        path = f"{U}/data/{B}/{uid}.json.gz"
+        if not os.path.exists(path):
+            continue
+        label = unit.get("id") or uid
+        consumers[label] = unit["consumer"]
+        hits[label] = {(f, line) for f, lines in load(path)["lines"].items() if f in real_lines
+                       for line in lines if line in real_lines[f]}
+
+    gpu_registration_lines = lru_cache(maxsize=None)(load_time_lines)
+    for name in gpu_names:
+        data = load(f"{U}/data/gpu/{name}")
+        label = name[:-len(".json.gz")] if name.endswith(".json.gz") else name
+        consumers[label] = "sklearnex-gpu"
+        hits[label] = {(f, line) for f, lines in data["lines"].items() if f in real_lines
+                       for line in lines if line in real_lines[f] and line not in gpu_registration_lines(f)}
+    return consumers, hits
+
+
+LineCoverage = namedtuple("LineCoverage", ["by_group", "real", "public", "unit_consumers", "unit_hits"])
+
+
+def load_line_coverage(universe):
     units = {u["uid"]: u for u in load_units(B)}
-    gl = {g: defaultdict(set) for g in REAL + PUBLIC + FILTERED}
-    for uid, u in units.items():
-        p = f"{U}/data/{B}/{uid}.json.gz"
-        if os.path.exists(p):
-            for f, v in load(p)["lines"].items():
-                gl[u["consumer"]][f] |= set(v)
-    for name in sorted(os.listdir(f"{U}/data/gpu")):
-        if not name.startswith("gpu_"):
-            continue
-        d = load(f"{U}/data/gpu/{name}")
-        for f, v in d["lines"].items():
-            gl["sklearnex-gpu"][f] |= set(v) - load_time_lines(f)
-    A_line = {}
-    P_line = {}
-    for f, lines in ulines.items():
-        a = set().union(*(gl[g].get(f, set()) for g in REAL)) & lines
-        p = set().union(*(gl[g].get(f, set()) for g in PUBLIC)) & lines - a
-        A_line[f] = a
-        P_line[f] = p
+    gpu_names = gpu_unit_names()
+    group_lines = load_group_lines(units, gpu_names)
+    real, public = line_sets(universe, group_lines)
+    unit_consumers, unit_hits = load_unit_hits(units, gpu_names, real)
+    return LineCoverage(group_lines, real, public, unit_consumers, unit_hits)
 
-    # ---- forward labels: oneapi algorithm X -> nodes it reaches ----------------------------
-    # BFS from X's oneapi functions, never into another algorithm's (the entry labels the node); shared backend passes through.
-    label = defaultdict(set)
-    srcs = defaultdict(list)
-    for nid in list(rev) + list(cg):
-        x = oneapi_algo(nid[0])
-        if x:
-            srcs[x].append(nid)
-    for x, s in srcs.items():
-        seen = set(s)
-        stack = list(s)
+
+def label_oneapi_paths(graph, reverse):
+    sources = defaultdict(list)
+    for nid in list(reverse) + list(graph):
+        algo = oneapi_algo(nid[0])
+        if algo:
+            sources[algo].append(nid)
+    labels = defaultdict(set)
+    for algo, nodes in sources.items():
+        seen = set(nodes)
+        stack = list(nodes)
         while stack:
-            n = stack.pop()
-            for c in cg.get(n, ()):
-                if c in seen:
+            for target in graph.get(stack.pop(), ()):
+                if target in seen:
                     continue
-                y = oneapi_algo(c[0])
-                if y is not None and y != x:
+                # Other oneAPI algorithm entries belong to their own traversal.
+                target_algo = oneapi_algo(target[0])
+                if target_algo is not None and target_algo != algo:
                     continue
-                seen.add(c)
-                stack.append(c)
-                label[c].add(x)
-    # oneapi algorithms that sklearnex runs on CPU
-    x_sk = defaultdict(bool)
-    for r in fn:
-        x = oneapi_algo(r["file"])
-        if x and "sklearnex" in r["groups_l"]:
-            x_sk[x] = True
-    # direct oneapi callers, for the report
-    def direct_oneapi(nid):
-        return sorted({oneapi_algo(c[0]) for c in rev.get(nid, ()) if oneapi_algo(c[0])})
+                seen.add(target)
+                stack.append(target)
+                labels[target].add(algo)
+    return labels
 
-    # ---- classify every A function by entry path -----------------------------------------
-    def cat_of(r):
-        g = set(r["groups_l"])
-        if "sklearnex-gpu" in g and not (g & CPU_REAL):
-            return "gpu-only"
-        labs = label.get(r["nid"], set())
-        if {x for x in labs if x_sk[x]}:
-            return "oneapi-sk"
-        if labs:
-            return "oneapi-nosk"
-        if g & D4P:
-            return "daal4py"
-        if g & SK_CPU:
-            return "sk-other"
-        return "other"
 
-    for r in fn:
-        r["cat"] = cat_of(r) if r["class"] == "A" else None
+def sklearnex_algorithms(functions):
+    algos = set()
+    for record in functions:
+        algo = oneapi_algo(record["file"])
+        if algo and "sklearnex" in record["groups_l"]:
+            algos.add(algo)
+    return algos
 
-    def owner(f, ln):
-        best = None
-        for start, r in by_file.get(f, []):
-            if start <= ln:
-                best = r
-            else:
-                break
-        return best
 
-    rows = candidate_rows()
-    # ---- static reachability from sklearnex-run code (bridge evidence) ----------------------
-    # reach_all: from sklearnex-run code; reach_np: not via the DAAL public layer; sk-*: path classes.
-    sk_nodes = [r["nid"] for r in fn if set(r["groups_l"]) & SK_CPU]
+def function_category(record, labels, sklearnex_algos):
+    groups = set(record["groups_l"])
+    if "sklearnex-gpu" in groups and not (groups & CPU_REAL):
+        return "gpu-only"
+    entries = labels.get(record["nid"], set())
+    if entries & sklearnex_algos:
+        return "oneapi-sk"
+    if entries:
+        return "oneapi-nosk"
+    if groups & D4P:
+        return "daal4py"
+    if groups & SK_CPU:
+        return "sk-other"
+    return "other"
 
-    def bfs(srcs, block_pub):
-        seen = set(srcs)
-        q = list(srcs)
-        i = 0
-        while i < len(q):
-            n = q[i]
-            i += 1
-            for c in cg.get(n, ()):
-                if c in seen or (block_pub and (PUB_RE.search(c[0]) or PUB_SRC.search(c[0]))):
-                    continue
-                seen.add(c)
-                q.append(c)
-        return seen
 
-    def reach_for(key):
-        # sources: sklearnex-run functions of another component (not the row's component), not in the
-        # oneapi layer. A same-component caller is part of the kernel family, not an entry into it.
-        outside = [n for n in sk_nodes if area(n[0]) != key and oneapi_algo(n[0]) is None]
-        return dict(all=bfs(outside, False),
-                    np=bfs([n for n in outside if not PUB_RE.search(n[0]) and not PUB_SRC.search(n[0])],
-                           True))
+def owner(by_file, f, line):
+    best = None
+    for start, record in by_file.get(f, []):
+        if start > line:
+            break
+        best = record
+    return best
 
-    def bridge_of(nid, R):
-        if nid in R["np"]:
-            return "sk-internal"
-        if nid in R["all"]:
-            return "sk-public"
-        return "sk-nopath"
 
-    # ---- per-unit line hits on A lines (which units execute which category) ----------------
-    unit_meta = {}                                          # label -> consumer
-    unit_hits = {}                                          # label -> set of (file, line)
-    for uid, u in units.items():
-        p = f"{U}/data/{B}/{uid}.json.gz"
-        if not os.path.exists(p):
-            continue
-        lab = u.get("id") or uid
-        unit_meta[lab] = u["consumer"]
-        unit_hits[lab] = {(f, ln) for f, v in load(p)["lines"].items() if f in A_line
-                          for ln in v if ln in A_line[f]}
-    _tl = {}
+def is_public_source(f):
+    return bool(PUB_RE.search(f) or PUB_SRC.search(f))
 
-    def tlines(f):
-        if f not in _tl:
-            _tl[f] = load_time_lines(f)
-        return _tl[f]
 
-    for name in sorted(os.listdir(f"{U}/data/gpu")):
-        if not name.startswith("gpu_"):
-            continue
-        d = load(f"{U}/data/gpu/{name}")
-        lab = name[: -len(".json.gz")] if name.endswith(".json.gz") else name
-        unit_meta[lab] = "sklearnex-gpu"
-        unit_hits[lab] = {(f, ln) for f, v in d["lines"].items() if f in A_line
-                          for ln in v if ln in A_line[f] and ln not in tlines(f)}
-
-    out = []
-    for t in rows:
-        key = (t["api"], t["comp"], t["sub"])
-        sel = [r for r in fn if r["class"] == "A" and (r["api"], r["component"], r["sub"]) == key]
-        fcounts = defaultdict(int)
-        for r in sel:
-            fcounts[r["cat"]] += 1
-        A_rows = P_rows = 0
-        lc = defaultdict(int)
-        ent = defaultdict(int)
-        ent_d4p = defaultdict(int)
-        pub_lines = defaultdict(int)
-        bridge = defaultdict(lambda: defaultdict(int))      # category -> bridge status -> lines
-        R = reach_for(key)
-        cat_lines = defaultdict(set)                        # category -> {(file, line)}
-        owners = defaultdict(lambda: defaultdict(int))      # category -> owner function -> lines
-        for f in ulines:
-            if area(f) != key:
+def reachable_nodes(graph, sources, block_public):
+    seen = set(sources)
+    queue = deque(sources)
+    while queue:
+        node = queue.popleft()
+        for target in graph.get(node, ()):
+            if target in seen or (block_public and is_public_source(target[0])):
                 continue
-            A_rows += len(A_line[f])
-            P_rows += len(P_line[f])
-            for ln in A_line[f]:
-                # which REAL groups executed this exact line (per-unit gcov line hits)
-                hitg = {g for g in REAL if ln in gl[g].get(f, ())}
-                o = owner(f, ln)
-                labs = label.get((f, o["function"]), set()) if o else set()
-                osk = {x for x in labs if x_sk[x]}
-                sk_hit = bool(hitg & {"sklearnex", "workloads"})
-                d4p_hit = bool(hitg & {"daal4py", "model-builders"})
-                if o is None:
-                    c = "unowned"
-                elif sk_hit and osk:
-                    c = "oneapi-sk"
-                elif sk_hit and d4p_hit:
-                    c = "sk+daal4py-no-oneapi"
-                elif sk_hit:
-                    c = "sk-other"
-                elif d4p_hit:
-                    c = "daal4py"
-                elif "sklearnex-gpu" in hitg:
-                    c = "gpu-only"
-                else:
-                    c = "other"
-                lc[c] += 1
-                cat_lines[c].add((f, ln))
-                if o is not None:
-                    owners[c][o["function"][:110]] += 1
-                if c in ("sk-other", "sk+daal4py-no-oneapi"):
-                    bridge[c][bridge_of(o["nid"], R)] += 1
-                if c == "oneapi-sk":
-                    for x in sorted(osk):
-                        ent[f"{x}"] += 1
-                if d4p_hit and not sk_hit:
-                    ent_d4p["+".join(sorted(hitg & {"daal4py", "model-builders"}))] += 1
-                if PUB_RE.search(f):
-                    pub_lines[c] += 1
-        units_by_cat = {}
-        for c, ls in cat_lines.items():
-            per = defaultdict(set)
-            for lab, hs in unit_hits.items():
-                if hs & ls:
-                    per[unit_meta[lab]].add(lab)
-            units_by_cat[c] = {k: len(v) for k, v in sorted(per.items())}
-        out.append(dict(t, A_check=A_rows, P_check=P_rows, fns=len(sel), fn_cats=dict(fcounts),
-                        line_cats=dict(lc), pub_line_cats=dict(pub_lines),
-                        oneapi_entries=dict(sorted(((k, v) for k, v in ent.items() if v),
-                                                   key=lambda kv: -kv[1])[:8]),
-                        daal4py_groups=dict(ent_d4p),
-                        bridge={c: dict(v) for c, v in bridge.items()},
-                        units_by_cat=units_by_cat,
-                        owner_examples={c: sorted(v.items(), key=lambda kv: -kv[1])[:3]
-                                        for c, v in owners.items()}))
+            seen.add(target)
+            queue.append(target)
+    return seen
 
-    for o in out:
-        lc = o["line_cats"]
-        br = o["bridge"]
-        sk_pub = sum(br.get(c, {}).get("sk-public", 0) for c in ("sk-other", "sk+daal4py-no-oneapi"))
-        sk_int = sum(br.get(c, {}).get("sk-internal", 0) + br.get(c, {}).get("sk-nopath", 0)
-                     for c in ("sk-other", "sk+daal4py-no-oneapi"))
-        o["lost_breakdown"] = {"daal4py-only": lc.get("daal4py", 0), "sk-public": sk_pub}
-        o["lost_lines"] = lc.get("daal4py", 0) + sk_pub
-        o["unknown_lines"] = sum(lc.get(k, 0) for k in ("gpu-only", "unowned", "other", "oneapi-nosk")) + sk_int
-        o["kept_lines"] = lc.get("oneapi-sk", 0)
-        o["verdict"] = ("not-safe" if o["lost_lines"] else "unclear" if o["unknown_lines"] else "confirmed")
-        o["A_match"] = o["A_check"] == o["A"]
-        o["P_match"] = o["P_check"] == o["P"]
-    res = check_bridges()
-    for o in out:
-        keys = {o["comp"], f"{o['comp']}/{o['sub']}"}
-        o["bridges"] = [b["id"].split()[0] for b in res
-                        if b["status"].startswith("live") and b["check_ok"] and keys & set(b["keys"])]
-    json.dump({"rows": out, "bridges": res}, open(os.path.join(OUT, "paths.json"), "w"), indent=1)
+
+def bridge_reachability(graph, sk_nodes, key):
+    # Exclude oneAPI entry points and callers that belong to the candidate row.
+    outside = [n for n in sk_nodes if area(n[0]) != key and oneapi_algo(n[0]) is None]
+    return dict(all=reachable_nodes(graph, outside, False),
+                np=reachable_nodes(graph, [n for n in outside if not is_public_source(n[0])], True))
+
+
+def bridge_category(nid, reach):
+    if nid in reach["np"]:
+        return "sk-internal"
+    if nid in reach["all"]:
+        return "sk-public"
+    return "sk-nopath"
+
+
+def line_category(record, sk_hit, d4p_hit, oneapi_entries, hit_groups):
+    if record is None:
+        return "unowned"
+    if sk_hit and oneapi_entries:
+        return "oneapi-sk"
+    if sk_hit and d4p_hit:
+        return "sk+daal4py-no-oneapi"
+    if sk_hit:
+        return "sk-other"
+    if d4p_hit:
+        return "daal4py"
+    if "sklearnex-gpu" in hit_groups:
+        return "gpu-only"
+    return "other"
+
+
+def real_line_hits(files, coverage):
+    for f in files:
+        for line in coverage.real[f]:
+            yield f, line, {g for g in REAL if line in coverage.by_group[g].get(f, ())}
+
+
+def attribute_lines(files, coverage, by_file, labels, sklearnex_algos, reach):
+    line_counts = Counter()
+    entry_counts = Counter()
+    d4p_counts = Counter()
+    public_counts = Counter()
+    bridge = defaultdict(Counter)
+    category_lines = defaultdict(set)
+    owners = defaultdict(Counter)
+    for f, line, hit_groups in real_line_hits(files, coverage):
+        record = owner(by_file, f, line)
+        oneapi_entries = labels.get(record["nid"], set()) & sklearnex_algos if record else set()
+        sk_hit = bool(hit_groups & SK_CPU)
+        d4p_groups = hit_groups & D4P_CPU
+        category = line_category(record, sk_hit, bool(d4p_groups), oneapi_entries, hit_groups)
+        line_counts[category] += 1
+        category_lines[category].add((f, line))
+        if record is not None:
+            owners[category][record["function"][:110]] += 1
+        if category in BRIDGE_CATEGORIES:
+            bridge[category][bridge_category(record["nid"], reach)] += 1
+        if category == "oneapi-sk":
+            entry_counts.update(sorted(oneapi_entries))
+        if d4p_groups and not sk_hit:
+            d4p_counts["+".join(sorted(d4p_groups))] += 1
+        if PUB_RE.search(f):
+            public_counts[category] += 1
+    return dict(line_cats=dict(line_counts), pub_line_cats=dict(public_counts),
+                oneapi_entries=dict(entry_counts.most_common(8)), daal4py_groups=dict(d4p_counts),
+                bridge={c: dict(v) for c, v in bridge.items()},
+                units_by_cat=count_units_by_category(category_lines, coverage),
+                owner_examples={c: v.most_common(3) for c, v in owners.items()})
+
+
+def count_units_by_category(category_lines, coverage):
+    counts = {}
+    for category, lines in category_lines.items():
+        consumers = Counter(coverage.unit_consumers[label] for label, hits in coverage.unit_hits.items() if hits & lines)
+        counts[category] = dict(sorted(consumers.items()))
+    return counts
+
+
+def attribute_candidates(functions, by_file, graph, labels, coverage):
+    sklearnex_algos = sklearnex_algorithms(functions)
+    function_counts = defaultdict(Counter)
+    for record in functions:
+        if record["class"] == "A":
+            key = (record["api"], record["component"], record["sub"])
+            function_counts[key][function_category(record, labels, sklearnex_algos)] += 1
+    sk_nodes = [r["nid"] for r in functions if set(r["groups_l"]) & SK_CPU]
+    out = []
+    for row in candidate_rows():
+        key = (row["api"], row["comp"], row["sub"])
+        files = [f for f in coverage.real if area(f) == key]
+        reach = bridge_reachability(graph, sk_nodes, key)
+        attribution = attribute_lines(files, coverage, by_file, labels, sklearnex_algos, reach)
+        counts = function_counts[key]
+        out.append(dict(row, A_check=sum(len(coverage.real[f]) for f in files),
+                        P_check=sum(len(coverage.public[f]) for f in files), fns=sum(counts.values()),
+                        fn_cats=dict(counts), **attribution))
+    return out
+
+
+def set_verdict(row):
+    lc = row["line_cats"]
+    br = row["bridge"]
+    sk_pub = sum(br.get(c, {}).get("sk-public", 0) for c in BRIDGE_CATEGORIES)
+    sk_int = sum(br.get(c, {}).get("sk-internal", 0) + br.get(c, {}).get("sk-nopath", 0)
+                 for c in BRIDGE_CATEGORIES)
+    row["lost_breakdown"] = {"daal4py-only": lc.get("daal4py", 0), "sk-public": sk_pub}
+    row["lost_lines"] = lc.get("daal4py", 0) + sk_pub
+    row["unknown_lines"] = sum(lc.get(k, 0) for k in ("gpu-only", "unowned", "other", "oneapi-nosk")) + sk_int
+    row["kept_lines"] = lc.get("oneapi-sk", 0)
+    row["verdict"] = ("not-safe" if row["lost_lines"] else "unclear" if row["unknown_lines"] else "confirmed")
+    row["A_match"] = row["A_check"] == row["A"]
+    row["P_match"] = row["P_check"] == row["P"]
+
+
+def write_results(out):
+    for row in out:
+        set_verdict(row)
+    bridges = check_bridges()
+    for row in out:
+        keys = {row["comp"], f"{row['comp']}/{row['sub']}"}
+        row["bridges"] = [b["id"].split()[0] for b in bridges
+                          if b["status"].startswith("live") and b["check_ok"] and keys & set(b["keys"])]
+    with open(os.path.join(OUT, "paths.json"), "w") as fh:
+        json.dump({"rows": out, "bridges": bridges}, fh, indent=1)
     write_md(out)
-    write_bridges(res)
-    for o in out:
-        print(o["comp"], o["sub"], "A", o["A"], o["A_check"], "P", o["P"], o["P_check"],
-              dict(o["line_cats"]), o["verdict"])
+    write_bridges(bridges)
+    for row in out:
+        print(row["comp"], row["sub"], "A", row["A"], row["A_check"], "P", row["P"], row["P_check"],
+              dict(row["line_cats"]), row["verdict"])
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    universe = load(f"{U}/data/{B}/universe.json.gz")
+    lines = {f: set(v) for f, v in universe["lines"].items()}
+    for f, v in load(f"{U}/data/gpu/universe.json.gz")["lines"].items():
+        lines.setdefault(f, set()).update(v)
+    graph, reverse = load_graph(universe["functions"])
+    functions, by_file = load_functions()
+    coverage = load_line_coverage(lines)
+    labels = label_oneapi_paths(graph, reverse)
+    write_results(attribute_candidates(functions, by_file, graph, labels, coverage))
 
 
 # Hand-written daal4py bridges, each checked by check_bridges(); DAAL headers are checked under USAGE_MAP_SRC.
@@ -522,7 +557,7 @@ def write_md(out):
         br = o["bridge"]
 
         def bsum(st):
-            return sum(br.get(c, {}).get(st, 0) for c in ("sk-other", "sk+daal4py-no-oneapi"))
+            return sum(br.get(c, {}).get(st, 0) for c in BRIDGE_CATEGORIES)
         other = sum(lc.get(k, 0) for k in ("unowned", "other", "oneapi-nosk"))
         L.append(f"| {o['comp']} | {o['sub']} | {o['lines']} | {o['A']} | {o['P']} | "
                  f"{'yes' if o['A_match'] else 'NO'} | {'yes' if o['P_match'] else 'NO'} | "
