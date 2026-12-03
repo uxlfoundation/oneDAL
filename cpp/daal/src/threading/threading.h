@@ -30,16 +30,17 @@
 
 namespace daal
 {
-template <typename FPType>
+template <typename FPType, typename IndexType = size_t>
 struct IdxValType
 {
-    FPType value;
-    size_t index;
+    FPType key;
+    IndexType index;
 
-    bool operator<(const IdxValType & o) const { return o.value == value ? index < o.index : value < o.value; }
-    bool operator>(const IdxValType & o) const { return o.value == value ? index > o.index : value > o.value; }
-    bool operator<=(const IdxValType & o) const { return value < o.value || (value == o.value && index == o.index); }
+    bool operator<(const IdxValType & o) const { return o.key == key ? index < o.index : key < o.key; }
+    bool operator>(const IdxValType & o) const { return o.key == key ? index > o.index : key > o.key; }
+    bool operator<=(const IdxValType & o) const { return key < o.key || (key == o.key && index == o.index); }
 };
+
 typedef void (*functype)(int64_t i, const void * a);
 typedef void (*functype_void)(const void * a);
 typedef void (*functype_int64ptr)(const int64_t * i, const void * a);
@@ -48,6 +49,7 @@ typedef void (*functype2)(int64_t first, int64_t last, const void * a);
 typedef void * (*tls_functype)(const void * a);
 typedef void (*tls_reduce_functype)(void * p, const void * a);
 typedef void (*functype_break)(int64_t i, bool & needBreak, const void * a);
+typedef void (*functype_isolate)(const void * a);
 
 typedef void (*functype_int32)(int i, const void * a);
 typedef void (*functype2_int32)(int first, int last, const void * a);
@@ -106,6 +108,8 @@ extern "C"
     DAAL_EXPORT void _daal_threader_for_optional_int32(int n, int grain_size, const void * a, daal::functype_int32 func);
     DAAL_EXPORT void _daal_threader_for_break_int32(int n, int grain_size, const void * a, daal::functype_break_int32 func);
 
+    DAAL_EXPORT void _daal_threader_isolate(const void * a, daal::functype_isolate func);
+
     DAAL_EXPORT void _daal_threader_reduce(const size_t n, const size_t grainSize, daal::Reducer & reducer);
 
     DAAL_EXPORT void _daal_static_threader_reduce(const size_t n, const size_t grainSize, daal::Reducer & reducer);
@@ -156,34 +160,149 @@ extern "C"
 #define DAAL_PARALLEL_SORT_DECL(TYPE, NAMESUFFIX) DAAL_EXPORT void _daal_parallel_sort_##NAMESUFFIX(TYPE * begin_ptr, TYPE * end_ptr);
     DAAL_PARALLEL_SORT_DECL(int, int32)
     DAAL_PARALLEL_SORT_DECL(size_t, uint64)
-    DAAL_PARALLEL_SORT_DECL(daal::IdxValType<int>, pair_int32_uint64)
-    DAAL_PARALLEL_SORT_DECL(daal::IdxValType<float>, pair_fp32_uint64)
-    DAAL_PARALLEL_SORT_DECL(daal::IdxValType<double>, pair_fp64_uint64)
+    DAAL_PARALLEL_SORT_DECL(float, fp32)
+    DAAL_PARALLEL_SORT_DECL(double, fp64)
 #undef DAAL_PARALLEL_SORT_DECL
-}
+
+#define DAAL_PARALLEL_PAIR_SORT_DECL(FPTYPE, INDEXTYPE, NAMESUFFIX)                                         \
+    DAAL_EXPORT void _daal_parallel_sort_pair_##NAMESUFFIX(daal::IdxValType<FPTYPE, INDEXTYPE> * begin_ptr, \
+                                                           daal::IdxValType<FPTYPE, INDEXTYPE> * end_ptr);
+    DAAL_PARALLEL_PAIR_SORT_DECL(int, size_t, int32_uint64)
+    DAAL_PARALLEL_PAIR_SORT_DECL(float, size_t, fp32_uint64)
+    DAAL_PARALLEL_PAIR_SORT_DECL(double, size_t, fp64_uint64)
+#undef DAAL_PARALLEL_PAIR_SORT_DECL
+
+#define DAAL_PARALLEL_PAIR_SORT_BY_KEY_DECL(FPTYPE, INDEXTYPE, NAMESUFFIX)                                         \
+    DAAL_EXPORT void _daal_parallel_sort_pair_by_key_##NAMESUFFIX(daal::IdxValType<FPTYPE, INDEXTYPE> * begin_ptr, \
+                                                                  daal::IdxValType<FPTYPE, INDEXTYPE> * end_ptr);
+    DAAL_PARALLEL_PAIR_SORT_BY_KEY_DECL(float, int, fp32_int32)
+    DAAL_PARALLEL_PAIR_SORT_BY_KEY_DECL(double, int, fp64_int32)
+#undef DAAL_PARALLEL_PAIR_SORT_BY_KEY_DECL
+
+#define DAAL_PARALLEL_INDEX_SORT_DECL(DATATYPE, INDEXTYPE, NAMESUFFIX) \
+    DAAL_EXPORT void _daal_parallel_index_sort_##NAMESUFFIX(size_t n, DATATYPE * data_ptr, INDEXTYPE * index_ptr);
+    DAAL_PARALLEL_INDEX_SORT_DECL(float, int, fp32_int32)
+    DAAL_PARALLEL_INDEX_SORT_DECL(double, int, fp64_int32)
+    DAAL_PARALLEL_INDEX_SORT_DECL(size_t, float, uint64_fp32)
+    DAAL_PARALLEL_INDEX_SORT_DECL(size_t, double, uint64_fp64)
+#undef DAAL_PARALLEL_INDEX_SORT_DECL
+
+#define DAAL_PARALLEL_INDEX2_SORT_DECL(DATATYPE, INDEXTYPE1, INDEXTYPE2, NAMESUFFIX) \
+    DAAL_EXPORT void _daal_parallel_index_sort_##NAMESUFFIX(size_t n, DATATYPE * data_ptr, INDEXTYPE1 * index1_ptr, INDEXTYPE2 * index2_ptr);
+    DAAL_PARALLEL_INDEX2_SORT_DECL(size_t, float, size_t, uint64_fp32_uint64)
+    DAAL_PARALLEL_INDEX2_SORT_DECL(size_t, double, size_t, uint64_fp64_uint64)
+#undef DAAL_PARALLEL_INDEX2_SORT_DECL
+} // extern "C"
 
 namespace daal
 {
-template <typename FPType>
-inline void parallel_sort(daal::IdxValType<FPType> * beginPtr, daal::IdxValType<FPType> * endPtr)
+template <typename DataType>
+inline void parallel_sort(DataType * beginPtr, DataType * endPtr)
 {}
 
 template <>
-inline void parallel_sort<int>(daal::IdxValType<int> * beginPtr, daal::IdxValType<int> * endPtr)
+inline void parallel_sort<int>(int * beginPtr, int * endPtr)
+{
+    _daal_parallel_sort_int32(beginPtr, endPtr);
+}
+
+template <>
+inline void parallel_sort<size_t>(size_t * beginPtr, size_t * endPtr)
+{
+    _daal_parallel_sort_uint64(beginPtr, endPtr);
+}
+
+template <>
+inline void parallel_sort<float>(float * beginPtr, float * endPtr)
+{
+    _daal_parallel_sort_fp32(beginPtr, endPtr);
+}
+
+template <>
+inline void parallel_sort<double>(double * beginPtr, double * endPtr)
+{
+    _daal_parallel_sort_fp64(beginPtr, endPtr);
+}
+
+template <typename FPType, typename IndexType>
+void parallel_sort(daal::IdxValType<FPType, IndexType> * beginPtr, daal::IdxValType<FPType, IndexType> * endPtr);
+
+template <>
+inline void parallel_sort<int, size_t>(daal::IdxValType<int, size_t> * beginPtr, daal::IdxValType<int, size_t> * endPtr)
 {
     _daal_parallel_sort_pair_int32_uint64(beginPtr, endPtr);
 }
 
 template <>
-inline void parallel_sort<float>(daal::IdxValType<float> * beginPtr, daal::IdxValType<float> * endPtr)
+inline void parallel_sort<float, size_t>(daal::IdxValType<float, size_t> * beginPtr, daal::IdxValType<float, size_t> * endPtr)
 {
     _daal_parallel_sort_pair_fp32_uint64(beginPtr, endPtr);
 }
 
 template <>
-inline void parallel_sort<double>(daal::IdxValType<double> * beginPtr, daal::IdxValType<double> * endPtr)
+inline void parallel_sort<double, size_t>(daal::IdxValType<double, size_t> * beginPtr, daal::IdxValType<double, size_t> * endPtr)
 {
     _daal_parallel_sort_pair_fp64_uint64(beginPtr, endPtr);
+}
+
+// Sorts by key only; the order of elements with equal keys is unspecified.
+template <typename FPType, typename IndexType>
+void parallel_sort_by_key(daal::IdxValType<FPType, IndexType> * beginPtr, daal::IdxValType<FPType, IndexType> * endPtr);
+
+template <>
+inline void parallel_sort_by_key<float, int>(daal::IdxValType<float, int> * beginPtr, daal::IdxValType<float, int> * endPtr)
+{
+    _daal_parallel_sort_pair_by_key_fp32_int32(beginPtr, endPtr);
+}
+
+template <>
+inline void parallel_sort_by_key<double, int>(daal::IdxValType<double, int> * beginPtr, daal::IdxValType<double, int> * endPtr)
+{
+    _daal_parallel_sort_pair_by_key_fp64_int32(beginPtr, endPtr);
+}
+
+// Sorts dataPtr[0..n) in place and permutes indexPtr the same way.
+template <typename DataType, typename IndexType>
+void parallel_index_sort(size_t n, DataType * dataPtr, IndexType * indexPtr);
+
+template <>
+inline void parallel_index_sort<float, int>(size_t n, float * dataPtr, int * indexPtr)
+{
+    _daal_parallel_index_sort_fp32_int32(n, dataPtr, indexPtr);
+}
+
+template <>
+inline void parallel_index_sort<double, int>(size_t n, double * dataPtr, int * indexPtr)
+{
+    _daal_parallel_index_sort_fp64_int32(n, dataPtr, indexPtr);
+}
+
+template <>
+inline void parallel_index_sort<size_t, float>(size_t n, size_t * dataPtr, float * indexPtr)
+{
+    _daal_parallel_index_sort_uint64_fp32(n, dataPtr, indexPtr);
+}
+
+template <>
+inline void parallel_index_sort<size_t, double>(size_t n, size_t * dataPtr, double * indexPtr)
+{
+    _daal_parallel_index_sort_uint64_fp64(n, dataPtr, indexPtr);
+}
+
+// Sorts dataPtr[0..n) in place and permutes indexPtr1 and indexPtr2 the same way.
+template <typename DataType, typename IndexType1, typename IndexType2>
+void parallel_index_sort(size_t n, DataType * dataPtr, IndexType1 * indexPtr1, IndexType2 * indexPtr2);
+
+template <>
+inline void parallel_index_sort<size_t, float, size_t>(size_t n, size_t * dataPtr, float * indexPtr1, size_t * indexPtr2)
+{
+    _daal_parallel_index_sort_uint64_fp32_uint64(n, dataPtr, indexPtr1, indexPtr2);
+}
+
+template <>
+inline void parallel_index_sort<size_t, double, size_t>(size_t n, size_t * dataPtr, double * indexPtr1, size_t * indexPtr2)
+{
+    _daal_parallel_index_sort_uint64_fp64_uint64(n, dataPtr, indexPtr1, indexPtr2);
 }
 
 inline int threader_get_max_threads_number()
@@ -1046,6 +1165,23 @@ protected:
 inline bool is_in_parallel()
 {
     return _daal_is_in_parallel();
+}
+
+template <typename F>
+inline void threader_isolate_func(const void * a)
+{
+    const F & func = *static_cast<const F *>(a);
+    func();
+}
+
+/// Executes `func` in an isolated region of the current task arena: while waiting
+/// inside `func`, the calling thread does not pick up outer-level tasks.
+///
+/// @tparam F   Callable object of type `[/* captures */]() -> void`
+template <typename F>
+inline void threader_isolate(const F & func)
+{
+    _daal_threader_isolate(static_cast<const void *>(&func), threader_isolate_func<F>);
 }
 
 template <typename Func>

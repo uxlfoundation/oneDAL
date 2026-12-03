@@ -1,19 +1,22 @@
-package(default_visibility = ["//visibility:public"])
-load("@onedal//dev/bazel:dal.bzl",
-    "dal_module",
+load(
+    "@onedal//dev/bazel:dal.bzl",
     "dal_collect_modules",
+    "dal_collect_test_suites",
+    "dal_dynamic_lib",
+    "dal_generate_cpu_dispatcher",
+    "dal_module",
     "dal_public_includes",
     "dal_static_lib",
-    "dal_dynamic_lib",
     "dal_test_suite",
-    "dal_collect_test_suites",
-    "dal_generate_cpu_dispatcher",
 )
-load("@onedal//dev/bazel/config:selects.bzl",
+load(
+    "@onedal//dev/bazel/config:selects.bzl",
     "parameters_lib_disabled",
     "parameters_lib_enabled",
     "parameters_lib_target_compatible_with",
 )
+
+package(default_visibility = ["//visibility:public"])
 
 _PARAMETER_MODULES = [
     "@onedal//cpp/oneapi/dal/algo:parameters",
@@ -26,7 +29,6 @@ _PARAMETER_MODULES_DPC = [
 ]
 
 _DAL_LIB_TAGS = ["dal"] + parameters_lib_disabled(["parameters"])
-
 
 dal_generate_cpu_dispatcher(
     name = "cpu_dispatcher",
@@ -49,7 +51,6 @@ dal_module(
     ],
     dpc_deps = [
         "@mkl//:mkl_dpc",
-        "@dpl//:headers",
     ],
 )
 
@@ -113,6 +114,9 @@ dal_static_lib(
 dal_dynamic_lib(
     name = "dynamic",
     lib_name = "onedal",
+    # Make passes --offload-compress to the DPC link of this library
+    # (makefile:821, LOPT). Host links do not get it.
+    dpc_linkopts = ["--offload-compress"],
     # Mirror what Make puts on onedal.dll's Windows link line: the DAAL
     # implementation arrives through onedal_core's import library (`host_deps`
     # below), while the static MKL archives are linked in directly.
@@ -148,28 +152,23 @@ dal_dynamic_lib(
     # Windows DPC link takes MKL through the SYCL import libraries
     # `@mkl//:mkl_dpc` contributes, again matching Make.
     lib_tags = select({
-        "@platforms//os:windows": ["dal", "mkl_embed"],
-        "//conditions:default": ["dal", "mkl_embed"],
+        "@platforms//os:windows": [
+            "dal",
+            "mkl_embed",
+        ],
+        "//conditions:default": [
+            "dal",
+            "mkl_embed",
+        ],
     }) + parameters_lib_disabled(["parameters"]),
-    # `BUILD_PARAMETERS_LIB` defaults to `no` on Windows, so Make folds the DPC
-    # parameter objects straight into onedal_dpc.dll
-    # (`ONEAPI.objs_y.dpc.lib += $(PARAMETERS.objs_y.dpc.filtered)`). Those
-    # contexts are tagged "parameters", so the tag has to be accepted here or
-    # the objects never reach the link and their dllexport'ed
-    # `train_parameters_cpu` members are missing from the DLL's exports.
-    # Linking `static_parameters_dpc` instead does not work: an archive is
-    # searched only for unresolved references, while the export table is built
-    # from the whole-archived object bundle.
-    #
-    # Linux must *not* accept the tag. There `BUILD_PARAMETERS_LIB` is `yes`, so
-    # Make emits the parameters as their own shared object
-    # (`parameters_y := $(plib)onedal_parameters...`, makefile:343) and
-    # libonedal_dpc.so never contains those objects. Adding the tag here would
-    # fold them into onedal_dpc, duplicating the definitions and diverging from
-    # the Make release the comparator checks against.
+    # Windows accepts the "parameters" tag: Make folds those objects into onedal_dpc.dll; a static archive would not export them.
+    # Linux drops it and the daal/mkl_embed tags: Make links dynamic MKL and keeps parameters in their own .so.
     dpc_lib_tags = select({
-        "@platforms//os:windows": ["dal", "parameters"],
-        "//conditions:default": ["dal", "daal", "mkl_embed"],
+        "@platforms//os:windows": [
+            "dal",
+            "parameters",
+        ],
+        "//conditions:default": ["dal"],
     }) + parameters_lib_disabled(["parameters"]),
     dal_deps = [
         ":core",
@@ -186,6 +185,15 @@ dal_dynamic_lib(
             "@onedal//cpp/daal:services_win_dll_shim",
         ],
         "//conditions:default": [],
+    }) + select({
+        # Same reason the "mkl_embed" tag above is kept for the MKL backend: the
+        # oneAPI CPU kernels reference the math backend directly, and a Windows
+        # DLL has to resolve those references at link time. OpenBLAS is not
+        # tagged "mkl_embed", so name it here. `openblas.lib` is a static
+        # archive, so this embeds the BLAS/LAPACK entry points the oneAPI
+        # kernels use, the way `mkl_embed` does for the MKL backend.
+        "@config//:backend_ref_windows": ["@openblas//:openblas"],
+        "//conditions:default": [],
     }),
     dpc_host_deps = select({
         "@platforms//os:windows": [
@@ -199,14 +207,23 @@ dal_dynamic_lib(
 dal_dynamic_lib(
     name = "dynamic_parameters",
     lib_name = "onedal_parameters",
+    # Make passes --offload-compress to the DPC link of this library
+    # (makefile:821, LOPT). Host links do not get it.
+    dpc_linkopts = ["--offload-compress"],
     # On Windows, DAAL/MKL stay behind onedal_core's import library; only
     # parameter and oneAPI objects belong in this DLL. Keep Linux unchanged.
     lib_tags = select({
-        "@platforms//os:windows": ["parameters", "dal"],
+        "@platforms//os:windows": [
+            "parameters",
+            "dal",
+        ],
         "//conditions:default": ["parameters"],
     }),
     dpc_lib_tags = select({
-        "@platforms//os:windows": ["parameters", "dal"],
+        "@platforms//os:windows": [
+            "parameters",
+            "dal",
+        ],
         "//conditions:default": ["parameters"],
     }),
     dal_deps = [
@@ -263,13 +280,16 @@ filegroup(
 dal_test_suite(
     name = "common_tests",
     framework = "catch2",
-    srcs = glob([
-        "test/*.cpp",
-    ], exclude=[
-        "test/mpi_*.cpp",
-        "test/ccl_*.cpp"
-    ]),
-    dal_deps = [ ":common" ],
+    srcs = glob(
+        [
+            "test/*.cpp",
+        ],
+        exclude = [
+            "test/mpi_*.cpp",
+            "test/ccl_*.cpp",
+        ],
+    ),
+    dal_deps = [":common"],
 )
 
 dal_test_suite(
@@ -278,7 +298,7 @@ dal_test_suite(
     mpi_ranks = 2,
     framework = "catch2",
     srcs = glob([
-        "test/mpi_*.cpp"
+        "test/mpi_*.cpp",
     ]),
     dal_deps = [
         ":common",
@@ -290,8 +310,9 @@ dal_test_suite(
     ccl = True,
     mpi_ranks = 2,
     framework = "catch2",
+    compile_as = ["dpc++"],
     srcs = glob([
-        "test/ccl_*.cpp"
+        "test/ccl_*.cpp",
     ]),
     dal_deps = [
         ":common",
