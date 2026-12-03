@@ -90,11 +90,10 @@ downloads Bazel once into `~/.cache/bazelisk`.
 ## Install Bazel on Windows
 Windows Bazel support covers the regular C++/CPU build with the MSVC compiler
 and release DPC++/SYCL artifact builds with the Intel(R) oneAPI DPC++ Compiler.
-The nightly Windows Bazel job is configured to run the DPC++ tests of
-`//cpp/oneapi/dal/algo/pca:tests` on the Intel OpenCL CPU runtime, but that run is not
-validated yet: its test link fails (see `dev/bazel/TODO.md`). Other Windows DPC++
-examples and tests still need device/runtime validation. Windows ARM64 uses `clang-cl`
-instead of MSVC and is described in [Windows ARM64](#windows-arm64).
+The nightly Windows Bazel job runs the DPC++ tests of
+`//cpp/oneapi/dal/algo/pca:tests` on the Intel OpenCL CPU runtime. Other Windows DPC++ examples and tests
+still need device/runtime validation. Windows ARM64 uses `clang-cl` instead of MSVC and is described in
+[Windows ARM64](#windows-arm64).
 
 1. Install Visual Studio 2022 Build Tools with the MSVC x64 C++ toolchain.
 
@@ -524,6 +523,33 @@ libraries are declared outputs of the DLL link (`/IMPLIB:`), CRLF staging is an
 script that remains is listed in `dev/bazel/TODO.md` together with what it is
 waiting on.
 
+### Known differences from the Make release
+
+A difference between the Make and Bazel packages is fixed, not kept, unless it
+is listed here with its cause.
+
+- **Windows `onedal_dpc.4.dll`: `.text` is about 280 KB smaller than Make's.**
+  Exports are identical. Two Windows flags that Bazel sets and Make does not
+  account for it, pulling in opposite directions:
+  - `-DNDEBUG` (`cc_toolchain_win.bzl`, release only). Make sets it on no
+    platform. oneDAL's own checks do not depend on it (`DAAL_ASSERT` and
+    `ONEDAL_ASSERT` need `DEBUG_ASSERT` / `ONEDAL_ENABLE_ASSERT`, which only
+    debug builds set), but without it the `assert()` calls in SYCL and oneDPL
+    headers stay in the release DLL: Make's DLL imports `_wassert`, Bazel's
+    does not. Without `-DNDEBUG` the Bazel `.text` grows by 442 KB.
+  - `-Qopenmp-simd` on DPC++ compiles, release CRT only (icx rejects it with
+    the debug CRT, so both builds drop it there). Make's Windows host compiles
+    use it (`icx.mkl.32e.mk`), its DPC++ compiles do not (`dpcpp.mk`). Bazel
+    uses it for both, so `#pragma omp simd` loops are vectorized there too.
+    Without it the Bazel `.text` shrinks by 150 KB.
+
+  `.text` VirtualSize from the EC Windows packages of 925c7a181: Make
+  10,183,343; Bazel 9,901,279; Bazel without `-DNDEBUG` 10,343,199; Bazel
+  without `-Qopenmp-simd` 9,751,263. Both Bazel flags are the usual release
+  choice, so the difference is kept rather than removed from Bazel. Adding them
+  to Make (`-Qopenmp-simd` for release-CRT DPC++ compiles only) (and `-DNDEBUG` to Linux, where neither build sets it) changes the
+  release and is left to a separate decision.
+
 ### Run oneAPI examples
 - To run all oneAPI C++ example use the following commands:
   ```sh
@@ -536,10 +562,9 @@ waiting on.
   ```
 
 - Running all oneAPI DPC++ examples is not implemented yet. Windows release
-  artifact builds can include DPC++ libraries. Only the `pca` DPC++ tests are set
-  up to run on Windows (nightly, Intel OpenCL CPU runtime), and that run is not
-  validated yet because its link fails; other Windows DPC++ examples and tests
-  still need device/runtime validation.
+  artifact builds can include DPC++ libraries. Only the `pca` DPC++ tests run on
+  Windows (nightly, Intel OpenCL CPU runtime); other
+  Windows DPC++ examples and tests still need device/runtime validation.
 
 ### Run oneAPI tests
 - To run all test use the following commands:

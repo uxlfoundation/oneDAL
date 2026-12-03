@@ -134,6 +134,11 @@ def dal_public_includes(name, dal_deps = [], **kwargs):
             "_dal_cpu_dispatcher_gen.hpp",
             "backend/",
             "test/",
+            # These include oneapi/dal/backend or DAAL src files, which are not shipped.
+            "/parameters/cpu/",
+            "/parameters/gpu/",
+            "/detail/parameters/common.hpp",
+            "/detail/profiler.hpp",
             # External repositories.
             "../",
         ],
