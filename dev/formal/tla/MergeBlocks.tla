@@ -19,6 +19,8 @@ limitations under the License.
    Host: submit K1 (process_blocks, writes ndbuf), submit K2 (merge_blocks_kernel,
    depends_on K1, reads ndbuf), wait_and_throw(K2), ndbuf destroyed (sycl::free,
    no implicit wait). Device: one work-group of L items of K2 = one column.
+   Load models only the bounded merge loop. The initial min/max reads before
+   that loop are outside the model, including reads by items with id >= B.
    Mutations are selected through the Mut constant. *)
 EXTENDS Naturals, FiniteSets
 

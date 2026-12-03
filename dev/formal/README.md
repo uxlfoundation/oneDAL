@@ -55,7 +55,7 @@ correct over the reals and wrong in double. The numeric harness checks that part
 
 ```text
 dev/formal/
-  tla/MergeBlocks.tla      model of compute_by_blocks -> merge_blocks (147 lines)
+  tla/MergeBlocks.tla      model of compute_by_blocks -> merge_blocks
   tla/run.sh               writes a TLC config and runs one check
   lean/OnedalStats/Moments.lean  definitions and theorems for count/mean/M2 merge
   lean/OnedalStats.lean    library root
@@ -119,7 +119,7 @@ python cancellation.py > cancellation.md
 | --- | --- |
 | `SubmitK1`, `K1Write` | `compute_by_blocks`: `q_.submit` of `block_processor_kernel`, writes `ndbuf` |
 | `SubmitK2` | `merge_blocks`: `q_.submit` with `cgh.depends_on(deps)` |
-| `Load` | `merge_blocks_kernel` first loop `for (i = id; i < block_count; i += local_size)` |
+| `Load` | `merge_blocks_kernel` bounded loop `for (i = id; i < block_count; i += local_size)` |
 | `Barrier` | `sycl::group_barrier` at the top of each tree round |
 | `Reduce` | `if (stride > id)` merge the partner slot; `if (0 < id)` store own slot |
 | `Finish` | `if (0 == id)` write the group result |
@@ -131,13 +131,18 @@ until the event completes, `wait_and_throw` returns after the command completes,
 `group_barrier` orders work-group local memory, and freeing USM that a running
 command still uses is undefined (the model treats free as not waiting).
 
+The model excludes the initial `bmin_ptr` and `bmax_ptr` reads before the bounded
+loop. When the corresponding result is requested, those reads also execute for
+items with `id >= B` if `B < L`. In the last column that can index past the
+allocation. The model makes no safety claim for those reads.
+
 Properties: no use after free, no read of a block before it is written, no stale
 local-memory read in the tree, every block merged exactly once, result read only
 after the merge kernel finishes, and termination.
 
 | Check | Result |
 | --- | --- |
-| No mutation, L <= 8, B <= 16 (6 configurations) | all properties hold; largest is 132,705 states in 5 s |
+| No mutation, `(L, B)` of `(4, 2)`, `(4, 4)` and `(8, 16)` | all properties hold; `(8, 16)` explores 275,265 distinct states |
 | Drop `depends_on` | counterexample: merge reads an unwritten block |
 | Drop `wait_and_throw` | counterexample: the first kernel writes `ndbuf` after the host frees it |
 | Drop `group_barrier` | counterexample: stale local-memory read |
@@ -169,8 +174,8 @@ outside the kernel's contract, and today they do.
 `daal_term_eq` says DAAL's expanded term is exact over the reals. In double, with
 means near 1e8, the squares are near 1e16 and their difference is rounding noise.
 On `1e8 + N(0, 1e-3)` data in double, released daal4py 2025.10.0 streamed in 3 or
-more chunks returns the variance with up to 1.9e5 relative error, sometimes
-negative. The host copy of the GPU arithmetic stays within 3e-6 on the same data.
+more chunks returns the variance with over 1e5 relative error, sometimes
+negative. The host copy of the GPU arithmetic stays within 3e-6 in the supported configurations.
 In float the question is ill-posed (the ulp at 1e8 is 8, larger than the spread),
 and both implementations return noise. The fix
 and a regression test are in uxlfoundation/oneDAL#4014.
@@ -180,7 +185,7 @@ and a regression test are in uxlfoundation/oneDAL#4014.
 | Claim | Status |
 | --- | --- |
 | Merge formulas give the statistics of the union, in any order; empty is neutral | proved in Lean, exact arithmetic only |
-| `merge_blocks` dependency, lifetime and barrier protocol | model-checked for L <= 8, B <= 16; never run on a GPU |
+| `merge_blocks` dependency, lifetime and barrier protocol | model-checked for the three unmutated configurations above |
 | Removing any of the three synchronisation points breaks it | model-checked (mutations of the model, not of the kernel) |
 | DAAL CPU online merge loses the variance at large offsets in double | tested with daal4py; fixed in #4014 with a red/green test |
 | GPU kernel arithmetic is accurate at offset 1e8 in double (3e-6) | host copy only, not the device |
@@ -195,7 +200,7 @@ library-wide coverage.
 | Area | Tool | Candidates | Why |
 | --- | --- | --- | --- |
 | Merge and finalize math | Lean | covariance and cross-product merge, linear regression `X^T X` / `X^T y` merge, PCA online, low_order_moments GPU primitives (`backend/primitives/stat`) | one theorem file per formula; the same few lemmas repeat |
-| Same formulas in floating point | numeric harness | every online and distributed merge, run against an exact reference on large-offset and skewed data | found the only real defect in the pilot; known open sites: `pca_dense_svd_online_impl.i:148`, `covariance_impl.i:850` |
+| Same formulas in floating point | numeric harness | every online and distributed merge, run against an exact reference on large-offset and skewed data | found the DAAL variance defect; known open sites: `pca_dense_svd_online_impl.i:148`, `covariance_impl.i:850` |
 | SPMD collectives | TLA+ | `finalize` and other distributed paths: every rank issues the same collective sequence, ranks with zero rows | deadlocks and wrong reductions appear only on clusters |
 | Kernel synchronisation and USM lifetime | TLA+ | kernels that free temporaries right after `submit`, multi-kernel event chains | same model shape as `MergeBlocks.tla` |
 | Online `partial_compute` / `finalize` state | TLA+ or plain tests | result-option masks, the init step, empty partial results | the mask bug in `test/online.cpp` was this class |
