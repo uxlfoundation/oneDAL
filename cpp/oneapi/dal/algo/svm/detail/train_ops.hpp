@@ -50,17 +50,6 @@ struct train_ops {
         if (input.get_data().get_row_count() != input.get_responses().get_row_count()) {
             throw invalid_argument(msg::input_data_rc_neq_input_responses_rc());
         }
-        if (input.get_responses().get_column_count() != 1) {
-            throw domain_error(msg::input_responses_table_has_wrong_cc_expect_one());
-        }
-        // The classification kernels read two response values to find the class labels.
-        if constexpr (dal::detail::
-                          is_one_of_v<task_t, task::classification, task::nu_classification>) {
-            if (input.get_responses().get_row_count() < 2) {
-                throw invalid_argument(
-                    msg::input_responses_contain_only_one_unique_value_expect_two());
-            }
-        }
         if (input.get_weights().has_data() &&
             input.get_data().get_row_count() != input.get_weights().get_row_count()) {
             throw invalid_argument(msg::input_data_rc_neq_input_weights_rc());

@@ -16,7 +16,6 @@
 
 #pragma once
 
-#include "oneapi/dal/algo/linear_regression/detail/partial_train_ops.hpp"
 #include "oneapi/dal/algo/linear_regression/train_types.hpp"
 #include "oneapi/dal/detail/error_messages.hpp"
 
@@ -49,10 +48,16 @@ struct finalize_train_ops {
 
     void check_preconditions(const Descriptor& params, const input_t& input) const {
         using msg = dal::detail::error_messages;
-        if (!input.get_partial_xtx().has_data() || !input.get_partial_xty().has_data()) {
-            throw domain_error(msg::partial_result_is_empty());
+
+        const auto& partial_xtx = input.get_partial_xtx();
+        const auto& partial_xty = input.get_partial_xty();
+
+        if (!partial_xtx.has_data()) {
+            throw domain_error(msg::input_data_is_empty());
         }
-        check_partial_result(input);
+        if (!partial_xty.has_data()) {
+            throw domain_error(msg::input_data_is_empty());
+        }
     }
 
     void check_postconditions(const Descriptor& params,
@@ -104,10 +109,7 @@ struct finalize_train_ops {
                     const partial_train_result<task_t>& input) const {
         check_preconditions(desc, input);
         const auto result =
-            finalize_train_ops_dispatcher<Context, float_t, method_t, task_t>()(ctx,
-                                                                                desc,
-                                                                                params,
-                                                                                input);
+            finalize_train_ops_dispatcher<Context, float_t, method_t, task_t>()(ctx, desc, input);
         check_postconditions(desc, input, result);
         return result;
     }

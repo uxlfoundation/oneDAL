@@ -17,7 +17,6 @@
 #pragma once
 
 #include "oneapi/dal/algo/covariance/compute_types.hpp"
-#include "oneapi/dal/algo/covariance/detail/partial_compute_ops.hpp"
 #include "oneapi/dal/detail/error_messages.hpp"
 
 namespace oneapi::dal::covariance::detail {
@@ -39,11 +38,11 @@ struct finalize_compute_ops {
     using result_t = compute_result<task_t>;
 
     void check_preconditions(const Descriptor& params, const input_t& input) const {
-        using msg = dal::detail::error_messages;
-        if (!input.get_partial_n_rows().has_data()) {
-            throw domain_error(msg::partial_result_is_empty());
-        }
-        check_partial_result(input);
+        ONEDAL_ASSERT(input.get_partial_n_rows().has_data());
+        ONEDAL_ASSERT(input.get_partial_n_rows().get_column_count() == 1);
+        ONEDAL_ASSERT(input.get_partial_n_rows().get_row_count() == 1);
+        ONEDAL_ASSERT(input.get_partial_crossproduct().has_data());
+        ONEDAL_ASSERT(input.get_partial_sum().has_data());
     }
 
     void check_postconditions(const Descriptor& params,

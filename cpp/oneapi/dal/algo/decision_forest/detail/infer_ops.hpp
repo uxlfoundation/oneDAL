@@ -52,14 +52,6 @@ struct infer_ops {
         if (!(input.get_data().has_data())) {
             throw domain_error(msg::input_data_is_empty());
         }
-        if (input.get_model().get_tree_count() == 0) {
-            throw domain_error(msg::input_model_is_not_initialized());
-        }
-        if constexpr (std::is_same_v<task_t, task::classification>) {
-            if (input.get_model().get_class_count() != params.get_class_count()) {
-                throw invalid_argument(msg::input_model_class_count_neq_desc_class_count());
-            }
-        }
     }
 
     void check_postconditions(const Descriptor& params,

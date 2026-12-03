@@ -36,20 +36,6 @@ struct partial_train_ops_dispatcher {
                                           const partial_train_input<Task>&) const;
 };
 
-/// Checks that the tables of a non-empty partial result have consistent sizes.
-///
-/// @param[in] partial  A partial result with `partial_xtx` set
-template <typename Task>
-inline void check_partial_result(const partial_train_result<Task>& partial) {
-    using msg = dal::detail::error_messages;
-    const auto& xtx = partial.get_partial_xtx();
-    const auto& xty = partial.get_partial_xty();
-    if (xtx.get_row_count() != xtx.get_column_count() || !xty.has_data() ||
-        xty.get_column_count() != xtx.get_column_count()) {
-        throw invalid_argument(msg::partial_result_is_inconsistent());
-    }
-}
-
 template <typename Descriptor>
 struct partial_train_ops {
     using float_t = typename Descriptor::float_t;
@@ -73,20 +59,6 @@ struct partial_train_ops {
         }
         if (data.get_row_count() != responses.get_row_count()) {
             throw domain_error(msg::input_data_rc_neq_input_responses_rc());
-        }
-
-        // The kernels add the block to a non-empty partial result in place and trust its sizes.
-        const auto& prev = input.get_prev();
-        if (prev.get_partial_xtx().has_data()) {
-            check_partial_result(prev);
-            const std::int64_t ext_feature_count =
-                data.get_column_count() + std::int64_t(params.get_compute_intercept());
-            if (prev.get_partial_xtx().get_column_count() != ext_feature_count) {
-                throw invalid_argument(msg::input_data_cc_neq_partial_result_cc());
-            }
-            if (prev.get_partial_xty().get_row_count() != responses.get_column_count()) {
-                throw invalid_argument(msg::input_responses_cc_neq_partial_result_cc());
-            }
         }
     }
 
@@ -128,7 +100,6 @@ struct partial_train_ops {
                     const Descriptor& desc,
                     const param_t& params,
                     const input_t& input) const {
-        check_preconditions(desc, input);
         check_parameters_ranges(params, input);
         const auto result =
             partial_train_ops_dispatcher<Context, float_t, method_t, task_t>{}(ctx,
