@@ -61,6 +61,23 @@ struct infer_ops {
             input.get_data().get_column_count()) {
             throw invalid_argument(msg::input_model_eigenvectors_cc_neq_input_data_cc());
         }
+
+        // The kernels read these tables only when they are present and the mode needs them.
+        const auto& model = input.get_model();
+        const std::int64_t column_count = input.get_data().get_column_count();
+        if (desc.get_normalization_mode() != normalization::none && model.get_means().has_data() &&
+            model.get_means().get_column_count() != column_count) {
+            throw invalid_argument(msg::input_model_means_cc_neq_input_data_cc());
+        }
+        if (desc.get_normalization_mode() == normalization::zscore &&
+            model.get_variances().has_data() &&
+            model.get_variances().get_column_count() != column_count) {
+            throw invalid_argument(msg::input_model_variances_cc_neq_input_data_cc());
+        }
+        if (desc.whiten() && model.get_eigenvalues().has_data() &&
+            model.get_eigenvalues().get_column_count() < model.get_eigenvectors().get_row_count()) {
+            throw invalid_argument(msg::input_model_eigenvalues_cc_lt_desc_component_count());
+        }
     }
 
     void check_postconditions(const Descriptor& desc,
