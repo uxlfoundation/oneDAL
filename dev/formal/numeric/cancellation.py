@@ -12,8 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Emulates in IEEE double the DAAL CPU online merge (expanded term) and the factored
-term, chunked like daal4py streaming, against an exact rational reference."""
+"""Compare the expanded and factored merge terms to an exact rational reference.
+
+This synthetic experiment uses NumPy sums and divides to compute chunk means.
+DAAL computes the means by multiplying by reciprocals, so the table illustrates
+cancellation in the formula without reproducing DAAL's rounding.
+"""
 from fractions import Fraction
 import numpy as np
 rng = np.random.default_rng(20261111)
@@ -28,7 +32,7 @@ def merge(x, chunks, expanded):
         t = (m1*m1 + m2*m2 - 2*m1*m2) if expanded else (m2-m1)*(m2-m1)
         ssc += q2 + coeff*t; s1 += s2; n1 += n2
     return ssc/(n1-1)
-print("| data | chunks | rel err expanded (as in DAAL) | rel err factored |")
+print("| data | chunks | rel err synthetic expanded | rel err factored |")
 print("|---|---|---|---|")
 for name, x in [("offset1e8_sd1e-3_n20000", 1e8 + rng.normal(0, 1e-3, 20000)),
                 ("offset1e4_sd1e-2_n20000", 1e4 + rng.normal(0, 1e-2, 20000)),
