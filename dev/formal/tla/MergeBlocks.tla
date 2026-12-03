@@ -75,7 +75,8 @@ Free == host = "free" /\ host' = "done" /\ alive' = FALSE
 \* ---- K1 ----
 K1Write(b) == k1 = "running" /\ b \notin written /\ written' = written \cup {b}
               /\ k1' = (IF written' = Blocks THEN "done" ELSE "running")
-              /\ UNCHANGED <<host, alive, k2, pc, todo, acc, dup, loc, round, err>>
+              /\ err' = err \cup (IF ~alive THEN {"UseAfterFree"} ELSE {})
+              /\ UNCHANGED <<host, alive, k2, pc, todo, acc, dup, loc, round>>
 
 \* ---- K2 ----
 \* cgh.depends_on(deps): no work-item of K2 starts before K1 completes

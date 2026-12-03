@@ -139,7 +139,7 @@ after the merge kernel finishes, and termination.
 | --- | --- |
 | No mutation, L <= 8, B <= 16 (6 configurations) | all properties hold; largest is 132,705 states in 5 s |
 | Drop `depends_on` | counterexample: merge reads an unwritten block |
-| Drop `wait_and_throw` | counterexample: host frees `ndbuf` while merge is still queued (10 steps) |
+| Drop `wait_and_throw` | counterexample: the first kernel writes `ndbuf` after the host frees it |
 | Drop `group_barrier` | counterexample: stale local-memory read |
 | `B < L` and `B` not a power of two (L=4, B=3) | counterexample: block 2 is never merged |
 
