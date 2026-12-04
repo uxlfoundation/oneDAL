@@ -95,4 +95,60 @@ BS_BADARG_TEST("throws if the partial result is empty or inconsistent") {
     REQUIRE_THROWS_AS(this->finalize_compute(desc, no_sum), invalid_argument);
 }
 
+// The kernels read min and max as a pair and the three sums as a unit.
+BS_BADARG_TEST("throws if the partial result lacks part of a group the kernels read") {
+    using Float = std::tuple_element_t<0, TestType>;
+    SKIP_IF((std::is_same_v<Float, double> && !this->get_policy().has_native_float64()));
+    const std::vector<Float> values(16, Float(1));
+    const auto data = homogen_table::wrap(values.data(), 4, 4);
+    const auto n_rows = homogen_table::wrap(values.data(), 1, 1);
+    const auto stat = homogen_table::wrap(values.data(), 1, 4);
+
+    const auto min_desc = this->get_descriptor().set_result_options(result_options::min);
+    const auto min_only =
+        partial_compute_result<>{}.set_partial_n_rows(n_rows).set_partial_min(stat);
+    REQUIRE_THROWS_AS(this->partial_compute(min_desc, min_only, data), invalid_argument);
+    REQUIRE_THROWS_AS(this->finalize_compute(min_desc, min_only), invalid_argument);
+
+    const auto mean_desc = this->get_descriptor().set_result_options(result_options::mean);
+    const auto sum_only =
+        partial_compute_result<>{}.set_partial_n_rows(n_rows).set_partial_sum(stat);
+    REQUIRE_THROWS_AS(this->partial_compute(mean_desc, sum_only, data), invalid_argument);
+    REQUIRE_THROWS_AS(this->finalize_compute(mean_desc, sum_only), invalid_argument);
+}
+
+BS_BADARG_TEST("accepts the partial results it produces for a single statistic") {
+    using Float = std::tuple_element_t<0, TestType>;
+    SKIP_IF((std::is_same_v<Float, double> && !this->get_policy().has_native_float64()));
+    const std::vector<Float> first = { 1, 5, 2, 6, 3, 7 };
+    const std::vector<Float> second = { 0, 9, 4, 8, 5, 4 };
+    const auto option = GENERATE(result_options::min, result_options::max, result_options::mean);
+    const auto desc = this->get_descriptor().set_result_options(option);
+
+    auto partial = this->partial_compute(desc,
+                                         partial_compute_result<>{},
+                                         homogen_table::wrap(first.data(), 3, 2));
+    partial = this->partial_compute(desc, partial, homogen_table::wrap(second.data(), 3, 2));
+    const auto result = this->finalize_compute(desc, partial);
+
+    const auto pull = [](const table& t) {
+        return row_accessor<const Float>(t).pull({ 0, -1 });
+    };
+    if (option == result_options::min) {
+        const auto min = pull(result.get_min());
+        REQUIRE(min[0] == Float(0));
+        REQUIRE(min[1] == Float(4));
+    }
+    else if (option == result_options::max) {
+        const auto max = pull(result.get_max());
+        REQUIRE(max[0] == Float(5));
+        REQUIRE(max[1] == Float(9));
+    }
+    else {
+        const auto mean = pull(result.get_mean());
+        REQUIRE(mean[0] == Float(15) / 6);
+        REQUIRE(mean[1] == Float(39) / 6);
+    }
+}
+
 } // namespace oneapi::dal::basic_statistics::test
