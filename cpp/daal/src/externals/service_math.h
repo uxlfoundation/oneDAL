@@ -102,6 +102,50 @@ struct Math
     static void vLog1p(SizeType n, const fpType * in, fpType * out) { _impl<fpType, cpu>::vLog1p(n, in, out); }
 
     static void vCdfNormInv(SizeType n, const fpType * in, fpType * out) { _impl<fpType, cpu>::vCdfNormInv(n, in, out); }
+
+    // With the sign bit cleared, IEEE 754 Inf equals the exponent mask, NaN is above it and finite values are below
+    static bool sIsFinite(fpType in) { return absBits(in) < expMask(in); }
+
+    static bool sIsInf(fpType in) { return absBits(in) == expMask(in); }
+
+    static bool sIsNaN(fpType in) { return absBits(in) > expMask(in); }
+
+private:
+    static uint32_t toBits(float in)
+    {
+        union
+        {
+            float fp;
+            uint32_t bits;
+        } u;
+        u.fp = in;
+        return u.bits;
+    }
+
+    static uint64_t toBits(double in)
+    {
+        union
+        {
+            double fp;
+            uint64_t bits;
+        } u;
+        u.fp = in;
+        return u.bits;
+    }
+
+    // IEEE 754 exponent bits and all bits except the sign
+    static constexpr uint32_t floatExpMask  = 0x7f800000u;
+    static constexpr uint32_t floatAbsMask  = 0x7fffffffu;
+    static constexpr uint64_t doubleExpMask = 0x7ff0000000000000ull;
+    static constexpr uint64_t doubleAbsMask = 0x7fffffffffffffffull;
+
+    static uint32_t absBits(float in) { return toBits(in) & floatAbsMask; }
+
+    static uint64_t absBits(double in) { return toBits(in) & doubleAbsMask; }
+
+    static uint32_t expMask(float) { return floatExpMask; }
+
+    static uint64_t expMask(double) { return doubleExpMask; }
 };
 
 } // namespace internal
