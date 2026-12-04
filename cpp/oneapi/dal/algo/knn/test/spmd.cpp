@@ -258,6 +258,48 @@ KNN_SPMD_SMALL_TEST("knn nearest points test predefined 9x9x1") {
     this->exact_nearest_indices_check(x_train_table, x_infer_table, infer_result);
 }
 
+// A query of another width on one rank must raise on every rank. The thread communicator
+// tolerates mismatched collectives, so only MPI would hang without the error exchange.
+KNN_SPMD_SMALL_TEST("knn spmd raises on every rank if one rank's query has another width") {
+    SKIP_IF(this->get_policy().is_cpu());
+    SKIP_IF(this->not_available_on_device());
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->is_kd_tree);
+
+    constexpr std::int64_t rank_count = 2;
+    constexpr std::array<float, 12> values = { 0.f, 1.f, 2.f, 3.f, 4.f,  5.f,
+                                               6.f, 7.f, 8.f, 9.f, 10.f, 11.f };
+    const auto x_train_table = homogen_table::wrap(values.data(), 6, 2);
+    const auto y_train_table = this->arange(6);
+    const auto knn_desc = this->get_descriptor(6, 1);
+    const auto train_results =
+        this->train_via_spmd_threads(rank_count, knn_desc, x_train_table, y_train_table);
+
+    // Rank 0 gets a three-column query, rank 1 the two columns the model was trained on.
+    const std::array<table, rank_count> queries = { homogen_table::wrap(values.data(), 4, 3),
+                                                    homogen_table::wrap(values.data(), 4, 2) };
+    te::thread_communicator<dal::preview::spmd::device_memory_access::usm> comm{ this->get_queue(),
+                                                                                 rank_count };
+    const auto errors = comm.map([&](std::int64_t rank) {
+        try {
+            te::spmd_infer(this->get_policy(),
+                           comm,
+                           knn_desc,
+                           queries[rank],
+                           train_results[rank].get_model());
+        }
+        catch (const invalid_argument&) {
+            return 1;
+        }
+        catch (const dal::preview::spmd::coworker_error&) {
+            return 2;
+        }
+        return 0;
+    });
+    REQUIRE(errors[0] == 1);
+    REQUIRE(errors[1] == 2);
+}
+
 KNN_SPMD_CLS_SYNTHETIC_TEST("distributed knn nearest points test random uniform 513x301x17") {
     SKIP_IF(this->get_policy().is_cpu());
     SKIP_IF(this->not_available_on_device());
