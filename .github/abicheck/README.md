@@ -25,9 +25,11 @@
 | Release, `native-clang` | Clang 18 | `icpx -fsycl` |
 | `main`, `native-clang` | Clang 18 | `icpx -fsycl` |
 
-Each release has one baseline archive containing `castxml-gcc.bundlefacts.zip` and `native-clang.bundlefacts.zip`. Both snapshots capture the same SDK. One release job captures CPU/GCC, CPU/Clang and SYCL in parallel. Both comparisons read the same SYCL snapshot files and each checks the entire SDK, including cross-library findings. The job uploads a separate report for each client profile in one artifact. The `main` job restores the SDK for the exact PR base SHA or builds it on a cache miss. Both sides of every comparison use the same profile. `client-config.py` selects the CPU profile in `.abicheck.yml`, which also maps DAAL and oneDAL public headers to libraries and sets `ONEDAL_DATA_PARALLEL=1` for SYCL.
+The baseline is a GitHub release asset. The [2026.0.0 archive](https://github.com/uxlfoundation/oneDAL/releases/download/2026.0.0/abicheck-baseline-linux-x86_64-icx-avx2-gen4.zip) contains `castxml-gcc.bundlefacts.zip` and `native-clang.bundlefacts.zip`, captured from the same SDK. CI verifies the downloaded archive against the SHA-256 recorded in `baselines.sha256`.
 
-Native GCC extraction in abicheck 0.9.0 crashes while parsing `<istream>` with GCC 13. The release gate retains the generation 2 CastXML snapshot for the GCC client view until native extraction supports the public umbrella headers.
+The `compare-clients` action checks both release profiles in one job and reuses the two candidate SYCL captures between profiles. Each client report includes all six libraries and cross-library findings. The `main` job checks the native Clang profile against the first parent of the tested merge commit. It restores the SDK for that SHA or builds it on a cache miss.
+
+`.abicheck.yml` defines the DAAL and oneDAL public headers for each library and sets `ONEDAL_DATA_PARALLEL=1` for SYCL. The GCC client selects CastXML to match the published release snapshot. Switching to the native GCC frontend requires capturing a matching baseline.
 
 The SYCL profile examines the host-facing API used by SYCL applications. Device binaries, other ISAs, and Windows are outside this Linux build.
 
@@ -42,7 +44,7 @@ both sides. It never parses the headers.
 
 ## Rotate
 
-1. Update `release.libraries` or `profiles` when the shipped interfaces change. For changes to the scanner or capture configuration, increment the generation in the asset name in both workflows.
+1. Update `release.libraries` or `profiles` when the shipped interfaces change. When replacing the baseline on the same release tag, increment the generation in the asset name in both workflows.
 2. Run `gh workflow run abicheck-baseline.yml -f baseline_tag=<tag>` to build that release and upload its compressed bundle facts. Publishing a GitHub release also triggers the workflow. Each asset name is immutable.
 3. Update `ABICHECK_BASELINE_TAG` and `RELEASE_BASELINE` in `ci.yml`, then put the archive SHA-256 line from the publisher in `baselines.sha256`. Remove obsolete policy rules after checking the comparison report.
 

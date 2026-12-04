@@ -15,18 +15,25 @@
 #===============================================================================
 
 import sys
+from pathlib import Path
+
 import yaml
 from abicheck.serialization import load_bundle_facts
 
-with open(sys.argv[1]) as f:
-    config = yaml.safe_load(f)
-facts = load_bundle_facts(sys.argv[2], max_json_object_nodes=config["resource_limits"]["max_bundle_facts_decode_nodes"])
+config = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
+facts = load_bundle_facts(
+    sys.argv[2],
+    max_json_object_nodes=config["resource_limits"]["max_bundle_facts_decode_nodes"],
+)
 libraries = config["release"]["libraries"]
-if facts.degraded_members or not facts.inventory_complete or facts.per_library_snapshots.keys() != libraries.keys():
-    sys.exit("Incomplete ABI baseline")
+if facts.degraded_members or not facts.inventory_complete:
+    sys.exit("Incomplete ABI baseline inventory")
+if facts.per_library_snapshots.keys() != libraries.keys():
+    sys.exit("Baseline members differ from configured libraries")
 for name, snapshot in facts.per_library_snapshots.items():
-    profile, = libraries[name]["profiles"]
+    (profile,) = libraries[name]["profiles"]
     frontend = config["profiles"][profile]["compile"]["frontend"]
-    if not snapshot.from_headers or snapshot.ast_producer != frontend or (snapshot.ast_toolchain or {}).get("unparseable_headers_excluded"):
+    skipped_headers = (snapshot.ast_toolchain or {}).get("unparseable_headers_excluded")
+    if not snapshot.from_headers or snapshot.ast_producer != frontend or skipped_headers:
         sys.exit(f"{name}: incomplete {profile} headers")
     print(f"{name}: {profile} ({frontend})")
