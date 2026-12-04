@@ -15,6 +15,7 @@
 *******************************************************************************/
 
 #include <array>
+#include <type_traits>
 #include <vector>
 
 #include "oneapi/dal/algo/pca/infer.hpp"
@@ -148,6 +149,22 @@ PCA_BADARG_TEST("throws if the partial result is empty or inconsistent") {
                              .set_partial_n_rows(homogen_table::wrap(values.data(), 1, 1))
                              .set_partial_sum(homogen_table::wrap(values.data(), 1, 2))
                              .set_partial_crossproduct(homogen_table::wrap(values.data(), 3, 3));
+    REQUIRE_THROWS_AS(this->partial_train(pca_desc, partial, this->get_train_data()),
+                      invalid_argument);
+    REQUIRE_THROWS_AS(this->finalize_train(pca_desc, partial), invalid_argument);
+}
+
+// The covariance kernels read a `p x p` cross-product, the SVD ones a `1 x p` row.
+PCA_BADARG_TEST("throws if the cross-product does not have the shape of the method") {
+    const auto pca_desc = this->get_descriptor().set_component_count(2);
+    const std::vector<float> values(4, 1.0f);
+    constexpr bool is_svd = std::is_same_v<std::tuple_element_t<1, TestType>, pca::method::svd>;
+    const std::int64_t wrong_row_count = is_svd ? 2 : 1;
+    const auto partial =
+        partial_train_result<>{}
+            .set_partial_n_rows(homogen_table::wrap(values.data(), 1, 1))
+            .set_partial_sum(homogen_table::wrap(values.data(), 1, 2))
+            .set_partial_crossproduct(homogen_table::wrap(values.data(), wrong_row_count, 2));
     REQUIRE_THROWS_AS(this->partial_train(pca_desc, partial, this->get_train_data()),
                       invalid_argument);
     REQUIRE_THROWS_AS(this->finalize_train(pca_desc, partial), invalid_argument);

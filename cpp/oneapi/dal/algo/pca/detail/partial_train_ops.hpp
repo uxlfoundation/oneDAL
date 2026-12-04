@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <type_traits>
+
 #include "oneapi/dal/algo/pca/train_types.hpp"
 #include "oneapi/dal/detail/error_messages.hpp"
 
@@ -32,17 +34,21 @@ struct partial_train_ops_dispatcher {
 /// Checks that the tables of a non-empty partial result have consistent sizes. The
 /// cross-product is `p x p` for the covariance method and `1 x p` for the SVD one.
 ///
+/// @tparam Method      The method the partial result was computed with
 /// @param[in] partial  A partial result with `partial_n_rows` set
 /// @return             The column count the partial result was computed for
-template <typename Task>
+template <typename Method, typename Task>
 inline std::int64_t check_partial_result(const partial_train_result<Task>& partial) {
     using msg = dal::detail::error_messages;
     const auto& n_rows = partial.get_partial_n_rows();
     const auto& sum = partial.get_partial_sum();
     const auto& crossproduct = partial.get_partial_crossproduct();
     const std::int64_t column_count = sum.get_column_count();
+    const std::int64_t crossproduct_row_count =
+        std::is_same_v<Method, method::svd> ? 1 : column_count;
     if (n_rows.get_row_count() != 1 || n_rows.get_column_count() != 1 || !sum.has_data() ||
         sum.get_row_count() != 1 || !crossproduct.has_data() ||
+        crossproduct.get_row_count() != crossproduct_row_count ||
         crossproduct.get_column_count() != column_count) {
         throw invalid_argument(msg::partial_result_is_inconsistent());
     }
@@ -67,7 +73,7 @@ struct partial_train_ops {
         // The kernels add the block to a non-empty partial result in place and trust its sizes.
         const auto& prev = input.get_prev();
         if (prev.get_partial_n_rows().has_data() &&
-            check_partial_result(prev) != input.get_data().get_column_count()) {
+            check_partial_result<method_t>(prev) != input.get_data().get_column_count()) {
             throw invalid_argument(msg::input_data_cc_neq_partial_result_cc());
         }
     }
