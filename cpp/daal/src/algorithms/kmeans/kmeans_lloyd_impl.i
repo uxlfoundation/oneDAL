@@ -182,17 +182,31 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedDense(const Num
         const algorithmFPType beta  = 1.0;
         const DAAL_INT ldaty        = blockSize;
 
-        for (size_t j = 0; j < nClusters; j++)
+        if (catCoef)
         {
-            PRAGMA_OMP_SIMD
-            PRAGMA_VECTOR_ALWAYS
-            for (size_t i = 0; i < blockSize; i++)
+            for (size_t j = 0; j < nClusters; j++)
             {
-                x_clusters[i + j * blockSize] = clustersSq[j];
+                for (size_t i = 0; i < blockSize; i++)
+                {
+                    x_clusters[i + j * blockSize] =
+                        (algorithmFPType)0.5 * kmeansMixedDistanceSquared<algorithmFPType, cpu>(ntData, data + i * p, inClusters + j * p, catCoef);
+                }
             }
         }
+        else
+        {
+            for (size_t j = 0; j < nClusters; j++)
+            {
+                PRAGMA_OMP_SIMD
+                PRAGMA_VECTOR_ALWAYS
+                for (size_t i = 0; i < blockSize; i++)
+                {
+                    x_clusters[i + j * blockSize] = clustersSq[j];
+                }
+            }
 
-        BlasInst<algorithmFPType, cpu>::xxgemm(&transa, &transb, &_m, &_n, &_k, &alpha, data, &lda, inClusters, &ldy, &beta, x_clusters, &ldaty);
+            BlasInst<algorithmFPType, cpu>::xxgemm(&transa, &transb, &_m, &_n, &_k, &alpha, data, &lda, inClusters, &ldy, &beta, x_clusters, &ldaty);
+        }
 
         for (algIntType i = 0; i < (algIntType)blockSize; i++)
         {
@@ -225,7 +239,10 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedDense(const Num
             for (size_t j = 0; j < p; j++)
             {
                 cS1[minIdx * p + j] += data[i * p + j];
-                minGoalVal += data[i * p + j] * data[i * p + j];
+                if (!catCoef)
+                {
+                    minGoalVal += data[i * p + j] * data[i * p + j];
+                }
             }
 
             kmeansInsertCandidate(tt, minGoalVal, k * blockSizeDefault + i, (int)minIdx);

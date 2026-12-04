@@ -26,6 +26,7 @@
 #define _KMEANS_LLOYD_HELPER_H__
 
 #include "src/externals/service_memory.h"
+#include "src/externals/service_math.h"
 #include "src/data_management/service_numeric_table.h"
 #include "src/services/service_defines.h"
 #include "src/algorithms/service_error_handling.h"
@@ -48,6 +49,31 @@ namespace internal
 using namespace daal::internal;
 using namespace daal::services;
 using namespace daal::services::internal;
+
+// The mixed distance is the continuous norm plus gamma times the categorical norm.
+template <typename algorithmFPType, CpuType cpu>
+algorithmFPType kmeansMixedDistanceSquared(const NumericTable * ntData, const algorithmFPType * x, const algorithmFPType * center,
+                                           const algorithmFPType * catCoef)
+{
+    algorithmFPType continuous  = 0;
+    algorithmFPType categorical = 0;
+    const size_t p              = ntData->getNumberOfColumns();
+    for (size_t j = 0; j < p; j++)
+    {
+        const algorithmFPType diff = x[j] - center[j];
+        if (ntData->getFeatureType(j) == features::DAAL_CATEGORICAL)
+        {
+            const algorithmFPType weightedDiff = catCoef[j] * diff;
+            categorical += weightedDiff * weightedDiff;
+        }
+        else
+        {
+            continuous += diff * diff;
+        }
+    }
+    const algorithmFPType distance = MathInst<algorithmFPType, cpu>::sSqrt(continuous) + MathInst<algorithmFPType, cpu>::sSqrt(categorical);
+    return distance * distance;
+}
 
 template <typename algorithmFPType, CpuType cpu>
 struct TlsTask
