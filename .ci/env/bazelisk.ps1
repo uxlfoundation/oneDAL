@@ -31,7 +31,7 @@ updated, which also makes the script convenient for local CI reproduction.
 
 $ErrorActionPreference = "Stop"
 
-$bazeliskVersion = "v1.29.0"
+$bazeliskVersion = "v1.31.0"
 $hostArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 $assetSuffix = switch ($hostArch.ToUpperInvariant()) {
     "ARM64" { "arm64" }
@@ -46,8 +46,8 @@ $bazelPath = Join-Path $installDir "bazel.exe"
 # call. Add the digests for every new $bazeliskVersion:
 #   gh api repos/bazelbuild/bazelisk/releases/tags/<version> --jq '.assets[] | "\(.name) \(.digest)"'
 $pinnedDigests = @{
-    "v1.29.0/bazelisk-windows-amd64.exe" = "092a8738d5b41aae7a85c42cc961b1034e3389aba43ffc20c0fabda7b43e095b"
-    "v1.29.0/bazelisk-windows-arm64.exe" = "8bc42bd5d7857f18a21440b906469bb6c7cf91a7c72364d4b1e5ec56a76fe94f"
+    "v1.31.0/bazelisk-windows-amd64.exe" = "19ec714cfaae7bffbf9379c4f19cf7f7b22fce7f2573950f6815cb0da977e398"
+    "v1.31.0/bazelisk-windows-arm64.exe" = "4fb1de3f6e66c88a33d7eb119350d32c229f058f6e50580891670781359d0e93"
 }
 $expectedHash = $pinnedDigests["$bazeliskVersion/$assetName"]
 if (-not $expectedHash) {

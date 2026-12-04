@@ -1,8 +1,10 @@
-package(default_visibility = ["//visibility:public"])
-load("@onedal//dev/bazel:dal.bzl",
+load(
+    "@onedal//dev/bazel:dal.bzl",
     "dal_module",
     "dal_test_suite",
 )
+
+package(default_visibility = ["//visibility:public"])
 
 dal_module(
     name = "basic_statistics",
@@ -14,7 +16,7 @@ dal_module(
     ],
     extra_deps = [
         "@onedal//cpp/daal/src/algorithms/low_order_moments:kernel",
-    ]
+    ],
 )
 
 dal_test_suite(
@@ -23,11 +25,30 @@ dal_test_suite(
     hdrs = glob([
         "test/*.hpp",
     ]),
+    srcs = glob(
+        [
+            "test/*.cpp",
+        ],
+        exclude = [
+            "test/online_spmd.cpp",
+        ],
+    ),
+    dal_deps = [
+        ":basic_statistics",
+    ],
+)
 
-    srcs = glob([
-        "test/*.cpp",
+# Host SPMD finalize is not implemented, so this test only runs on a device.
+dal_test_suite(
+    name = "online_spmd_tests",
+    framework = "catch2",
+    compile_as = ["dpc++"],
+    hdrs = glob([
+        "test/*.hpp",
     ]),
-
+    srcs = [
+        "test/online_spmd.cpp",
+    ],
     dal_deps = [
         ":basic_statistics",
     ],
@@ -37,5 +58,6 @@ dal_test_suite(
     name = "tests",
     tests = [
         ":interface_tests",
+        ":online_spmd_tests",
     ],
 )
