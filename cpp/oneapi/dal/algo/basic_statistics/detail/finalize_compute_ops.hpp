@@ -44,20 +44,7 @@ struct finalize_compute_ops {
             throw domain_error(msg::partial_result_is_empty());
         }
         check_partial_result(input);
-
-        const auto res = desc.get_result_options();
-        const auto from_sum = result_options::sum | result_options::mean |
-                              result_options::second_order_raw_moment | result_options::variance |
-                              result_options::standard_deviation | result_options::variation;
-        if ((res.test(result_options::min) && !input.get_partial_min().has_data()) ||
-            (res.test(result_options::max) && !input.get_partial_max().has_data()) ||
-            (res.test(from_sum) && !input.get_partial_sum().has_data()) ||
-            (res.test(result_options::sum_squares) &&
-             !input.get_partial_sum_squares().has_data()) ||
-            (res.test(result_options::sum_squares_centered) &&
-             !input.get_partial_sum_squares_centered().has_data())) {
-            throw invalid_argument(msg::partial_result_is_inconsistent());
-        }
+        check_required_partials(desc, input);
     }
 
     void check_postconditions(const Descriptor& params,
