@@ -15,9 +15,12 @@
 *******************************************************************************/
 
 #include <array>
+#include <vector>
 
 #include "oneapi/dal/algo/pca/infer.hpp"
+#include "oneapi/dal/algo/pca/partial_train.hpp"
 #include "oneapi/dal/algo/pca/train.hpp"
+#include "oneapi/dal/algo/pca/finalize_train.hpp"
 #include "oneapi/dal/table/row_accessor.hpp"
 
 #include "oneapi/dal/test/engine/common.hpp"
@@ -108,6 +111,72 @@ PCA_BADARG_TEST("throws if infer data column count neq eigenvector columns") {
     const auto infer_data = this->get_infer_data(4, 4);
 
     REQUIRE_THROWS_AS(this->infer(pca_desc, model, infer_data), invalid_argument);
+}
+
+// The partial sums and cross-product are updated in place, so a block with another column count
+// used to write out of them.
+PCA_BADARG_TEST("throws if a partial block does not match the partial result") {
+    using Float = std::tuple_element_t<0, TestType>;
+    using Method = std::tuple_element_t<1, TestType>;
+    SKIP_IF((std::is_same_v<Float, double> && !this->get_policy().has_native_float64()));
+    SKIP_IF((this->get_policy().is_gpu() && std::is_same_v<Method, pca::method::svd>));
+    constexpr std::int64_t row_count = 8;
+    const std::vector<Float> values(row_count * 4, Float(1));
+    const auto wide = homogen_table::wrap(values.data(), row_count, 4);
+    const auto narrow = homogen_table::wrap(values.data(), row_count, 3);
+
+    const auto desc =
+        pca::descriptor<Float, Method>{}.set_component_count(2).set_deterministic(true);
+    const auto partial = this->partial_train(desc, partial_train_result<>{}, wide);
+
+    REQUIRE_THROWS_AS(this->partial_train(desc, partial, narrow), invalid_argument);
+    REQUIRE_NOTHROW(this->partial_train(desc, partial, wide));
+}
+
+PCA_BADARG_TEST("checks the train data when parameters are passed explicitly") {
+    const auto pca_desc = this->get_descriptor().set_component_count(3);
+    const auto params = detail::train_parameters<pca::task::dim_reduction>{};
+    REQUIRE_THROWS_AS(this->train(pca_desc, params, this->get_train_data()), invalid_argument);
+}
+
+PCA_BADARG_TEST("throws if the partial result is empty or inconsistent") {
+    const auto pca_desc = this->get_descriptor().set_component_count(2);
+    REQUIRE_THROWS_AS(this->finalize_train(pca_desc, partial_train_result<>{}), domain_error);
+
+    const std::vector<float> values(9, 1.0f);
+    const auto partial = partial_train_result<>{}
+                             .set_partial_n_rows(homogen_table::wrap(values.data(), 1, 1))
+                             .set_partial_sum(homogen_table::wrap(values.data(), 1, 2))
+                             .set_partial_crossproduct(homogen_table::wrap(values.data(), 3, 3));
+    REQUIRE_THROWS_AS(this->partial_train(pca_desc, partial, this->get_train_data()),
+                      invalid_argument);
+    REQUIRE_THROWS_AS(this->finalize_train(pca_desc, partial), invalid_argument);
+}
+
+PCA_BADARG_TEST("throws if the model statistics do not match the infer data") {
+    const auto pca_desc = this->get_descriptor().set_component_count(2);
+    const std::vector<float> values(3, 1.0f);
+    const auto wide = homogen_table::wrap(values.data(), 1, 3);
+    // Copies of a model share their tables, so each case trains its own model.
+    const auto train = [&]() {
+        return this->train(pca_desc, this->get_train_data()).get_model();
+    };
+
+    REQUIRE_THROWS_AS(this->infer(pca_desc, train().set_means(wide), this->get_infer_data()),
+                      invalid_argument);
+    REQUIRE_THROWS_AS(this->infer(pca_desc, train().set_variances(wide), this->get_infer_data()),
+                      invalid_argument);
+    REQUIRE_NOTHROW(this->infer(pca_desc, train(), this->get_infer_data()));
+}
+
+using pca_precomputed_types = COMBINE_TYPES((float), (pca::method::precomputed));
+
+TEMPLATE_LIST_TEST_M(pca_badarg_test,
+                     "throws if the precomputed matrix is not square",
+                     "[pca][badarg]",
+                     pca_precomputed_types) {
+    REQUIRE_THROWS_AS(this->train(this->get_descriptor(), this->get_train_data()),
+                      invalid_argument);
 }
 
 } // namespace oneapi::dal::pca::test
