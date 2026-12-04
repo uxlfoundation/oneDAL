@@ -136,10 +136,13 @@ struct train_kernel_gpu<Float, method::lloyd_csr, task::clustering> {
             pr::ndarray<std::int32_t, 1>::empty(queue, cluster_count, sycl::usm::alloc::device);
         const auto partition_count =
             get_centroid_partition_count<Float>(queue, row_count, cluster_count, column_count);
-        auto centroid_partial_sums =
-            pr::ndarray<Float, 1>::empty(queue,
-                                         cluster_count * partition_count * column_count,
-                                         sycl::usm::alloc::device);
+        pr::ndarray<Float, 1> centroid_partial_sums;
+        if (max_iteration_count > 0 && partition_count > 1) {
+            centroid_partial_sums =
+                pr::ndarray<Float, 1>::empty(queue,
+                                             cluster_count * partition_count * column_count,
+                                             sycl::usm::alloc::device);
+        }
 
         Float prev_objective_function = de::limits<Float>::max();
         std::int64_t iter;

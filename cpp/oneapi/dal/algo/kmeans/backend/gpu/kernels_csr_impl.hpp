@@ -203,7 +203,7 @@ Float calc_objective_function(sycl::queue& q,
 }
 
 /// Number of row partitions whose per-cluster partial sums `update_centroids` keeps in its
-/// scratch buffer; bounded so the buffer takes at most 128 MiB.
+/// scratch buffer; bounded so the buffer takes at most 128 MiB. At 1 no scratch buffer is needed.
 ///
 /// @tparam Float             The floating-point type of the partial sums
 /// @param[in] q              The SYCL* queue object
@@ -241,7 +241,8 @@ inline std::int64_t get_centroid_partition_count(sycl::queue& q,
 ///                             value at i-th position indicates that i-th clusters
 ///                             consists of `counters[i]` observations
 /// @param[out] partial_sums    Scratch buffer of :expr:`cluster_count x partition_count x column_count`
-///                             values, with `partition_count` from `get_centroid_partition_count`
+///                             values, with `partition_count` from `get_centroid_partition_count`;
+///                             empty when that count is 1
 template <typename Float>
 sycl::event update_centroids(sycl::queue& q,
                              const pr::ndview<Float, 1>& values,
@@ -256,7 +257,6 @@ sycl::event update_centroids(sycl::queue& q,
     ONEDAL_PROFILER_TASK(update_centroids, q);
     const auto resp_ptr = responses.get_data();
     auto centroids_ptr = centroids.get_mutable_data();
-    auto partial_ptr = partial_sums.get_mutable_data();
     const auto row_count = row_offsets.get_count() - 1;
     const auto data_ptr = values.get_data();
     const auto row_ofs_ptr = row_offsets.get_data();
@@ -266,9 +266,14 @@ sycl::event update_centroids(sycl::queue& q,
     const auto num_clusters = centroids.get_dimension(0);
 
     ONEDAL_ASSERT_MUL_OVERFLOW(std::int64_t, num_clusters, column_count);
-    const std::int64_t partition_count = partial_sums.get_count() / (num_clusters * column_count);
+    // A single partition is divided and written straight into the centroids.
+    const bool single_partition = partial_sums.get_count() == 0;
+    const std::int64_t partition_count =
+        single_partition ? 1 : partial_sums.get_count() / (num_clusters * column_count);
     ONEDAL_ASSERT(partition_count > 0);
-    ONEDAL_ASSERT(partial_sums.get_count() == num_clusters * partition_count * column_count);
+    ONEDAL_ASSERT(single_partition ||
+                  partial_sums.get_count() == num_clusters * partition_count * column_count);
+    Float* const partial_ptr = single_partition ? nullptr : partial_sums.get_mutable_data();
 
     // Wide data is summed in column tiles so that one tile fits into local memory.
     const std::int64_t tile_width = std::min<std::int64_t>(
@@ -321,6 +326,14 @@ sycl::event update_centroids(sycl::queue& q,
                 // Rows are added one at a time, so every column sees them in row order.
                 sycl::group_barrier(it.get_group());
             }
+            if (single_partition) {
+                const auto cent_count = counts_ptr[cluster_id];
+                auto cent_ptr = centroids_ptr + cluster_id * column_count + col_begin;
+                for (std::int64_t col_idx = local_id; col_idx < tile_cols; col_idx += col_block) {
+                    cent_ptr[col_idx] = local_sum_ptr[col_idx] / cent_count;
+                }
+                return;
+            }
             auto slot_ptr =
                 partial_ptr + (cluster_id * partition_count + partition) * column_count + col_begin;
             for (std::int64_t col_idx = local_id; col_idx < tile_cols; col_idx += col_block) {
@@ -328,6 +341,9 @@ sycl::event update_centroids(sycl::queue& q,
             }
         });
     });
+    if (single_partition) {
+        return partial_sums_event;
+    }
 
     // Adds the partitions in index order; an empty cluster keeps the centroid it had on entry.
     return q.submit([&](sycl::handler& cgh) {

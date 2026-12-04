@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numeric>
 #include <random>
 #include <vector>
@@ -590,6 +591,72 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
         REQUIRE(std::isfinite(first_centroids[i]));
         REQUIRE(first_centroids[i] == second_centroids[i]);
     }
+}
+
+// Partial sums of this many centroids would exceed the GPU scratch cap, so they are summed directly.
+TEMPLATE_LIST_TEST_M(
+    kmeans_batch_test,
+    "KMeans sparse centroids are the means of their rows when the GPU scratch is capped",
+    "[kmeans][batch]",
+    kmeans_types_csr) {
+    SKIP_IF(!this->is_sparse_method());
+    SKIP_IF(this->not_float64_friendly());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    constexpr std::int64_t cluster_count = 512;
+    constexpr std::int64_t row_count = 2048;
+    constexpr std::int64_t column_count = 40009;
+    constexpr float nnz_fraction = 0.002;
+
+    auto input = oneapi::dal::test::engine::csr_make_blobs<Float>(cluster_count,
+                                                                  row_count,
+                                                                  column_count,
+                                                                  nnz_fraction,
+                                                                  sparse_indexing::one_based);
+    const auto data = input.get_data(this->get_policy());
+    const auto initial_centroids = input.get_initial_centroids();
+
+    // No iteration: the responses are the assignment to the initial centroids.
+    const auto assigned =
+        this->train(this->get_descriptor(cluster_count, 0, 0.0), data, initial_centroids);
+    const auto updated =
+        this->train(this->get_descriptor(cluster_count, 1, 0.0), data, initial_centroids);
+
+    const auto responses =
+        row_accessor<const std::int32_t>(assigned.get_responses()).pull({ 0, -1 });
+    const auto centroids =
+        row_accessor<const Float>(updated.get_model().get_centroids()).pull({ 0, -1 });
+
+    // Summed from the one-based CSR arrays: the dense data would not fit into a test.
+    const auto values = input.data_.get_data();
+    const auto column_indices = input.column_indices_.get_data();
+    const auto row_offsets = input.row_offsets_.get_data();
+    std::vector<std::int64_t> counts(cluster_count, 0);
+    std::map<std::int64_t, double> sums;
+    for (std::int64_t i = 0; i < row_count; ++i) {
+        const std::int64_t c = responses[i];
+        ++counts[c];
+        for (std::int64_t k = row_offsets[i] - 1; k < row_offsets[i + 1] - 1; ++k) {
+            sums[c * column_count + column_indices[k] - 1] += values[k];
+        }
+    }
+    // Empty clusters are relocated to far points, which is not under test here.
+    std::int64_t checked = 0;
+    std::int64_t mismatches = 0;
+    for (std::int64_t c = 0; c < cluster_count; ++c) {
+        if (counts[c] == 0) {
+            continue;
+        }
+        ++checked;
+        for (std::int64_t j = 0; j < column_count; ++j) {
+            const auto sum = sums.find(c * column_count + j);
+            const double expected = sum == sums.end() ? 0.0 : sum->second / counts[c];
+            const double error = std::abs(centroids[c * column_count + j] - expected);
+            mismatches += !(error <= 1e-5 * std::max(1.0, std::abs(expected)));
+        }
+    }
+    REQUIRE(checked > 0);
+    REQUIRE(mismatches == 0);
 }
 
 // Enough blocks for every thread, so a result that depends on the thread schedule would show.
