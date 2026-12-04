@@ -50,9 +50,8 @@ inline required_partials get_required_partials(const descriptor_base<Task>& desc
         res_op.test(result_options::variance) ||
         res_op.test(result_options::second_order_raw_moment) ||
         res_op.test(result_options::standard_deviation) || res_op.test(result_options::variation);
-    // A partial result with neither group written is useless: `finalize_compute` would read
-    // an empty table for whatever it is asked for. Fall back to the sums, which are what
-    // all but two of the result options are derived from.
+    // With neither group finalize would read only empty tables, so fall back to the sums,
+    // from which all but two of the result options are derived.
     return { min_max, sums || !min_max };
 }
 
