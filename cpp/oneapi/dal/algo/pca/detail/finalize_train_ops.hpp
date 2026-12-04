@@ -43,7 +43,7 @@ struct finalize_train_ops {
         if (!input.get_partial_n_rows().has_data()) {
             throw domain_error(msg::partial_result_is_empty());
         }
-        check_partial_result(input);
+        check_partial_result<method_t>(input);
     }
 
     void check_postconditions(const Descriptor& desc,
