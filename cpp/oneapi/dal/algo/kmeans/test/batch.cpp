@@ -568,7 +568,7 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
 
     constexpr std::int64_t cluster_count = 4;
     constexpr std::int64_t row_count = 256;
-    constexpr std::int64_t column_count = 40000;
+    constexpr std::int64_t column_count = 40009;
     constexpr float nnz_fraction = 0.002;
 
     auto input = oneapi::dal::test::engine::csr_make_blobs<Float>(cluster_count,
