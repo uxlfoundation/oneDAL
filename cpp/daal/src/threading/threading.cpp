@@ -25,14 +25,14 @@
 #include "src/threading/zip_iterator.h"
 #include "services/daal_memory.h"
 #include "src/services/service_arrays.h"
-#include "services/daal_shared_ptr.h"
 #include "src/threading/service_thread_pinner.h"
 
 #define TBB_PREVIEW_GLOBAL_CONTROL 1
 #define TBB_PREVIEW_TASK_ARENA     1
 
 #include <algorithm> // std::min, std::sort
-#include <new>       // std::nothrow
+#include <memory>    // std::shared_ptr
+#include <new>       // std::bad_alloc
 #include <cstddef>
 #include <stdlib.h> // malloc and free
 #include <tbb/tbb.h>
@@ -1027,7 +1027,7 @@ bool runtimeSupportsNumaArenas()
 
 /// One arena per NUMA node. The arenas are sized from the thread count set by
 /// `setNumberOfThreads` and replaced when it changes; a caller still executing in a replaced
-/// arena keeps it alive through its `SharedPtr`. Each arena is initialized by the first thread to
+/// arena keeps it alive through its `std::shared_ptr`. Each arena is initialized by the first thread to
 /// enter it, so there are none with a oneTBB runtime before 2023.2 (see `threader_execute_in_numa`).
 class NumaArenas
 {
@@ -1035,7 +1035,9 @@ class NumaArenas
     using Array = daal::services::internal::TArrayScalable<T, DAAL_BASE_CPU>;
 
 public:
-    using ArenaPtr = daal::services::SharedPtr<tbb::task_arena>;
+    // Not `services::SharedPtr`: its `DAAL_NEW_DELETE` calls `daal_calloc`/`daal_free` from onedal_core,
+    // which onedal_thread.dll cannot link against on Windows because the core delay-loads it.
+    using ArenaPtr = std::shared_ptr<tbb::task_arena>;
 
     static NumaArenas & instance()
     {
@@ -1084,9 +1086,14 @@ private:
         for (size_t i = 0; i < _nodes.size(); ++i)
         {
             const int share = static_cast<int>(daal::numa_arena_share(_concurrency.get(), _nodes.size(), i, nThreads));
-            _arenas[i]      = share ? ArenaPtr(new (std::nothrow)
-                                                   tbb::task_arena(tbb::task_arena::constraints {}.set_numa_id(_nodes[i]).set_max_concurrency(share))) :
-                                      ArenaPtr();
+            _arenas[i]      = ArenaPtr();
+            if (!share) continue;
+            try
+            {
+                _arenas[i] = std::make_shared<tbb::task_arena>(tbb::task_arena::constraints {}.set_numa_id(_nodes[i]).set_max_concurrency(share));
+            }
+            catch (const std::bad_alloc &)
+            {}
         }
         _nThreads = nThreads;
     }

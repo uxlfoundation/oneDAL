@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -685,6 +686,50 @@ TEST("NUMA arenas can be first entered from a worker whose slot index exceeds th
 
     REQUIRE(claimed.load());
     REQUIRE(entered.load() == nodes);
+}
+
+TEST("a NUMA arena replaced by a new thread count stays alive for the thread still inside it", "[threading][unit]")
+{
+    const int nodes           = threader_numa_count();
+    const size_t savedThreads = threader_get_threads_number();
+    if (nodes < 2 || savedThreads < 2 * static_cast<size_t>(nodes)) return;
+
+    std::mutex m;
+    std::condition_variable cv;
+    bool inside = false, rebuilt = false;
+    int before = 0, after = 0;
+
+    std::thread worker([&]() {
+        threader_execute_in_numa(0, [&]() {
+            before = threader_get_max_threads_number();
+            {
+                std::unique_lock<std::mutex> lock(m);
+                inside = true;
+                cv.notify_all();
+                cv.wait(lock, [&]() { return rebuilt; });
+            }
+            after = threader_get_max_threads_number();
+        });
+    });
+
+    {
+        std::unique_lock<std::mutex> lock(m);
+        cv.wait(lock, [&]() { return inside; });
+    }
+    // The new count replaces every arena, including the one the worker is executing in.
+    services::Environment::getInstance()->setNumberOfThreads(static_cast<size_t>(nodes));
+    int replaced = 0;
+    threader_execute_in_numa(0, [&]() { replaced = threader_get_max_threads_number(); });
+    {
+        std::lock_guard<std::mutex> lock(m);
+        rebuilt = true;
+    }
+    cv.notify_all();
+    worker.join();
+    services::Environment::getInstance()->setNumberOfThreads(savedThreads);
+
+    REQUIRE(replaced == 1);
+    REQUIRE(after == before);
 }
 
 #if defined(__linux__)
