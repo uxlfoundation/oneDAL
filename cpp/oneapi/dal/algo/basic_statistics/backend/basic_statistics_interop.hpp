@@ -17,6 +17,7 @@
 #pragma once
 
 #include "oneapi/dal/algo/basic_statistics/common.hpp"
+#include "oneapi/dal/algo/basic_statistics/detail/partial_compute_ops.hpp"
 #include "oneapi/dal/backend/interop/table_conversion.hpp"
 
 #include <daal/include/algorithms/moments/low_order_moments_types.h>
@@ -28,31 +29,8 @@ namespace interop = dal::backend::interop;
 namespace bk = dal::backend;
 
 using task_t = task::compute;
+using detail::get_required_partials;
 using descriptor_t = detail::descriptor_base<task_t>;
-
-/// Which groups of partial statistics have to be accumulated across `partial_compute`
-/// calls to satisfy the result options of `desc`. min/max are carried as a pair, and the
-/// sums triplet is accumulated as a unit, because finalize derives mean, variance,
-/// standard deviation, variation and the second order raw moment from it.
-struct required_partials {
-    bool min_max;
-    bool sums;
-};
-
-inline required_partials get_required_partials(const descriptor_t& desc) {
-    const auto res_op = desc.get_result_options();
-    const bool min_max = res_op.test(result_options::min) || res_op.test(result_options::max);
-    const bool sums =
-        res_op.test(result_options::sum) || res_op.test(result_options::sum_squares) ||
-        res_op.test(result_options::sum_squares_centered) || res_op.test(result_options::mean) ||
-        res_op.test(result_options::variance) ||
-        res_op.test(result_options::second_order_raw_moment) ||
-        res_op.test(result_options::standard_deviation) || res_op.test(result_options::variation);
-    // A partial result with neither group written is useless: `finalize_compute` would read
-    // an empty table for whatever it is asked for. Fall back to the sums, which are what
-    // all but two of the result options are derived from.
-    return { min_max, sums || !min_max };
-}
 
 ///  A function that dispatches the necessary partial option results
 ///  based on the input descriptor

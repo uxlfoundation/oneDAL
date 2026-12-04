@@ -93,7 +93,20 @@ static infer_result<Task> kernel(const descriptor_t<Task>& desc,
     const std::int64_t infer_row_count = infer.get_row_count();
     const std::int64_t neighbor_count = desc.get_neighbor_count();
 
-    ONEDAL_ASSERT(train.get_column_count() == infer.get_column_count());
+    if (distr_mode) {
+        // Every rank joins the error exchange before the first collective, so a rank-local
+        // mismatch is raised on all ranks instead of leaving the others in an allgather.
+        try {
+            check_infer_column_count(train.get_column_count(), infer.get_column_count());
+        }
+        catch (...) {
+            comm.set_active_exception(std::current_exception());
+        }
+        comm.wait_for_exception_handling();
+    }
+    else {
+        check_infer_column_count(train.get_column_count(), infer.get_column_count());
+    }
 
     auto arr_responses = array<res_t>{};
     auto wrapped_responses = pr::ndview<res_t, 1>{};
