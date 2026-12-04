@@ -319,13 +319,9 @@ jobs:
         with:
           key: __release_lnx-${{ steps.base.outputs.sha }}
           path: ./__release_lnx_main
-      - name: Checkout main for its compiler pin and SDK build
+      - name: Prepare the merge parent for its compiler pin and SDK build
         if: matrix.reference == 'main'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.base.outputs.sha }}
-          path: __abi_main
-          persist-credentials: false
+        run: git worktree add --detach __abi_main HEAD^1
       - name: Build the missing main SDK
         if: matrix.reference == 'main' && steps.main-sdk.outputs.cache-hit != 'true'
         working-directory: __abi_main
