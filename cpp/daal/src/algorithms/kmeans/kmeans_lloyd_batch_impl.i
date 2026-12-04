@@ -270,26 +270,10 @@ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTab
     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters * p, sizeof(algorithmFPType));
     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, p, sizeof(algorithmFPType));
 
-    bool hasCategorical = false;
+    TArray<algorithmFPType, cpu> catCoef;
     if (method == defaultDense)
     {
-        for (size_t j = 0; j < p; j++)
-        {
-            if (ntData->getFeatureType(j) == features::DAAL_CATEGORICAL)
-            {
-                hasCategorical = true;
-                break;
-            }
-        }
-    }
-    TArray<algorithmFPType, cpu> catCoef(hasCategorical ? p : 0);
-    if (hasCategorical)
-    {
-        DAAL_CHECK(catCoef.get(), services::ErrorMemoryAllocationFailed);
-        for (size_t j = 0; j < p; j++)
-        {
-            catCoef[j] = ntData->getFeatureType(j) == features::DAAL_CATEGORICAL ? par->gamma : (algorithmFPType)1.0;
-        }
+        DAAL_CHECK_STATUS(s, (kmeansMixedDistanceCoefficients<algorithmFPType, cpu>(ntData, (algorithmFPType)par->gamma, catCoef)));
     }
 
     TArray<int, cpu> clusterS0(nClusters);

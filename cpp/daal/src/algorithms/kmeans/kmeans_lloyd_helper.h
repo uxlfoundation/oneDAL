@@ -50,26 +50,54 @@ using namespace daal::internal;
 using namespace daal::services;
 using namespace daal::services::internal;
 
-// The mixed distance is the continuous norm plus gamma times the categorical norm.
+// catCoef[j] is 1 for continuous features and 0 otherwise, catCoef[p + j] is gamma for categorical features and 0 otherwise,
+// so the distance loop has no branch; catCoef stays empty when all features are continuous.
 template <typename algorithmFPType, CpuType cpu>
-algorithmFPType kmeansMixedDistanceSquared(const NumericTable * ntData, const algorithmFPType * x, const algorithmFPType * center,
-                                           const algorithmFPType * catCoef)
+services::Status kmeansMixedDistanceCoefficients(const NumericTable * ntData, const algorithmFPType gamma, TArray<algorithmFPType, cpu> & catCoef)
 {
-    algorithmFPType continuous  = 0;
-    algorithmFPType categorical = 0;
-    const size_t p              = ntData->getNumberOfColumns();
+    const size_t p      = ntData->getNumberOfColumns();
+    bool hasCategorical = false;
     for (size_t j = 0; j < p; j++)
     {
-        const algorithmFPType diff = x[j] - center[j];
         if (ntData->getFeatureType(j) == features::DAAL_CATEGORICAL)
         {
-            const algorithmFPType weightedDiff = catCoef[j] * diff;
-            categorical += weightedDiff * weightedDiff;
+            hasCategorical = true;
+            break;
         }
-        else
-        {
-            continuous += diff * diff;
-        }
+    }
+    if (!hasCategorical)
+    {
+        return services::Status();
+    }
+
+    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, p, 2);
+    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, 2 * p, sizeof(algorithmFPType));
+    catCoef.reset(2 * p);
+    DAAL_CHECK_MALLOC(catCoef.get());
+    for (size_t j = 0; j < p; j++)
+    {
+        const bool isCategorical = ntData->getFeatureType(j) == features::DAAL_CATEGORICAL;
+        catCoef[j]               = isCategorical ? (algorithmFPType)0.0 : (algorithmFPType)1.0;
+        catCoef[p + j]           = isCategorical ? gamma : (algorithmFPType)0.0;
+    }
+    return services::Status();
+}
+
+// The mixed distance is the continuous norm plus gamma times the categorical norm.
+template <typename algorithmFPType, CpuType cpu>
+algorithmFPType kmeansMixedDistanceSquared(const algorithmFPType * x, const algorithmFPType * center, const algorithmFPType * catCoef, const size_t p)
+{
+    const algorithmFPType * const continuousWeight  = catCoef;
+    const algorithmFPType * const categoricalWeight = catCoef + p;
+    algorithmFPType continuous                      = 0;
+    algorithmFPType categorical                     = 0;
+    PRAGMA_OMP_SIMD_ARGS(reduction(+ : continuous, categorical))
+    for (size_t j = 0; j < p; j++)
+    {
+        const algorithmFPType diff         = x[j] - center[j];
+        const algorithmFPType weightedDiff = categoricalWeight[j] * diff;
+        continuous += continuousWeight[j] * diff * diff;
+        categorical += weightedDiff * weightedDiff;
     }
     const algorithmFPType distance = MathInst<algorithmFPType, cpu>::sSqrt(continuous) + MathInst<algorithmFPType, cpu>::sSqrt(categorical);
     return distance * distance;

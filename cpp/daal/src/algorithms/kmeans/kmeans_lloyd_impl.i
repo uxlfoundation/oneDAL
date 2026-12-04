@@ -189,20 +189,18 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedDense(const Num
                 for (size_t i = 0; i < blockSize; i++)
                 {
                     x_clusters[i + j * blockSize] =
-                        (algorithmFPType)0.5 * kmeansMixedDistanceSquared<algorithmFPType, cpu>(ntData, data + i * p, inClusters + j * p, catCoef);
+                        (algorithmFPType)0.5 * kmeansMixedDistanceSquared<algorithmFPType, cpu>(data + i * p, inClusters + j * p, catCoef, p);
                 }
             }
         }
         else
         {
+            // Fill column j of x_clusters with clustersSq[j] (a zero source increment repeats the element).
+            const DAAL_INT zeroInc = 0;
+            const DAAL_INT oneInc  = 1;
             for (size_t j = 0; j < nClusters; j++)
             {
-                PRAGMA_OMP_SIMD
-                PRAGMA_VECTOR_ALWAYS
-                for (size_t i = 0; i < blockSize; i++)
-                {
-                    x_clusters[i + j * blockSize] = clustersSq[j];
-                }
+                BlasInst<algorithmFPType, cpu>::xxcopy(&_m, clustersSq + j, &zeroInc, x_clusters + j * blockSize, &oneInc);
             }
 
             BlasInst<algorithmFPType, cpu>::xxgemm(&transa, &transb, &_m, &_n, &_k, &alpha, data, &lda, inClusters, &ldy, &beta, x_clusters, &ldaty);
@@ -235,12 +233,20 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedDense(const Num
             const size_t minIdx        = *((algIntType *)&(x_clusters[i]));
             algorithmFPType minGoalVal = x_clusters[i + blockSize];
 
-            PRAGMA_OMP_SIMD
-            for (size_t j = 0; j < p; j++)
+            if (catCoef)
             {
-                cS1[minIdx * p + j] += data[i * p + j];
-                if (!catCoef)
+                PRAGMA_OMP_SIMD
+                for (size_t j = 0; j < p; j++)
                 {
+                    cS1[minIdx * p + j] += data[i * p + j];
+                }
+            }
+            else
+            {
+                PRAGMA_OMP_SIMD
+                for (size_t j = 0; j < p; j++)
+                {
+                    cS1[minIdx * p + j] += data[i * p + j];
                     minGoalVal += data[i * p + j] * data[i * p + j];
                 }
             }

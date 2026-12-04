@@ -123,14 +123,14 @@ struct PostProcessing<lloydDense, algorithmFPType, cpu>
 
             for (size_t i = 0; i < blockSize; i++)
             {
-                algorithmFPType minGoalVal = catCoef ? kmeansMixedDistanceSquared<algorithmFPType, cpu>(ntData, data + i * p, inClusters, catCoef) :
+                algorithmFPType minGoalVal = catCoef ? kmeansMixedDistanceSquared<algorithmFPType, cpu>(data + i * p, inClusters, catCoef, p) :
                                                        clustersSq[0] - x_clusters[i * nClusters];
                 size_t minIdx              = 0;
 
                 for (size_t j = 1; j < nClusters; j++)
                 {
                     const algorithmFPType goalVal =
-                        catCoef ? kmeansMixedDistanceSquared<algorithmFPType, cpu>(ntData, data + i * p, inClusters + j * p, catCoef) :
+                        catCoef ? kmeansMixedDistanceSquared<algorithmFPType, cpu>(data + i * p, inClusters + j * p, catCoef, p) :
                                   clustersSq[j] - x_clusters[i * nClusters + j];
                     if (minGoalVal > goalVal)
                     {
@@ -177,7 +177,7 @@ struct PostProcessing<lloydDense, algorithmFPType, cpu>
                 const size_t assk = assignments[k];
                 if (catCoef)
                 {
-                    goal += kmeansMixedDistanceSquared<algorithmFPType, cpu>(ntData, data + k * p, inClusters + assk * p, catCoef);
+                    goal += kmeansMixedDistanceSquared<algorithmFPType, cpu>(data + k * p, inClusters + assk * p, catCoef, p);
                     continue;
                 }
                 PRAGMA_VECTOR_UNALIGNED
