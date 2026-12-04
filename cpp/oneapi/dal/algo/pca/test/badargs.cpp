@@ -169,6 +169,39 @@ PCA_BADARG_TEST("throws if the model statistics do not match the infer data") {
     REQUIRE_NOTHROW(this->infer(pca_desc, train(), this->get_infer_data()));
 }
 
+// scikit-learn-intelex passes the model statistics as column vectors.
+PCA_BADARG_TEST("accepts the model statistics as column vectors") {
+    const auto normalization_mode = GENERATE(normalization::mean_center, normalization::zscore);
+    const bool whiten = GENERATE(false, true);
+    const auto pca_desc = this->get_descriptor()
+                              .set_component_count(2)
+                              .set_normalization_mode(normalization_mode)
+                              .set_whiten(whiten);
+    const auto as_column = [](const table& t) -> table {
+        if (!t.has_data()) {
+            return t;
+        }
+        const auto values = row_accessor<const float>(t).pull({ 0, -1 });
+        return homogen_table::wrap(values, values.get_count(), 1);
+    };
+
+    const auto model = this->train(pca_desc, this->get_train_data()).get_model();
+    const auto expected = this->infer(pca_desc, model, this->get_infer_data());
+    auto column_model = this->train(pca_desc, this->get_train_data()).get_model();
+    column_model.set_means(as_column(model.get_means()))
+        .set_variances(as_column(model.get_variances()))
+        .set_eigenvalues(as_column(model.get_eigenvalues()));
+    const auto result = this->infer(pca_desc, column_model, this->get_infer_data());
+
+    const auto expected_values =
+        row_accessor<const float>(expected.get_transformed_data()).pull({ 0, -1 });
+    const auto values = row_accessor<const float>(result.get_transformed_data()).pull({ 0, -1 });
+    REQUIRE(values.get_count() == expected_values.get_count());
+    for (std::int64_t i = 0; i < values.get_count(); ++i) {
+        REQUIRE(values[i] == expected_values[i]);
+    }
+}
+
 using pca_precomputed_types = COMBINE_TYPES((float), (pca::method::precomputed));
 
 TEMPLATE_LIST_TEST_M(pca_badarg_test,
