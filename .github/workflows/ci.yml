@@ -274,6 +274,146 @@ jobs:
           export MKLROOT="${CONDA_PREFIX}"
           .ci/scripts/test.sh --test-kind samples --build-dir "${RELEASE_DIR}" --compiler gnu --interface daal/cpp/mpi --conda-env ci-env --build-system cmake
 
+  # Blocking abicheck gate: six shipped libraries, public headers and exports, header depth.
+  # Design, rules and rotation: .github/abicheck/README.md.
+  LinuxAbicheckScan:
+    name: Abicheck (${{ matrix.reference }})
+    strategy:
+      fail-fast: false
+      matrix:
+        reference: [release, main]
+    needs: LinuxMakeDPCPP
+    if: |
+      github.repository == 'uxlfoundation/oneDAL' &&
+      github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      ABICHECK_BASELINE_TAG: 2026.0.0
+      RELEASE_BASELINE: abicheck-baseline-linux-x86_64-icx-avx2-gen4.zip
+      ALLOW_BREAKS: ${{ contains(github.event.pull_request.labels.*.name, 'API/ABI breaking change') }}
+    steps:
+      - name: Checkout oneDAL
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Identify the main revision in the candidate SDK
+        if: matrix.reference == 'main'
+        id: base
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          parent=$(git rev-parse HEAD^1)
+          echo "sha=$parent" >> "$GITHUB_OUTPUT"
+      - name: Download oneDAL build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: __release_lnx
+          path: ./__release_lnx
+      - name: Restore the main SDK used by the PR merge commit
+        id: main-sdk
+        if: matrix.reference == 'main'
+        uses: actions/cache/restore@v6
+        with:
+          key: __release_lnx-${{ steps.base.outputs.sha }}
+          path: ./__release_lnx_main
+      - name: Prepare the merge parent for its compiler pin and SDK build
+        if: matrix.reference == 'main'
+        run: git worktree add --detach __abi_main HEAD^1
+      - name: Build the missing main SDK
+        if: matrix.reference == 'main' && steps.main-sdk.outputs.cache-hit != 'true'
+        working-directory: __abi_main
+        run: |
+          .ci/env/apt.sh dpcpp
+          .ci/env/apt.sh mkl
+          source /opt/intel/oneapi/setvars.sh
+          for target in daal oneapi_c oneapi_dpc; do
+            .ci/scripts/build.sh --compiler icx --optimizations avx2 --target "$target" --jobs 20
+            rm -rf __work
+          done
+          mv __release_lnx ../__release_lnx_main
+      - name: Download and verify the release baseline
+        if: matrix.reference == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "$ABICHECK_BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$RELEASE_BASELINE"
+          sha256sum --check .github/abicheck/baselines.sha256
+          mv "$RELEASE_BASELINE" release-baseline.zip
+      - name: Checkout the release compiler pin
+        if: matrix.reference == 'release'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.ABICHECK_BASELINE_TAG }}
+          path: __abi_release
+          sparse-checkout: .ci/env
+          persist-credentials: false
+      - name: Install the SYCL header compiler
+        env:
+          REFERENCE: ${{ matrix.reference }}
+          MAIN_CACHE_HIT: ${{ steps.main-sdk.outputs.cache-hit }}
+        run: |
+          if [[ "$REFERENCE" == release ]]; then
+            installer=__abi_release/.ci/env/apt.sh
+          else
+            installer=__abi_main/.ci/env/apt.sh
+          fi
+          if [[ "$REFERENCE" == release || "$MAIN_CACHE_HIT" == true ]]; then
+            "$installer" dpcpp
+          fi
+          version=$(sed -n 's/.*intel-oneapi-compiler-dpcpp-cpp=\([0-9]*\.[0-9]*\)\..*/\1/p' "$installer" | head -1)
+          compiler_bin="/opt/intel/oneapi/compiler/${version:?missing DPC++ version}/bin"
+          "$compiler_bin/icpx" --version
+          echo "$compiler_bin" >> "$GITHUB_PATH"
+      - name: Capture the main SDK with the default Clang and SYCL profiles
+        if: matrix.reference == 'main'
+        env:
+          MAIN_SHA: ${{ steps.base.outputs.sha }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/abi-capture"
+          "$RUNNER_TEMP/abi-capture/bin/pip" install 'abicheck @ https://github.com/abicheck/abicheck/archive/6796bd68f15032d49a365af8913c26fb69cf1884.tar.gz'
+          "$RUNNER_TEMP/abi-capture/bin/abicheck" dump __release_lnx_main/daal/latest \
+            --config .github/abicheck/.abicheck.yml --depth headers \
+            --label "$MAIN_SHA" --bundle-facts-out main.bundlefacts.zip
+      - name: Compare the candidate SDK
+        id: compare
+        uses: abicheck/abicheck/actions/compare-clients@6796bd68f15032d49a365af8913c26fb69cf1884
+        continue-on-error: ${{ env.ALLOW_BREAKS == 'true' }}
+        with:
+          sdk: __release_lnx/daal/latest
+          matrix: .github/abicheck/${{ matrix.reference }}-clients.yml
+          reports: __abi_report
+          policy: .github/abicheck/policy.yaml
+          new-label: ${{ github.sha }}
+          jobs: 2
+      - name: Verify comparison coverage and approved breaks
+        env:
+          REFERENCE: ${{ matrix.reference }}
+          OUTCOME: ${{ steps.compare.outcome }}
+        run: |
+          clients=(native-clang)
+          if [[ "$REFERENCE" == release ]]; then clients+=(castxml-gcc); fi
+          reports=("${clients[@]/%/.json}")
+          cd __abi_report
+          jq -es --argjson expected "${#clients[@]}" --arg allow "$ALLOW_BREAKS" --arg outcome "$OUTCOME" '
+            length == $expected and all(.[]; .comparison_scope.completeness == "complete" and
+              (if $allow == "true" then
+                 (.exit | all(to_entries[] | select(.key | endswith("_contribution"));
+                              .key == "compatibility_contribution" or .value == 0)) and
+                 (.exit.code == 0 or .exit.code == 2 or .exit.code == 4)
+               else .exit.code == 0 and .unmatched_old == [] end)) and
+            ($outcome == "success" or any(.[]; .exit.code == 2 or .exit.code == 4))
+          ' "${reports[@]}"
+      - name: Archive the full ABI report
+        if: ${{ !cancelled() && (steps.compare.outcome == 'success' || steps.compare.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: abicheck-${{ matrix.reference }}-report
+          path: __abi_report/
+          if-no-files-found: warn
+
   LinuxBazelNoCompiler:
     if: github.repository == 'uxlfoundation/oneDAL'
     runs-on: ubuntu-26.04

@@ -1,0 +1,100 @@
+#===============================================================================
+# Copyright contributors to the oneDAL project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#===============================================================================
+
+# Publish the release bundle used by LinuxAbicheckScan.
+name: Publish Abicheck Baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_tag:
+        description: "oneDAL release tag to publish as the abicheck baseline"
+        required: true
+        default: "2026.0.0"
+  release:
+    types: [published]
+
+permissions:
+  contents: write   # gh release upload only
+
+env:
+  TAG: ${{ inputs.baseline_tag || github.event.release.tag_name }}
+
+jobs:
+  PublishBaseline:
+    # Forks may dispatch it to publish onto their own releases.
+    if: github.repository == 'uxlfoundation/oneDAL' || github.event_name == 'workflow_dispatch'
+    env:
+      ASSET: abicheck-baseline-linux-x86_64-icx-avx2-gen4.zip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      # Capture provenance from the release checkout at the workspace root.
+      - name: Checkout oneDAL at the baseline tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Install DPC++
+        run: .ci/env/apt.sh dpcpp
+      - name: Install MKL
+        run: .ci/env/apt.sh mkl
+
+      # setvars.sh can select a newer runtime-only tree. Build with the tag's SDK pins.
+      - name: Build daal + oneapi_c + oneapi_dpc (avx2)
+        run: |
+          set -eo pipefail
+          source /opt/intel/oneapi/setvars.sh
+          for c in compiler:intel-oneapi-compiler-dpcpp-cpp mkl:intel-oneapi-mkl-devel tbb:intel-oneapi-tbb-devel; do
+            v=$(sed -n "s/.*${c#*:}=\([0-9]*\.[0-9]*\)\..*/\1/p" .ci/env/apt.sh | head -1)
+            source "/opt/intel/oneapi/${c%%:*}/${v:?no pin for $c}/env/vars.sh"
+          done
+          dirname "$(command -v icpx)" >> "$GITHUB_PATH"
+          for t in daal oneapi_c oneapi_dpc; do
+            .ci/scripts/build.sh --compiler icx --optimizations avx2 --target $t
+            rm -rf __work
+          done
+
+      - name: Checkout the ABI configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
+          path: __abicheck_cfg
+          sparse-checkout: .github/abicheck
+          persist-credentials: false
+      - name: Capture the host and SYCL interfaces
+        run: |
+          set -eo pipefail
+          icpx --version
+          python3 -m venv "$RUNNER_TEMP/abi-env"
+          source "$RUNNER_TEMP/abi-env/bin/activate"
+          python -m pip install git+https://github.com/abicheck/abicheck.git@6796bd68f15032d49a365af8913c26fb69cf1884
+          g++-13 --version
+          clang++-18 --version
+          for profile in castxml-gcc native-clang; do
+            cfg="$RUNNER_TEMP/$profile.yml"
+            python __abicheck_cfg/.github/abicheck/client-config.py "$profile" > "$cfg"
+            abicheck dump __release_lnx/daal/latest --config "$cfg" --depth headers \
+              --label "$TAG" --bundle-facts-out "$profile.bundlefacts.zip"
+            python __abicheck_cfg/.github/abicheck/verify-baseline.py "$cfg" "$profile.bundlefacts.zip"
+          done
+          zip -0 -X "$ASSET" castxml-gcc.bundlefacts.zip native-clang.bundlefacts.zip
+      - name: Publish the immutable baseline and record its digest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$ASSET"
+          sha256sum "$ASSET" >> "$GITHUB_STEP_SUMMARY"
