@@ -84,6 +84,40 @@ dal_test_suite(
 )
 
 dal_test_suite(
+    name = "mpi_tests",
+    mpi = True,
+    mpi_ranks = 2,
+    framework = "catch2",
+    hdrs = [
+        "test/fixture.hpp",
+        "test/spmd_backend_template.hpp",
+    ],
+    srcs = glob([
+        "test/mpi_*.cpp",
+    ]),
+    dal_deps = [
+        ":linear_regression",
+    ],
+)
+
+dal_test_suite(
+    name = "ccl_tests",
+    ccl = True,
+    mpi_ranks = 2,
+    framework = "catch2",
+    hdrs = [
+        "test/fixture.hpp",
+        "test/spmd_backend_template.hpp",
+    ],
+    srcs = glob([
+        "test/ccl_*.cpp",
+    ]),
+    dal_deps = [
+        ":linear_regression",
+    ],
+)
+
+dal_test_suite(
     name = "tests",
     tests = [
         ":interface_tests",

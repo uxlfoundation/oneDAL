@@ -62,14 +62,16 @@ dal_test_suite(
     private = True,
 )
 
+# The algorithm has no CPU SPMD kernel, so these tests have no host cases.
 dal_test_suite(
     name = "mpi_tests",
     mpi = True,
     mpi_ranks = 2,
     framework = "catch2",
+    compile_as = ["dpc++"],
     hdrs = glob([
         "test/data.hpp",
-        "test/spmd_backend_fixture.hpp",
+        "test/fixture.hpp",
         "test/spmd_backend_template.hpp",
     ]),
     srcs = glob([
@@ -85,9 +87,10 @@ dal_test_suite(
     ccl = True,
     mpi_ranks = 2,
     framework = "catch2",
+    compile_as = ["dpc++"],
     hdrs = glob([
         "test/data.hpp",
-        "test/spmd_backend_fixture.hpp",
+        "test/fixture.hpp",
         "test/spmd_backend_template.hpp",
     ]),
     srcs = glob([
