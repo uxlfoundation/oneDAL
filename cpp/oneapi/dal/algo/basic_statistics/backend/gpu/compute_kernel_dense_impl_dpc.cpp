@@ -681,13 +681,17 @@ inline void merge_blocks_kernel(sycl::nd_item<1> item,
         if constexpr (check_mask_flag(bs_list::max, List)) {
             rmax_ptr[group_id] = mrgmax;
         }
-        if constexpr (check_mask_flag(bs_list::sum | bs_list::mean | sum2cent_based_stat, List)) {
+        // Same conditions as the allocations in local_result::empty.
+        if constexpr (check_mask_flag(bs_list::sum, List) ||
+                      (DefferedFin && check_mask_flag(bs_list::mean | sum2cent_based_stat, List))) {
             rsum_ptr[group_id] = mrgsum;
         }
         if constexpr (check_mask_flag(bs_list::sum2 | bs_list::sorm, List)) {
             rsum2_ptr[group_id] = mrgsum2;
         }
-        if constexpr (check_mask_flag(sum2cent_based_stat, List)) {
+        if constexpr (check_mask_flag(bs_list::sum2cent, List) ||
+                      (DefferedFin &&
+                       check_mask_flag(bs_list::varc | bs_list::stdev | bs_list::vart, List))) {
             rsum2cent_ptr[group_id] = mrgsum2cent;
         }
         if constexpr (check_mask_flag(bs_list::mean, List)) {
