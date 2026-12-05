@@ -48,14 +48,16 @@ mkl_repo = repos.prebuilt_libs_repo_rule(
         "lib/libmkl_core.so*",
         "lib/libmkl_intel_lp64.so*",
         "lib/libmkl_gnu_thread.so*",
-        "lib/libmkl_sycl_blas.so*",
-        "lib/libmkl_sycl_lapack.so*",
-        "lib/libmkl_sycl_sparse.so*",
-        "lib/libmkl_sycl_rng.so*",
     ],
     # VML kernels are dlopened like the dispatch kernels, but no oneDAL target is known to need one.
     optional_libs = [
         "lib/libmkl_vml_*.so*",
+        # Only the DPC++ targets link the SYCL domains, so an MKLROOT without them
+        # (conda-forge `mkl-devel` without `mkl-devel-dpcpp`) still builds the host targets.
+        "lib/libmkl_sycl_blas.so*",
+        "lib/libmkl_sycl_lapack.so*",
+        "lib/libmkl_sycl_sparse.so*",
+        "lib/libmkl_sycl_rng.so*",
     ],
     # The ISA families vary between releases, but a package with no dispatch kernel fails at the
     # first MKL call, so fail here instead. On Windows the required `bin/*.dll` covers them.
