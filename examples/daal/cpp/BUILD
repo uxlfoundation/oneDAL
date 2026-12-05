@@ -28,6 +28,7 @@ dal_module(
 # it the examples are unbuildable on any non-MKL platform (ARM/RISC-V).
 _TEST_DEPS = [
     ":example_util",
+    "@onedal//cpp/daal:public_includes",
     "@tbb//:tbb",
     # `dal_module` turns a dict entry into a `select()` (see _expand_select).
     {
