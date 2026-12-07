@@ -66,7 +66,8 @@ function install_mkl {
 
 function install_ccl {
     # The oneCCL samples also need the MPI compiler wrappers and mpiexec, which oneCCL does not pull in.
-    apt_install intel-oneapi-ccl-devel intel-oneapi-mpi-devel
+    # TODO: unpin 2022.0 once oneCCL 2022.1+ stops segfaulting in create_communicator on hosts with Level Zero and no GPU.
+    apt_install intel-oneapi-ccl-devel-2022.0 intel-oneapi-mpi-devel
 }
 
 function install_clang-format {
