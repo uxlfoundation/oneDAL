@@ -848,6 +848,28 @@ jobs:
       xcopy /E /I /Y "bazel-bin\release" "$(release.dir)" >NUL
       echo ##vso[task.setvariable variable=DALROOT]$(Build.Repository.LocalPath)\$(release.dir)\daal\latest
     displayName: 'Prepare standalone release directory'
+  - script: |
+      call $(ONEAPI_DIR)\setvars.bat --force
+      call "$(VSDEVCMD)" -arch=amd64 -host_arch=amd64
+      for %%f in (onedal.lib onedal_core.lib onedal_thread.lib) do (
+        if not exist "$(DALROOT)\lib\intel64\%%f" (
+          echo ERROR: missing static library $(DALROOT)\lib\intel64\%%f
+          exit /b 1
+        )
+        dumpbin /nologo /directives "$(DALROOT)\lib\intel64\%%f" > "%TEMP%\%%f.directives"
+        if errorlevel 1 (
+          echo ERROR: dumpbin failed for $(DALROOT)\lib\intel64\%%f
+          exit /b 1
+        )
+        findstr /C:"/EXPORT:" "%TEMP%\%%f.directives" >NUL
+        if not errorlevel 1 (
+          type "%TEMP%\%%f.directives"
+          echo ERROR: unexpected /EXPORT: directives in $(DALROOT)\lib\intel64\%%f
+          exit /b 1
+        )
+        echo OK: no /EXPORT: directives in $(DALROOT)\lib\intel64\%%f
+      )
+    displayName: 'Check Windows static libraries for export directives'
   # The Windows package stages oneTBB the way Make does: the DLLs the released
   # libraries load under `tbb\latest\bin\vc_mt` and the import libraries a
   # consumer links against under `tbb\latest\lib\vc_mt` (releasetbb.LIBS_Y and
