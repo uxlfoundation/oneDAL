@@ -14,7 +14,6 @@
 * limitations under the License.
 *******************************************************************************/
 
-#include <algorithm>
 #include <cmath>
 #include <utility>
 #include <vector>
@@ -334,22 +333,29 @@ TEMPLATE_LIST_TEST_M(basic_statistics_online_test,
     static const double gold_mean[] = { 30000000000000.0, -50000000000000.0 };
     static const double gold_variance[] = { 8587558.617000388, 34350234.46800155 };
 
-    const std::int64_t block_rows = GENERATE(1, 7);
-    const auto desc = this->get_descriptor(result_options::mean | result_options::variance);
+    const auto mode = result_options::mean | result_options::variance;
+    const auto desc = this->get_descriptor(mode);
+    const auto data_table = homogen_table::wrap(data, row_count, column_count);
+    // 100 blocks are the one-row blocks of the scikit-learn test.
+    const std::int64_t block_count = GENERATE(100, 15);
     bs::partial_compute_result<> partial;
-    for (std::int64_t first = 0; first < row_count; first += block_rows) {
-        const std::int64_t rows = std::min(block_rows, row_count - first);
-        const auto block = homogen_table::wrap(data + first * column_count, rows, column_count);
+    for (const auto& block :
+         te::split_table_by_rows<float_t>(this->get_policy(), data_table, block_count)) {
         partial = this->partial_compute(desc, partial, block);
     }
     const auto result = this->finalize_compute(desc, partial);
+    this->check_compute_result(mode, data_table, table{}, result, 1e-6);
+    this->check_for_exception_for_non_requested_results(mode, result);
+
+    this->check_if_close(result.get_variance(),
+                         homogen_table::wrap(gold_variance, 1, column_count),
+                         "variance",
+                         1e-6);
     const auto mean = row_accessor<const double>{ result.get_mean() }.pull();
-    const auto variance = row_accessor<const double>{ result.get_variance() }.pull();
     for (std::int64_t j = 0; j < column_count; ++j) {
-        CAPTURE(block_rows, j, mean[j], gold_mean[j], variance[j], gold_variance[j]);
+        CAPTURE(block_count, j, mean[j], gold_mean[j]);
         // In units of std, as one ulp of a mean near 3e13 is already about 1e-6 std.
         REQUIRE(std::abs(mean[j] - gold_mean[j]) <= 1e-4 * std::sqrt(gold_variance[j]));
-        REQUIRE(std::abs(variance[j] - gold_variance[j]) <= 1e-6 * gold_variance[j]);
     }
 }
 
