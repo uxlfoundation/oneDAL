@@ -43,7 +43,8 @@
         "impi-rt",
         "impi-devel",
         "modified-libfabric",
-        "oneccl"
+        "oneccl",
+        "oneccl-devel"
       ],
       "groupName": "oneAPI"
     }
@@ -56,6 +57,15 @@
       "matchStrings": ["_GCC_VERSION[ \\t]*=[ \\t]*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
       "depNameTemplate": "conda-forge/gcc_impl_linux-64",
       "datasourceTemplate": "conda"
+    },
+    {
+      "description": "Miniforge installer pinned in apt.sh; the PR then needs the two SHA256 digests from the release",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.ci\\/env\\/apt\\.sh$/"],
+      "matchStrings": ["MINIFORGE_VERSION=(?<currentValue>\\d+\\.\\d+\\.\\d+-\\d+)"],
+      "depNameTemplate": "conda-forge/miniforge",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$"
     },
     {
       "customType": "regex",
