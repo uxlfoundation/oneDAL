@@ -219,7 +219,7 @@ TEMPLATE_LIST_TEST_M(basic_statistics_online_test,
 }
 
 // One-row blocks as in scikit-learn's StandardScaler partial_fit stability test, with a larger
-// |mean| / std. The gold variances are computed from these values in exact rational arithmetic.
+// |mean| / std. The gold values are computed from this data in exact rational arithmetic.
 TEMPLATE_LIST_TEST_M(basic_statistics_online_test,
                      "basic_statistics online merge of small blocks far from the origin",
                      "[basic_statistics][integration][online]",
@@ -331,20 +331,24 @@ TEMPLATE_LIST_TEST_M(basic_statistics_online_test,
         29999999997626.26,  -50000000002525.25, //
         30000000001363.637, -49999999995050.51, //
     };
+    static const double gold_mean[] = { 30000000000000.0, -50000000000000.0 };
     static const double gold_variance[] = { 8587558.617000388, 34350234.46800155 };
 
     const std::int64_t block_rows = GENERATE(1, 7);
-    const auto desc = this->get_descriptor(result_options::variance);
+    const auto desc = this->get_descriptor(result_options::mean | result_options::variance);
     bs::partial_compute_result<> partial;
     for (std::int64_t first = 0; first < row_count; first += block_rows) {
         const std::int64_t rows = std::min(block_rows, row_count - first);
         const auto block = homogen_table::wrap(data + first * column_count, rows, column_count);
         partial = this->partial_compute(desc, partial, block);
     }
-    const auto variance =
-        row_accessor<const double>{ this->finalize_compute(desc, partial).get_variance() }.pull();
+    const auto result = this->finalize_compute(desc, partial);
+    const auto mean = row_accessor<const double>{ result.get_mean() }.pull();
+    const auto variance = row_accessor<const double>{ result.get_variance() }.pull();
     for (std::int64_t j = 0; j < column_count; ++j) {
-        CAPTURE(block_rows, j, variance[j], gold_variance[j]);
+        CAPTURE(block_rows, j, mean[j], gold_mean[j], variance[j], gold_variance[j]);
+        // In units of std, as one ulp of a mean near 3e13 is already about 1e-6 std.
+        REQUIRE(std::abs(mean[j] - gold_mean[j]) <= 1e-4 * std::sqrt(gold_variance[j]));
         REQUIRE(std::abs(variance[j] - gold_variance[j]) <= 1e-6 * gold_variance[j]);
     }
 }
