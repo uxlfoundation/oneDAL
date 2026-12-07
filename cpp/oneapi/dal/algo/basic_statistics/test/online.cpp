@@ -14,6 +14,8 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -214,6 +216,52 @@ TEMPLATE_LIST_TEST_M(basic_statistics_online_test,
                       result_options::min | result_options::max | result_options::mean);
 
     this->online_general_checks(data, std::shared_ptr<te::dataframe>{}, compute_mode, nBlocks);
+}
+
+// As scikit-learn's StandardScaler partial_fit stability test, with a larger |mean| / std.
+TEMPLATE_LIST_TEST_M(basic_statistics_online_test,
+                     "basic_statistics online merge of small blocks far from the origin",
+                     "[basic_statistics][integration][online]",
+                     basic_statistics_types) {
+    using float_t = std::tuple_element_t<0, TestType>;
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF((!std::is_same_v<float_t, double>));
+    constexpr std::int64_t row_count = 100;
+    constexpr std::int64_t column_count = 2;
+    constexpr double offsets[column_count] = { 3e13, -5e13 };
+    constexpr double scales[column_count] = { 1e4, 2e4 };
+    std::vector<double> x(row_count * column_count);
+    for (std::int64_t i = 0; i < row_count; ++i) {
+        for (std::int64_t j = 0; j < column_count; ++j) {
+            const double z = double((i * 37 + j * 11) % row_count) / (row_count - 1) - 0.5;
+            x[i * column_count + j] = offsets[j] + scales[j] * z;
+        }
+    }
+    const std::int64_t block_rows = GENERATE(1, 7);
+    const auto desc = this->get_descriptor(result_options::variance);
+    bs::partial_compute_result<> partial;
+    for (std::int64_t first = 0; first < row_count; first += block_rows) {
+        const std::int64_t rows = std::min(block_rows, row_count - first);
+        const auto block = homogen_table::wrap(x.data() + first * column_count, rows, column_count);
+        partial = this->partial_compute(desc, partial, block);
+    }
+    const auto variance =
+        row_accessor<const double>{ this->finalize_compute(desc, partial).get_variance() }.pull();
+    for (std::int64_t j = 0; j < column_count; ++j) {
+        double mean = 0;
+        for (std::int64_t i = 0; i < row_count; ++i) {
+            mean += x[i * column_count + j];
+        }
+        mean /= row_count;
+        double ssc = 0;
+        for (std::int64_t i = 0; i < row_count; ++i) {
+            const double d = x[i * column_count + j] - mean;
+            ssc += d * d;
+        }
+        const double expected = ssc / (row_count - 1);
+        CAPTURE(block_rows, j, variance[j], expected);
+        REQUIRE(std::abs(variance[j] - expected) <= 1e-6 * expected);
+    }
 }
 
 } // namespace oneapi::dal::basic_statistics::test
