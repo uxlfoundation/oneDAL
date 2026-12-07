@@ -112,10 +112,10 @@ jobs:
       manifest: dev/agent_evals/repo-eval.yaml
       tasks: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.tasks || 'all') || 'changed' }}
       # retired tasks are left out of `all` and of the smoke set; a task named by hand on workflow_dispatch is skipped too
-      exclude-tasks: ${{ needs.plan.outputs.retired }}
+      exclude-tasks: ${{ needs.plan.outputs.retired }} fix_cel_thread_race
       smoke-tasks: ${{ needs.plan.outputs.smoke }}
-      # fix_cel_thread_race needs 4+ Intel CPUs (its task.json `host`); a hosted runner may be AMD or smaller, where
-      # its null run would pass. dokimi then reports it unsupported, with the reason, and this passes the job.
+      # fix_cel_thread_race (excluded above) needs 4+ Intel CPUs (task.json `host`): checked locally with
+      # `dokimi eval check` on an Intel host, a one-task job of an unsupported task fails (intel/dokimi#1695).
       allow-unsupported: true
       # the caches start empty on a hosted runner: null and oracle run with network
       warm: true

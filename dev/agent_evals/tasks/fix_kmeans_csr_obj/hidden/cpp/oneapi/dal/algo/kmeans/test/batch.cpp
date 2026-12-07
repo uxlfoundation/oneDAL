@@ -358,9 +358,8 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
     SKIP_IF(this->get_policy().is_gpu());
     using Float = std::tuple_element_t<0, TestType>;
 
-    // Guards against uninitialized reads in the centroid-shift path:
-    // the same input + initial centroids must produce identical
-    // centroids and objective value across independent train() calls.
+    // Guards against uninitialized reads in the centroid-shift path: the same input and initial
+    // centroids must give identical centroids and objective across train() calls.
     constexpr std::int64_t cluster_count = 16;
     constexpr std::int64_t row_count = 200;
     constexpr std::int64_t column_count = 100;
@@ -408,13 +407,8 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
     SKIP_IF(this->not_float64_friendly());
     using Float = std::tuple_element_t<0, TestType>;
 
-    // Regression test for the CSR exact-objective bug. Before the fix,
-    // PostProcessing<lloydCSR>::computeExactObjectiveFunction summed
-    // (x_j - c_j)^2 only over the stored entries of a row, which drops the
-    // c_j^2 contribution from features where the row has an implicit zero
-    // and the centroid is non-zero. The previous csr_make_blobs-based test
-    // did not trigger this.
-    //
+    // Regression for the CSR exact objective: it dropped c_j^2 where a row has an implicit zero and the
+    // centroid is non-zero. The csr_make_blobs test did not reach that case.
     constexpr std::int64_t row_count = 3;
     constexpr std::int64_t column_count = 3;
     constexpr std::int64_t cluster_count = 2;
@@ -458,9 +452,8 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
     const auto csr_result = this->train(csr_desc, csr_data, initial_centroids);
     const auto dense_result = this->train(dense_desc, dense_data, initial_centroids);
 
-    // Both start from the same explicit initial centroids and update
-    // in-place, so responses correspond index-wise and centroids match
-    // numerically.
+    // Both start from the same explicit initial centroids and update in place, so responses
+    // correspond index-wise and centroids match numerically.
     this->check_response_match(csr_result.get_responses(), dense_result.get_responses());
 
     const auto csr_centroids =
@@ -490,15 +483,8 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
     SKIP_IF(this->not_float64_friendly());
     using Float = std::tuple_element_t<0, TestType>;
 
-    // The response comparison across the CSR and dense paths is relaxed
-    // rather than strict: the distance math is not fp-equivalent between
-    // the two representations (dense sums (x_j - c_j)^2 over all features,
-    // CSR sums (x_j^2 - 2 x_j c_j) over stored features and adds ||c||^2),
-    // so a point near a decision boundary can flip cluster on one path
-    // only due to rounding. Over `max_iter` iterations these differences
-    // can amplify, so we allow a small fraction of points to disagree on
-    // cluster assignment while still requiring centroid agreement within
-    // tolerance and objective agreement within tolerance.
+    // Responses may differ on a few points: CSR and dense distances are not fp-equivalent, so a point near
+    // a boundary can flip cluster over max_iter. Centroids and objective must still agree within tolerance.
     constexpr std::int64_t cluster_count = 4;
     constexpr std::int64_t row_count = 100;
     constexpr std::int64_t column_count = 20;
@@ -555,12 +541,8 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
     const auto csr_run_b = this->train(csr_desc, csr_data, init2);
     const auto dense_run = this->train(dense_desc, dense_data, init1);
 
-    // Same seed on the sparse path -> reproducible objective and iteration
-    // count across independent runs. CPU Lloyd sums in a fixed partition
-    // order -> bit-identical. GPU sycl::reduction combines partial sums in
-    // an implementation-defined order (atomic fetch_add / non-fixed
-    // workgroup tree) and float addition is non-associative, so a few ULPs
-    // of drift is expected between two runs.
+    // Same seed on the sparse path: objective and iteration count must repeat. CPU sums in a fixed order
+    // (bit-identical); GPU reductions reorder, so a few ULPs of drift is expected.
     REQUIRE(csr_run_a.get_iteration_count() == csr_run_b.get_iteration_count());
     if (this->get_policy().is_cpu()) {
         REQUIRE(csr_run_a.get_objective_function_value() ==
@@ -573,10 +555,8 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
                                                repro_tol));
     }
 
-    // Same seed shared between sparse and dense representations -> centroids
-    // must agree within tolerance after matching by nearest centroid, and
-    // per-point cluster assignment must agree for the vast majority of rows
-    // (a small fraction can flip near decision boundaries due to fp).
+    // Same seed for sparse and dense: centroids must agree within tolerance after matching by nearest
+    // centroid; assignments must agree for most rows (fp flips near a boundary are allowed).
     const auto csr_centroids = csr_run_a.get_model().get_centroids();
     const auto dense_centroids = dense_run.get_model().get_centroids();
     auto match_map = array<Float>::zeros(cluster_count);

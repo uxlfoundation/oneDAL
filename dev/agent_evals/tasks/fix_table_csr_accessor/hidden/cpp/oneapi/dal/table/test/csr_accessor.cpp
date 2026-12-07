@@ -205,10 +205,8 @@ private:
     const std::int64_t* row_offsets_;
 };
 
-// Generate a sequense of `TestType` template parameters for the `csr_accessor_test`.
-// The first elements in the tuple will be taken from the first list of types;
-// the second elements in the tuple will be taken from the second list of type.
-// As the result, 12 variants of the `TestType` parameter are created.
+// Generates the `TestType` parameters for `csr_accessor_test`: tuple element 1 comes from the first type list,
+// element 2 from the second; 12 variants in all.
 using csr_accessor_types = COMBINE_TYPES((std::int32_t, std::int64_t, float, double),
                                          (std::int32_t, float, double));
 

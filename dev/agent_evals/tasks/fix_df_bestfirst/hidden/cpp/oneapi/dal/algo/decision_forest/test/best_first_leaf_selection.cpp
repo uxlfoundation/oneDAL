@@ -26,9 +26,8 @@ public:
     using base_t = df_test<TestType, df_best_first_test<TestType>>;
     using float_t = typename base_t::float_t;
 
-    // Trains a single unbootstrapped tree with best-first growth (max_leaf_nodes)
-    // on inline x/y arrays and returns the predicted response for every training
-    // point, in order.
+    // Trains one unbootstrapped tree with best-first growth (max_leaf_nodes) on inline x/y arrays,
+    // and returns the prediction for each training point, in order.
     std::vector<double> train_and_predict_all(const float* x,
                                               const float* y,
                                               std::int64_t n,
@@ -74,21 +73,8 @@ using df_best_first_types = _TE_COMBINE_TYPES_3((float, double),
                          "[df][integration][best-first]", \
                          df_best_first_types)
 
-// Regression test for https://github.com/uxlfoundation/oneDAL/issues/3771 /
-// https://github.com/uxlfoundation/oneDAL/pull/3772.
-//
-// This dataset's root has 10 points: x=1..8 map to y=1..8 (a low-variance
-// group), and x=9,10 map to y=-50,50 (two points with huge spread). With
-// max_leaf_nodes=2, only the root's own split is a candidate, so this is a
-// pure accept/reject threshold check on a single candidate, unaffected by any
-// leaf-selection-order concern (a separate bug, fixed and covered by a
-// follow-up PR/commit). The best split separates {y=1..8,-50} (impurity
-// ~298.02, weight 9) from {y=50} (impurity 0, weight 1). The TRUE weighted
-// impurity decrease for this split is ~2392.18.
-//
-// Setting min_impurity_decrease_in_split_node to 260 (so the internal threshold,
-// scaled by totalWeights=10, is ~2600) rejects the split (single-leaf tree, every
-// prediction equal to the root's mean, 3.6).
+// Regression for #3771 / PR #3772: with max_leaf_nodes=2 only the root split is a candidate, true decrease ~2392.
+// min_impurity_decrease 260 (x totalWeights 10 = ~2600) rejects it: one leaf predicting the mean 3.6.
 DF_BEST_FIRST_TEST(
     "best-first split priority uses the real impurity decrease, not a same-side approximation") {
     SKIP_IF(this->is_gpu()); // TODO: fix this case on GPU

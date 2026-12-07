@@ -264,11 +264,8 @@ public:
     }
 
     void check_empty_clusters_distinct_inits() {
-        // Distinct initial centroids, unlike the repeated -10 of
-        // check_empty_clusters, but still all to the left of the data: every point
-        // is closest to -10, so clusters 1 and 2 come out empty on iteration 0.
-        // They are then seeded with the two farthest-from-own-centroid rows, 10 and
-        // 9, which leaves cluster 0 at (-10 -9 +0 +1) / 4 = -4.5.
+        // Distinct initial centroids, all left of the data: every point is closest to -10, so clusters 1 and 2
+        // start empty and are seeded with the farthest rows 10 and 9, leaving cluster 0 at (-10 -9 +0 +1) / 4.
         float_t data[] = { -10, -9, 0, 1, 9, 10 };
         const auto x = make_data_table(data, 6, 1);
 
@@ -285,11 +282,8 @@ public:
     }
 
     void check_empty_clusters_all_duplicates() {
-        // Fewer distinct values than clusters, so no partition with k non-empty
-        // clusters exists and relocation cannot invent one: the only candidate row
-        // already sits on its own centroid. The kernel leaves it there and
-        // duplicates the largest cluster's centroid instead, which is what
-        // scikit-learn returns for this input.
+        // Fewer distinct values than clusters: no partition with k non-empty clusters exists, so relocation
+        // cannot invent one. The kernel keeps the row on its centroid and duplicates the largest, as sklearn.
         const std::int64_t cluster_count = 2;
         const std::int64_t row_count = 4;
         const std::int64_t max_iteration_count = 10;
@@ -328,12 +322,8 @@ public:
     }
 
     void check_empty_clusters_drained_source() {
-        // The winning candidate, 100, is the only row of the cluster it is assigned
-        // to, so seeding an empty cluster with it drains its source. The CPU and GPU
-        // kernels differ on whether the source is drained or kept, hence a different
-        // iteration count, but both reach the same fixed point: both distinct values
-        // represented, every point on its centroid, and the remaining empty cluster
-        // holding a duplicate.
+        // Candidate 100 is the only row of its cluster, so seeding an empty cluster drains its source. CPU and GPU
+        // differ on drain or keep (iteration count) but reach the same fixed point, with a duplicate centroid.
         const std::int64_t cluster_count = 3;
         const std::int64_t row_count = 3;
         const std::int64_t max_iteration_count = 10;
@@ -383,10 +373,8 @@ public:
     }
 
     void check_empty_clusters_duplicate_groups() {
-        // Four groups of three duplicated points and six clusters, so at most four
-        // clusters can be non-empty. The fixed point is the same however the backend
-        // breaks the distance ties: every group on a centroid of its own, the extra
-        // clusters duplicating one of those, objective function zero.
+        // Four groups of three duplicates, six clusters: at most four can be non-empty. The fixed point is the same
+        // however ties break: each group on its own centroid, the extra clusters duplicating one, objective zero.
         const std::int64_t cluster_count = 6;
         const std::int64_t row_count = 12;
         const std::int64_t max_iteration_count = 100;
