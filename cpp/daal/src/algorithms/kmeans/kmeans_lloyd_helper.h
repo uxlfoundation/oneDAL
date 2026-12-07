@@ -50,7 +50,15 @@ using namespace daal::internal;
 using namespace daal::services;
 using namespace daal::services::internal;
 
-// catCoef[j] is 1 for continuous features and 0 otherwise, catCoef[p + j] is gamma for categorical features and 0 otherwise,
+// Offset of the categorical weights in catCoef: p rounded up so that both halves start on a DAAL_MALLOC_DEFAULT_ALIGNMENT boundary.
+template <typename algorithmFPType>
+inline size_t kmeansCategoricalWeightOffset(const size_t p)
+{
+    const size_t perLine = DAAL_MALLOC_DEFAULT_ALIGNMENT / sizeof(algorithmFPType);
+    return (p + perLine - 1) / perLine * perLine;
+}
+
+// catCoef[j] is 1 for continuous features and 0 otherwise, catCoef[offset + j] is gamma for categorical features and 0 otherwise,
 // so the distance loop has no branch; catCoef stays empty when all features are continuous.
 template <typename algorithmFPType, CpuType cpu>
 services::Status kmeansMixedDistanceCoefficients(const NumericTable * ntData, const algorithmFPType gamma, TArray<algorithmFPType, cpu> & catCoef)
@@ -70,15 +78,16 @@ services::Status kmeansMixedDistanceCoefficients(const NumericTable * ntData, co
         return services::Status();
     }
 
-    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, p, 2);
-    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, 2 * p, sizeof(algorithmFPType));
-    catCoef.reset(2 * p);
+    const size_t offset = kmeansCategoricalWeightOffset<algorithmFPType>(p);
+    DAAL_OVERFLOW_CHECK_BY_ADDING(size_t, offset, p);
+    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, offset + p, sizeof(algorithmFPType));
+    catCoef.reset(offset + p);
     DAAL_CHECK_MALLOC(catCoef.get());
     for (size_t j = 0; j < p; j++)
     {
         const bool isCategorical = ntData->getFeatureType(j) == features::DAAL_CATEGORICAL;
         catCoef[j]               = isCategorical ? (algorithmFPType)0.0 : (algorithmFPType)1.0;
-        catCoef[p + j]           = isCategorical ? gamma : (algorithmFPType)0.0;
+        catCoef[offset + j]      = isCategorical ? gamma : (algorithmFPType)0.0;
     }
     return services::Status();
 }
@@ -88,10 +97,10 @@ template <typename algorithmFPType, CpuType cpu>
 algorithmFPType kmeansMixedDistanceSquared(const algorithmFPType * x, const algorithmFPType * center, const algorithmFPType * catCoef, const size_t p)
 {
     const algorithmFPType * const continuousWeight  = catCoef;
-    const algorithmFPType * const categoricalWeight = catCoef + p;
+    const algorithmFPType * const categoricalWeight = catCoef + kmeansCategoricalWeightOffset<algorithmFPType>(p);
     algorithmFPType continuous                      = 0;
     algorithmFPType categorical                     = 0;
-    PRAGMA_OMP_SIMD_ARGS(reduction(+ : continuous, categorical))
+    PRAGMA_OMP_SIMD_ARGS(reduction(+ : continuous, categorical) aligned(continuousWeight, categoricalWeight : DAAL_MALLOC_DEFAULT_ALIGNMENT))
     for (size_t j = 0; j < p; j++)
     {
         const algorithmFPType diff         = x[j] - center[j];
