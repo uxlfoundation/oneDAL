@@ -40,10 +40,6 @@ COPY .bazelversion dev/agent_evals/task-bazel-versions.txt /tmp/
 RUN for v in $(cat /tmp/.bazelversion /tmp/task-bazel-versions.txt); do USE_BAZEL_VERSION=$v bazelisk --version || exit 1; done && \
     chmod -R a+rX /opt/bazelisk && rm /tmp/.bazelversion /tmp/task-bazel-versions.txt
 
-# clang-format at the version CI pins (.pre-commit-config.yaml). No grader reads it since the dokimi:command port.
-RUN python3 -m venv /opt/clang-format && /opt/clang-format/bin/pip install --no-cache-dir clang-format==20.1.8
-ENV ONEDAL_EVAL_CLANG_FORMAT=/opt/clang-format/bin/clang-format
-
 # build_make_gnu: oneMKL and oneTBB for the make build, which the task prompt says are here; the task has no
 # network. The task's make command reads them from here. Not on any default path, and MKLROOT stays unset (see below).
 RUN python3 -m venv /opt/onedal-make-deps && \

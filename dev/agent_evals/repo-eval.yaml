@@ -41,3 +41,12 @@ entry_points: {}
 tasks: dev/agent_evals/tasks
 explore_tasks: null
 build_systems: [bazel, make, cmake]
+
+# Counters for result.json `process.counters` (the old metrics.py's bazel count, build failures and icpx hits).
+# Each counts the run's command events whose text (default) or output matches; denied commands count by text only.
+# Not reproduced: the old rule that a build command with a non-zero exit is a failure (a regex cannot see the exit
+# code), so build_fail counts the failure lines a build prints instead.
+process_metrics:
+  bazel_cmds: '\bbazel(?:isk)?\b'
+  build_fail: {regex: 'FAILED TO BUILD|Build did NOT complete|\bFAILED\b|Error \d+', match: output}
+  icpx_missing: {regex: 'icpx is not found', match: output}
