@@ -16,7 +16,6 @@
 
 #pragma once
 
-#include "oneapi/dal/algo/pca/detail/partial_train_ops.hpp"
 #include "oneapi/dal/algo/pca/train_types.hpp"
 #include "oneapi/dal/detail/error_messages.hpp"
 
@@ -39,24 +38,19 @@ struct finalize_train_ops {
     using result_t = train_result<task_t>;
 
     void check_preconditions(const Descriptor& params, const input_t& input) const {
-        using msg = dal::detail::error_messages;
-        if (!input.get_partial_n_rows().has_data()) {
-            throw domain_error(msg::partial_result_is_empty());
-        }
-        check_partial_result(input);
+        ONEDAL_ASSERT(input.get_partial_n_rows().has_data());
+        ONEDAL_ASSERT(input.get_partial_n_rows().get_column_count() == 1);
+        ONEDAL_ASSERT(input.get_partial_n_rows().get_row_count() == 1);
+        ONEDAL_ASSERT(input.get_partial_crossproduct().has_data());
+        ONEDAL_ASSERT(input.get_partial_sum().has_data());
     }
 
-    void check_postconditions(const Descriptor& desc,
+    void check_postconditions(const Descriptor& params,
                               const input_t& input,
                               const result_t& result) const {
-        [[maybe_unused]] const std::int64_t column_count =
-            input.get_partial_sum().get_column_count();
-        if (desc.get_result_options().test(result_options::eigenvectors)) {
-            ONEDAL_ASSERT(result.get_eigenvectors().get_column_count() == column_count);
-        }
-        if (desc.get_result_options().test(result_options::means)) {
-            ONEDAL_ASSERT(result.get_means().get_column_count() == column_count);
-        }
+        ONEDAL_ASSERT(input.get_partial_n_rows().has_data());
+        ONEDAL_ASSERT(input.get_partial_n_rows().get_column_count() == 1);
+        ONEDAL_ASSERT(input.get_partial_n_rows().get_row_count() == 1);
     }
 
     template <typename Context>

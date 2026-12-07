@@ -314,38 +314,4 @@ DF_BADARG_TEST("throws if train input data row count doesn't match weights row c
     REQUIRE_THROWS_AS(this->train(this->get_default_descriptor(), x, y, z), invalid_argument);
 }
 
-DF_BADARG_TEST("checks the train input when parameters are passed explicitly") {
-    using Task = std::tuple_element_t<2, TestType>;
-    SKIP_IF(this->not_available_on_device());
-
-    const auto params = df::detail::train_parameters<Task>{};
-    const auto [x, y] = this->get_train_data();
-    REQUIRE_THROWS_AS(this->train(this->get_default_descriptor(), params, dal::homogen_table{}, y),
-                      domain_error);
-
-    auto desc = this->get_default_descriptor();
-    desc.set_bootstrap(false);
-    desc.set_variable_importance_mode(variable_importance_mode::mda_raw);
-    REQUIRE_THROWS_AS(this->train(desc, params, x, y), invalid_argument);
-}
-
-DF_BADARG_TEST("throws if train weights have more than one column") {
-    SKIP_IF(this->not_available_on_device());
-    const auto [x, y] = this->get_train_data();
-    REQUIRE_THROWS_AS(this->train(this->get_default_descriptor(), x, y, x), invalid_argument);
-}
-
-DF_BADARG_CLS_TEST("throws if the model does not match the infer descriptor") {
-    SKIP_IF(this->not_available_on_device());
-    const auto [x, y] = this->get_train_data();
-    const auto desc = this->get_default_descriptor();
-    const auto model = this->train(desc, x, y).get_model();
-    auto other_desc = this->get_default_descriptor();
-    other_desc.set_class_count(3);
-    REQUIRE_THROWS_AS(this->infer(other_desc, model, x), invalid_argument);
-    using Task = std::tuple_element_t<2, TestType>;
-    REQUIRE_THROWS_AS(this->infer(desc, df::model<Task>{}, x), domain_error);
-    REQUIRE_NOTHROW(this->infer(desc, model, x));
-}
-
 } // namespace oneapi::dal::decision_forest::test

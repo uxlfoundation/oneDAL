@@ -163,23 +163,12 @@ MSG(archive_is_in_invalid_state,
 MSG(accuracy_threshold_lt_zero, "Accuracy threshold is lower than zero")
 MSG(class_count_leq_one, "Class count is lower than or equal to one")
 MSG(conv_tol_lt_zero, "Convergence tolerance is less than zero")
-MSG(input_data_cc_neq_partial_result_cc,
-    "Input data column count is not equal to the column count the partial result was computed for")
 MSG(input_data_is_empty, "Input data is empty")
-MSG(input_model_class_count_neq_desc_class_count,
-    "Input model class count is not equal to class count provided in descriptor")
-MSG(input_model_coeffs_cc_neq_input_data_cc,
-    "Input model coefficient column count is not equal to input data column count plus one")
-MSG(input_model_coeffs_rc_neq_one, "Input model coefficient row count is not equal to one")
-MSG(input_model_data_cc_neq_input_data_cc,
-    "Input model training data column count is not equal to input data column count")
 MSG(input_data_rc_neq_input_responses_rc,
     "Input data row count is not equal to input responses row count")
 MSG(input_data_rc_neq_input_weights_rc,
     "Input data row count is not equal to input weights row count")
 MSG(input_responses_are_empty, "Responses are empty")
-MSG(input_responses_cc_neq_partial_result_cc,
-    "Input responses column count is not equal to the column count the partial result was computed for")
 MSG(input_responses_contain_only_one_unique_value_expect_two,
     "Input responses contain only one unique value, two unique values are expected")
 MSG(input_responses_contain_wrong_unique_values_count_expect_two,
@@ -189,8 +178,6 @@ MSG(input_responses_table_has_wrong_cc_expect_one,
 MSG(iteration_count_lt_zero, "Iteration count is lower than zero")
 MSG(max_iteration_count_leq_zero, "Max iteration count lower than or equal to zero")
 MSG(max_iteration_count_lt_zero, "Max iteration count lower than zero")
-MSG(partial_result_is_empty, "Partial result is empty")
-MSG(partial_result_is_inconsistent, "Partial result tables are missing or have inconsistent sizes")
 
 /* K-Means */
 MSG(cluster_count_leq_zero, "Cluster count is lower than or equal to zero")
@@ -295,19 +282,12 @@ MSG(target_graph_is_smaller_than_pattern_graph, "Target graph is smaller than pa
 MSG(component_count_lt_zero, "Component count is lower than zero")
 MSG(input_data_cc_lt_desc_component_count,
     "Input data column count is lower than component count provided in descriptor")
-MSG(input_data_is_not_square, "Input data is not a square matrix")
-MSG(input_model_eigenvalues_cc_lt_desc_component_count,
-    "Input model eigenvalues column count is lower than component count")
 MSG(input_model_eigenvectors_cc_neq_input_data_cc,
     "Input model eigenvectors column count is not equal to input data column count")
 MSG(input_model_eigenvectors_rc_neq_desc_component_count,
     "Eigenvectors' row count in input model is not equal to component count provided in descriptor")
 MSG(input_model_eigenvectors_rc_neq_input_data_cc,
     "Eigenvectors' row count in input model is not equal to input data column count")
-MSG(input_model_means_cc_neq_input_data_cc,
-    "Input model means column count is not equal to input data column count")
-MSG(input_model_variances_cc_neq_input_data_cc,
-    "Input model variances column count is not equal to input data column count")
 MSG(pca_svd_based_method_is_not_implemented_for_gpu,
     "PCA SVD-based method is not implemented for GPU")
 

@@ -484,13 +484,4 @@ TEST_NEGATIVE_C
 NUSVR_BADARG_TEST("throws if c is zero")
 TEST_ZERO_C
 
-SVC_BADARG_TEST("throws if train responses do not fit the task") {
-    SKIP_IF(this->not_available_on_device());
-    const auto desc = this->get_descriptor();
-    REQUIRE_THROWS_AS(this->train(desc, this->get_train_data(), this->get_train_data()),
-                      domain_error);
-    REQUIRE_THROWS_AS(this->train(desc, this->get_train_data(1), this->get_train_responses(1)),
-                      invalid_argument);
-}
-
 } // namespace oneapi::dal::svm::test

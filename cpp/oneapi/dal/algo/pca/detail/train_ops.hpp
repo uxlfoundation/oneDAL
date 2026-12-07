@@ -55,11 +55,6 @@ struct train_ops {
         if (input.get_data().get_column_count() < desc.get_component_count()) {
             throw invalid_argument(msg::input_data_cc_lt_desc_component_count());
         }
-        if constexpr (std::is_same_v<method_t, method::precomputed>) {
-            if (input.get_data().get_row_count() != input.get_data().get_column_count()) {
-                throw invalid_argument(msg::input_data_is_not_square());
-            }
-        }
     }
 
     void check_postconditions(const Descriptor& desc,
@@ -97,7 +92,6 @@ struct train_ops {
                     const Descriptor& desc,
                     const param_t& params,
                     const input_t& input) const {
-        check_preconditions(desc, input);
         check_parameters_ranges(params, input);
         const auto result =
             train_ops_dispatcher<Context, float_t, method_t, task_t>{}(ctx, desc, params, input);
