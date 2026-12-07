@@ -344,6 +344,7 @@ jobs:
       # DPC++ tests need a SYCL device: the OpenCL CPU runtime above provides
       # `opencl:cpu`. The pca suite is the algorithm smoke test.
       - name: Bazel DPC++ tests on SYCL CPU device
+        id: pca_dpc
         shell: cmd
         env:
           BAZEL_SH: 'C:\Program Files\Git\bin\bash.exe'
@@ -356,7 +357,7 @@ jobs:
       # These suites link many DPC++ test executables in parallel, which catches
       # races on shared link outputs (#4050).
       - name: Bazel DPC++ backend and table tests on SYCL CPU device
-        if: ${{ !cancelled() }}
+        if: ${{ success() || steps.pca_dpc.outcome == 'failure' }}
         shell: cmd
         env:
           BAZEL_SH: 'C:\Program Files\Git\bin\bash.exe'
