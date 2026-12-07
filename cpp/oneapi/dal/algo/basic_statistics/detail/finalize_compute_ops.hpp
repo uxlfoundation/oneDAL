@@ -44,7 +44,6 @@ struct finalize_compute_ops {
             throw domain_error(msg::partial_result_is_empty());
         }
         check_partial_result(input);
-        check_required_partials(desc, input);
     }
 
     void check_postconditions(const Descriptor& params,
