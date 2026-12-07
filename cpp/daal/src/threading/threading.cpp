@@ -24,7 +24,6 @@
 #include "src/threading/threading.h"
 #include "src/threading/zip_iterator.h"
 #include "services/daal_memory.h"
-#include "src/services/service_arrays.h"
 #include "src/threading/service_thread_pinner.h"
 
 #define TBB_PREVIEW_GLOBAL_CONTROL 1
@@ -33,6 +32,7 @@
 #include <algorithm> // std::min, std::sort
 #include <memory>    // std::shared_ptr
 #include <new>       // std::bad_alloc
+#include <vector>
 #include <cstddef>
 #include <stdlib.h> // malloc and free
 #include <tbb/tbb.h>
@@ -1031,9 +1031,6 @@ bool runtimeSupportsNumaArenas()
 /// enter it, so there are none with a oneTBB runtime before 2023.2 (see `threader_execute_in_numa`).
 class NumaArenas
 {
-    template <typename T>
-    using Array = daal::services::internal::TArrayScalable<T, DAAL_BASE_CPU>;
-
 public:
     // Not `services::SharedPtr`: its `DAAL_NEW_DELETE` calls `daal_calloc`/`daal_free` from onedal_core,
     // which onedal_thread.dll cannot link against on Windows because the core delay-loads it.
@@ -1067,15 +1064,20 @@ private:
         const auto nodes = tbb::info::numa_nodes();
         const size_t n   = nodes.size();
         if (n < 2) return;
-        if (!_arenas.reset(n) || !_concurrency.reset(n) || !_nodes.reset(n))
+        try
         {
-            _nodes.reset(0);
+            _arenas.resize(n);
+            _concurrency.resize(n);
+            _nodes.assign(nodes.begin(), nodes.end());
+        }
+        catch (const std::bad_alloc &)
+        {
+            _nodes.clear();
             return;
         }
         for (size_t i = 0; i < n; ++i)
         {
-            _nodes[i]       = nodes[i];
-            _concurrency[i] = tbb::info::default_concurrency(nodes[i]);
+            _concurrency[i] = tbb::info::default_concurrency(_nodes[i]);
             _totalConcurrency += _concurrency[i];
         }
     }
@@ -1085,7 +1087,7 @@ private:
     {
         for (size_t i = 0; i < _nodes.size(); ++i)
         {
-            const int share = static_cast<int>(daal::numa_arena_share(_concurrency.get(), _nodes.size(), i, nThreads));
+            const int share = static_cast<int>(daal::numa_arena_share(_concurrency.data(), _nodes.size(), i, nThreads));
             _arenas[i]      = ArenaPtr();
             if (!share) continue;
             try
@@ -1098,9 +1100,9 @@ private:
         _nThreads = nThreads;
     }
 
-    Array<tbb::numa_node_id> _nodes;
-    Array<int> _concurrency;
-    Array<ArenaPtr> _arenas;
+    std::vector<tbb::numa_node_id> _nodes;
+    std::vector<int> _concurrency;
+    std::vector<ArenaPtr> _arenas;
     size_t _totalConcurrency;
     size_t _nThreads;
     tbb::spin_mutex _mutex;
