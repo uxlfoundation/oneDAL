@@ -35,9 +35,6 @@ image:
   env: {EVAL_BAZEL_OUTPUT_BASE: "{run_dir}/ob"}
   network: none
 
-# No entry points: every task grades with a dokimi built-in (dokimi:command, dokimi:mutation, dokimi:review_*).
-# dokimi needs the key present to run tasks; entry_points.grade is required only for a repository's own grader.
-entry_points: {}
 tasks: dev/agent_evals/tasks
 explore_tasks: null
 build_systems: [bazel, make, cmake]

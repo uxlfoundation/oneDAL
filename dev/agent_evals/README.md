@@ -55,7 +55,7 @@ Install dokimi at the commit CI pins (`dokimi-ref` in `.github/workflows/agent-e
 full-history clone of oneDAL (mined tasks read their fix commits from it):
 
 ```sh
-DOKIMI_SHA=69264e10e89e1ea6b33057fb31f3675f5a48a763
+DOKIMI_SHA=ead65f9f03ef7f982f86b5d3c6db479fb567a1f3
 python3 -m venv ~/dokimi && ~/dokimi/bin/pip install --require-hashes \
   -r https://raw.githubusercontent.com/intel/dokimi/$DOKIMI_SHA/dokimi/requirements.lock.txt &&
   ~/dokimi/bin/pip install --no-deps "dokimi @ git+https://github.com/intel/dokimi@$DOKIMI_SHA#subdirectory=dokimi"

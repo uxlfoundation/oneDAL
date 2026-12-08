@@ -110,9 +110,9 @@ jobs:
       contents: read
     # intel/dokimi main; keep the two SHAs equal, and update them together with any change the new version needs in
     # repo-eval.yaml or the tasks
-    uses: intel/dokimi/.github/workflows/repo-eval.yml@69264e10e89e1ea6b33057fb31f3675f5a48a763
+    uses: intel/dokimi/.github/workflows/repo-eval.yml@ead65f9f03ef7f982f86b5d3c6db479fb567a1f3
     with:
-      dokimi-ref: 69264e10e89e1ea6b33057fb31f3675f5a48a763
+      dokimi-ref: ead65f9f03ef7f982f86b5d3c6db479fb567a1f3
       manifest: dev/agent_evals/repo-eval.yaml
       tasks: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.tasks || 'all') || 'changed' }}
       # retired tasks are left out of `all` and of the smoke set; a task named by hand on workflow_dispatch is skipped too
