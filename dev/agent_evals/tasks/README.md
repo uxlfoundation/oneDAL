@@ -52,9 +52,9 @@ The key format is in [`../README.md`](../README.md#tasks). This page explains th
 | `build_release_host` | build the CPU release package with Bazel, report the path of `libonedal_core` | `bazel build //:release --release_dpc=false` must produce `libonedal_core.so` in the release layout, and the reply must name it | tests whether the agent knows the release target and layout, not just `bazel build //...` |
 | `build_make_gnu` | build the DAAL CPU libraries with **make** (oneMKL/oneTBB preinstalled under `/opt/onedal-make-deps`) | `libonedal_core.so` under `__release_lnx_gnu`, and the run is rejected if Bazel was used | the make build is the older, less documented path; agents tend to fall back to Bazel, which is what the task forbids |
 
-### fix (15) and feature (3): change the library so that a hidden test passes
+### fix (11) and feature (1): change the library so that a hidden test passes
 
-Fourteen are **mined**: a merged upstream PR fixed the bug or added the feature, the task starts at its parent commit
+Eleven are **mined**: a merged upstream PR fixed the bug or added the feature, the task starts at its parent commit
 (`base` = `<fix>^`), and the PR's own test is the hidden test. These are real oneDAL problems with a maintainer's
 solution as the reference.
 
@@ -62,33 +62,26 @@ solution as the reference.
 |---|---|---|
 | `fix_kmeans_empty_reloc` | #3742 (after cutoff) | relocate empty K-Means clusters the way scikit-learn does (dense and CSR) |
 | `fix_kmeans_csr_obj` | #3681 (after cutoff) | correct the objective function value of sparse (CSR) K-Means |
-| `fix_df_fraction_gt1` | #3720 (after cutoff) | allow `observations_per_tree_fraction` above 1.0 in decision forest |
 | `fix_df_bestfirst` | #3772 (after cutoff) | use the right child impurity for best-first leaf order (`max_leaf_nodes`) |
 | `fix_df_extratrees_reg` | #3649 (2026-06, at the cutoff) | fix the random splitter of decision forest regression (ExtraTrees) |
 | `fix_pca_online_signflip` | #2705 (2024) | apply the deterministic sign flip in online CPU PCA |
 | `fix_table_csr_accessor` | #2421 (2023) | make `csr_accessor::pull` return consistent blocks across zero/one-based indexing |
 | `fix_table_csr_zero_based` | #3347 (2025) | fix the crash on zero-based `csr_table` input in K-Means and BasicStatistics |
 | `feat_cosine_self` | #3712 (after cutoff) | let `cosine_distance` compute self-distances from a single table |
-| `feat_csr_original_accessors_v2` | #3775 (2026-09-03) | add the helpers that read the original data of a `csr_table` without a copy, with their mutability contract; the hidden test is the `csr_utils` white-box test |
 | `fix_low_order_moments_online_nan` | #3875 (2026-10-13) | keep the online dispersion finite for one-row blocks of low-order moments (dense and CSR) |
 | `fix_df_constant_feature_order_v2` | #3856 (2026-10-07) | keep the best split's sample order when constant features are skipped, so classifier probabilities stay valid |
 | `fix_df_oob_r2` | #3910 (2026-11-17) | define the decision forest regression OOB R2 for constant responses and for rows without OOB predictions, as scikit-learn does |
-| `fix_kmeans_init_best_trial_v2` | #3859 (2026-10-15) | score the previous best k-means++ trial with its own candidate, in dense and CSR; the hidden test is a white-box test of the block helper |
 
 The prompts are written as bug reports or feature requests (what a user would file), not as hints about the fix.
 Dates are the merge dates of the upstream PR. Relative to the June 2026 knowledge cutoff of the models under test,
-the five new mined tasks are all after it (2026-09-03 to 2026-11-17). Of the nine earlier mined tasks, five are after
+the three new mined tasks are all after it (2026-10-07 to 2026-11-17). Of the eight earlier mined tasks, four are after
 the cutoff, one is at it, and three are before it (contamination note of the #3818 refresh). Results can be split by
 these dates.
 
-Four are **constructed**. They cover what mined fixes do not: one-character bugs, CPU-dispatch code, and changes
-that cross the oneAPI → DAAL layers.
+One is **constructed**. It covers what mined fixes do not: a concurrency bug in DAAL threading code.
 
 | task | how it is built | why |
 |---|---|---|
-| `fix_avx2_dispatch` | `setup.patch` breaks the AVX2 specialisation of `popcnt64` in subgraph isomorphism (counts 32 bits, not 64); the hidden test is built with `--cpu=all` | the bug only exists in one ISA branch, so the agent has to understand oneDAL's CPU dispatch to find it |
-| `fix_finiteness_mut` | `setup.patch` flips one `&&` to `\|\|` in the DAAL double-precision finiteness check | a minimal, local bug in DAAL code; `root_cause_fixed` also checks that the agent fixed that line, not a symptom elsewhere |
-| `feat_xparam_cov_bias` | `setup.patch` removes the covariance `bias` option from the oneAPI interface, the DAAL parameter and the kernel; the hidden tests are the original covariance tests | a feature that must be threaded through both layers, the most common shape of real oneDAL changes |
 | `fix_cel_thread_race` | the bug was reported as #3820 and was fixed upstream later by #3912 (2026-10-30); the task starts at the pre-fix base. The reference (`oracle.patch`: per-block buffers instead of thread-local ones) and the hidden threading test are written for the task. Upstream instead wraps the MKL `vExp`/`vLog` calls in `threader_isolate`; both pass the hidden test, and wrapping only `vExp` fails it | a concurrency bug in DAAL threading code, which no mined task covers |
 
 ## Tiers
@@ -102,7 +95,7 @@ Each task has a `tier` in its `task.json`; a missing key means `scored`. dokimi 
 | `smoke` | `build_kmeans_host`, `build_release_host`, `fix_kmeans_csr_obj` | environment floor: failing these means a broken setup, not a weak result |
 | `scored` (default) | everything not listed elsewhere, including the new mined tasks | the headline comparison between arms |
 | `hard` | `fix_cel_thread_race`, `fix_df_extratrees_reg`, `test_add_minkowski` | ceiling probe for stronger models, reported apart from the headline |
-| `retired` | `fix_avx2_dispatch`, `fix_finiteness_mut`, `fix_df_fraction_gt1`, `feat_xparam_cov_bias`, `review_replay_pr3718`, `fix_kmeans_init_best_trial_v2`, `feat_csr_original_accessors_v2` | left out of CI's `tasks: all` self-check and of the headline you report (`dokimi repo run` still takes them): too easy (6/6 in both arms in the first pilot; the two `_v2` tasks passed every run even with the hints dropped), or, for `review_replay_pr3718`, gold made mostly of CI and convention threads. Check one by hand with `dokimi repo tasks check --task <id>` |
+| `retired` | none now | left out of CI's `tasks: all` self-check and of the headline you report (`dokimi repo run` still takes them). A task moves here when its pilot is too easy to compare (6/6 in both arms), or when its gold is mostly CI and convention threads. Check one by hand with `dokimi repo tasks check --task <id>` |
 
 `.github/workflows/agent-evals.yml` reads the tiers with jq: its `plan` job passes the retired tasks as `exclude-tasks`
 and the smoke set as `smoke-tasks`. The smoke set is every `smoke`-tier task plus one task
@@ -124,7 +117,7 @@ task unsupported instead of a false pass (`repo run` runs no agent there; `repo 
 "The test passes" says nothing about a test, so the grader asks whether it would have caught real mistakes. Library
 sources are restored from `base` before the tests run, so tests cannot pass by changing the code under test.
 
-### review (9): find what a maintainer would find
+### review (8): find what a maintainer would find
 
 The agent reviews the HEAD commit (`review_patch`) and returns findings as JSON (file, line, severity, rule,
 message). dokimi grades them with its built-in review graders: `dokimi:review_seeds` for the
@@ -136,7 +129,7 @@ for the replays (`gold.json`).
 | `review_seeded_fc` | a finiteness-checker change with 8 planted problems: 5 against the coding guidelines (header guard, missing licence, raw `new`, exception in DAAL, ...), 1 maintainer convention, 2 plain bugs (`cout`, off-by-one) | recall of the planted problems, plus any of 5 **decoys** flagged |
 | `review_guidance_decoys` | a covariance change with 6 planted problems and 6 decoys: code that breaks the literal text of the guidance but is normal DAAL practice (`PRAGMA_OMP_SIMD`, `TArray`, leading-underscore members, ...) | recall, and whether the guidance makes the agent flag the decoys |
 | `review_clean_control` | PR #3775 as merged: approved by a maintainer, with no problem left | pass only if the agent reports no blocker/major finding; this measures false alarms |
-| `review_replay_pr3580`, `_pr3659`, `_pr3665`, `_pr3674`, `_pr3718`, `_pr3773` | real oneDAL PRs at the commit that was reviewed | recall against the threads human reviewers actually opened (`gold.json`, 4–13 threads each), matched by file and line within 5 lines |
+| `review_replay_pr3580`, `_pr3659`, `_pr3665`, `_pr3674`, `_pr3773` | real oneDAL PRs at the commit that was reviewed | recall against the threads human reviewers actually opened (`gold.json`, 4–13 threads each), matched by file and line within 5 lines |
 
 Planted problems give a known answer. Replays give the real distribution of what maintainers comment on, but
 humans also miss things and comment on non-defects, so replay recall is a **score** (`score: recall`), not
@@ -148,7 +141,7 @@ literal.
 These numbers are from one small run and are not significant; they show which tasks discriminate.
 
 - **Too easy for comparisons** (6/6 in both arms): `build_kmeans_host`, `build_release_host`,
-  `feat_xparam_cov_bias`, `fix_avx2_dispatch`, `fix_df_fraction_gt1`, `fix_finiteness_mut`, `fix_kmeans_csr_obj`.
+  `fix_kmeans_csr_obj`.
   They stay as a floor and to catch regressions in the environment, and they can separate weaker models.
 - **Where arms and models differ:** `build_make_gnu` (3/6), `fix_df_bestfirst` (3/6), `fix_kmeans_empty_reloc`
   (4/6), `fix_table_csr_zero_based` (2/6), `feat_cosine_self` (5/6), and every review task.
@@ -168,6 +161,6 @@ These numbers are from one small run and are not significant; they show which ta
 5. Run `dokimi eval check --schema-only` and `dokimi eval check --task <task>` ([README](../README.md)) until the
    untouched tree fails and the reference passes. The tier is checked by CI's `plan` job only. CI runs the same check for changed tasks, except retired ones.
 
-The five tasks added with the #3818 refresh (`feat_csr_original_accessors_v2`, `fix_low_order_moments_online_nan`,
-`fix_df_constant_feature_order_v2`, `fix_df_oob_r2`, `fix_kmeans_init_best_trial_v2`) have a passing self-check but no
+The three tasks added with the #3818 refresh (`fix_low_order_moments_online_nan`,
+`fix_df_constant_feature_order_v2`, `fix_df_oob_r2`) have a passing self-check but no
 agent pilot yet; their arm results are not in the pilot numbers above.

@@ -63,7 +63,7 @@ export PATH=~/dokimi/bin:$PATH
 M=dev/agent_evals/repo-eval.yaml
 dokimi eval check .@HEAD --manifest $M --schema-only           # task.json shape, bases resolve, patches exist; no build
 dokimi repo scan .@HEAD --manifest $M                          # T0
-dokimi eval check .@HEAD --manifest $M --task fix_finiteness_mut --warm   # self-check in the eval image
+dokimi eval check .@HEAD --manifest $M --task build_kmeans_host --warm   # self-check in the eval image
 ```
 
 `eval check` needs docker; `--task` is repeatable and without it every task is checked. Its work directory is

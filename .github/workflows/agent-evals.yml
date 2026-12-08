@@ -55,6 +55,7 @@ jobs:
       contents: read
     outputs:
       retired: ${{ steps.sets.outputs.retired }}
+      exclude: ${{ steps.sets.outputs.exclude }}
       smoke: ${{ steps.sets.outputs.smoke }}
     steps:
       # Full history: the Bazel check below reads each task base's .bazelversion.
@@ -93,7 +94,10 @@ jobs:
               + [$open[] as $g | [$rows[] | select(.grader == $g and .tier != "retired")]
                   | sort_by(({"smoke": 0, "scored": 1, "hard": 2}[.tier]), .id) | .[0].id]
             | unique | join(" ")' "$rows")
+          # exclude-tasks: the retired tasks plus fix_cel_thread_race (intel/dokimi#1695); no leading space when retired is empty
+          exclude=$(printf '%s\n' $retired fix_cel_thread_race | sort -u | paste -sd' ' -)
           echo "retired=$retired" >> "$GITHUB_OUTPUT"
+          echo "exclude=$exclude" >> "$GITHUB_OUTPUT"
           echo "smoke=$smoke" >> "$GITHUB_OUTPUT"
           echo "retired (not in tasks: all): $retired" >> "$GITHUB_STEP_SUMMARY"
           echo "smoke (set for a harness change): $smoke" >> "$GITHUB_STEP_SUMMARY"
@@ -112,7 +116,7 @@ jobs:
       manifest: dev/agent_evals/repo-eval.yaml
       tasks: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.tasks || 'all') || 'changed' }}
       # retired tasks are left out of `all` and of the smoke set; a task named by hand on workflow_dispatch is skipped too
-      exclude-tasks: ${{ needs.plan.outputs.retired }} fix_cel_thread_race
+      exclude-tasks: ${{ needs.plan.outputs.exclude }}
       smoke-tasks: ${{ needs.plan.outputs.smoke }}
       # fix_cel_thread_race (excluded above) needs 4+ Intel CPUs (task.json `host`): checked locally with
       # `dokimi eval check` on an Intel host, a one-task job of an unsupported task fails (intel/dokimi#1695).
