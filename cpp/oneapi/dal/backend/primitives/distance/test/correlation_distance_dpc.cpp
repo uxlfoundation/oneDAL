@@ -117,6 +117,10 @@ public:
         // Designate queue, invoke computation of correlation distance, and validate results
         correlation_distance<Float> distance(this->get_queue());
         auto distance_event = distance(input1, input2, output, { output_event });
+        // The overload frees its own scratch on return, so its event must already be complete.
+        const auto status =
+            distance_event.template get_info<sycl::info::event::command_execution_status>();
+        REQUIRE(status == sycl::info::event_command_status::complete);
         distance_event.wait_and_throw();
         groundtruth_check(output);
     }
