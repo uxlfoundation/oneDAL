@@ -110,7 +110,7 @@ public:
             const float_t alpha = 2;
             const float_t beta = 3;
 
-            gemv(this->get_queue(), at.t(), x, y_ones, alpha, beta, { a_e, x_e, y_ones_e })
+            gemv(this->get_queue(), at.t(), x, y_ones, alpha, beta, { at_e, x_e, y_ones_e })
                 .wait_and_throw();
             check_value_vector(y_ones, m_, n_ * alpha + beta);
         }
