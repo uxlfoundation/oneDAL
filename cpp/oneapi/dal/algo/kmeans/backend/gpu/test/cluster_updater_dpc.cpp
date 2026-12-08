@@ -14,7 +14,10 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <array>
+#include <chrono>
 #include <random>
+#include <thread>
 
 #include "oneapi/dal/table/homogen.hpp"
 #include "oneapi/dal/table/row_accessor.hpp"
@@ -283,6 +286,56 @@ public:
             .wait_and_throw();
 
         check_assignments(data, centroids, responses, closest_distances, tol);
+    }
+
+    void run_assignments_with_delayed_squares() {
+        auto& q = this->get_queue();
+        constexpr std::int64_t row_count = 10;
+        constexpr std::int64_t cluster_count = 3;
+        const float_t data_host[row_count] = { -10, -9.5, -9, -8.5, -8, -1, 1, 9, 9.5, 10 };
+        const std::array<float_t, cluster_count> centroids_host = { -4.5, 10, 9.5 };
+        const auto data = pr::ndarray<float_t, 2>::wrap(data_host, { row_count, 1 }).to_device(q);
+        const auto centroids =
+            pr::ndarray<float_t, 2>::wrap(centroids_host.data(), { cluster_count, 1 }).to_device(q);
+
+        auto responses =
+            pr::ndarray<std::int32_t, 2>::empty(q, { row_count, 1 }, sycl::usm::alloc::device);
+        auto closest_distances =
+            pr::ndarray<float_t, 2>::empty(q, { row_count, 1 }, sycl::usm::alloc::device);
+        auto distances = pr::ndarray<float_t, 2>::empty(q,
+                                                        { row_count, cluster_count },
+                                                        sycl::usm::alloc::device);
+        auto data_squares = pr::ndarray<float_t, 1>::empty(q, row_count);
+        kernels_fp<float_t>::compute_squares(q, data, data_squares).wait_and_throw();
+
+        // With the stale squares the point at 1 goes to the centroid at 10.
+        auto centroid_squares = pr::ndarray<float_t, 1>::empty(q, cluster_count);
+        float_t* squares_ptr = centroid_squares.get_mutable_data();
+        for (std::int64_t i = 0; i < cluster_count; i++) {
+            squares_ptr[i] = float_t(100);
+        }
+        auto squares_event = q.submit([&](sycl::handler& cgh) {
+            cgh.host_task([=]() {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                for (std::int64_t i = 0; i < cluster_count; i++) {
+                    squares_ptr[i] = centroids_host[i] * centroids_host[i];
+                }
+            });
+        });
+
+        kernels_fp<float_t>::assign_clusters(q,
+                                             data,
+                                             centroids,
+                                             data_squares,
+                                             centroid_squares,
+                                             row_count,
+                                             responses,
+                                             distances,
+                                             closest_distances,
+                                             { squares_event })
+            .wait_and_throw();
+
+        check_assignments(data, centroids, responses, closest_distances, float_t(1.0e-5));
     }
 
     void check_assignments(const pr::ndarray<float_t, 2>& data,
@@ -554,6 +607,15 @@ TEMPLATE_LIST_TEST_M(cluster_updater_test, "cluster assignment", "[assignments]"
         this->template make_uniform<2>({ row_count, column_count }, -0.9, 1.7);
 
     this->run_assignments(data, centroids, block_rows);
+}
+
+TEMPLATE_LIST_TEST_M(cluster_updater_test,
+                     "cluster assignment waits for its dependencies",
+                     "[assignments]",
+                     kmeans_types) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->get_policy().is_cpu());
+    this->run_assignments_with_delayed_squares();
 }
 
 } // namespace oneapi::dal::kmeans::backend::test
