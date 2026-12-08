@@ -88,5 +88,6 @@ dal_test_suite(
         ":backend_tests",
         ":interface_tests",
         ":online_spmd_tests",
+        "@onedal//cpp/oneapi/dal/algo/pca/backend/gpu:tests",
     ],
 )
