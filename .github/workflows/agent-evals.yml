@@ -15,7 +15,7 @@
 #===============================================================================
 
 # No-LLM checks: dokimi's reusable repo-eval workflow, pinned by SHA. No model call, no token.
-# Runs on eval-path PRs, weekly (schedule) and on demand (workflow_dispatch).
+# Runs on eval-path PRs, monthly (schedule) and on demand (workflow_dispatch).
 name: Agent evals
 
 on:
@@ -29,7 +29,7 @@ on:
       - 'CONTRIBUTING.md'
       - '.github/workflows/agent-evals.yml'
   schedule:
-    - cron: '0 3 * * 0'
+    - cron: '0 3 1 * *'
   workflow_dispatch:
     inputs:
       tasks:
@@ -97,12 +97,13 @@ jobs:
                   | sort_by(({"smoke": 0, "scored": 1, "hard": 2}[.tier]), .id) | .[0].id]
             | unique | join(" ")' "$rows")
           # exclude-tasks: the retired tasks plus fix_cel_thread_race (intel/dokimi#1695); no leading space when retired is empty
-          # on a pull request also the dokimi:mutation tasks (about an hour each): the weekly and manual runs check them
-          mutation=""
+          # on a pull request also build_make_gnu (48 min, Make) and the dokimi:mutation tasks (about an hour each): the monthly and manual runs check them
+          pr_skip="build_make_gnu"
+          pr_only=""
           if [ "$EVENT" = pull_request ]; then
-            mutation=$(jq -r '[.[] | select(.grader == "dokimi:mutation") | .id] | join(" ")' "$rows")
+            pr_only="$pr_skip $(jq -r '[.[] | select(.grader == "dokimi:mutation") | .id] | join(" ")' "$rows")"
           fi
-          exclude=$(printf '%s\n' $retired fix_cel_thread_race $mutation | sort -u | paste -sd' ' -)
+          exclude=$(printf '%s\n' $retired fix_cel_thread_race $pr_only | sort -u | paste -sd' ' -)
           echo "retired=$retired" >> "$GITHUB_OUTPUT"
           echo "exclude=$exclude" >> "$GITHUB_OUTPUT"
           echo "smoke=$smoke" >> "$GITHUB_OUTPUT"
@@ -129,6 +130,8 @@ jobs:
       # fix_cel_thread_race (excluded above) needs 4+ Intel CPUs (task.json `host`): checked locally with
       # `dokimi eval check` on an Intel host, a one-task job of an unsupported task fails (intel/dokimi#1695).
       allow-unsupported: true
+      # a failed guidance claim fails the job; unresolved claims stay report only
+      scan-fail-on: fail
       # the caches start empty on a hosted runner: null and oracle run with network
       warm: true
       runs-on: ubuntu-24.04

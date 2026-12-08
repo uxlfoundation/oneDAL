@@ -92,13 +92,13 @@ Each task has a `tier` in its `task.json`; a missing key means `scored`. dokimi 
 
 | tier | tasks | meaning |
 |---|---|---|
-| `smoke` | `build_kmeans_host`, `build_release_host`, `fix_kmeans_csr_obj` | environment floor: failing these means a broken setup, not a weak result |
+| `smoke` | `build_kmeans_host`, `fix_kmeans_csr_obj` | environment floor: failing these means a broken setup, not a weak result. `build_release_host` is `scored` (its Bazel release build takes 28 min) |
 | `scored` (default) | everything not listed elsewhere, including the new mined tasks | the headline comparison between arms |
 | `hard` | `fix_cel_thread_race`, `fix_df_extratrees_reg`, `test_add_minkowski` | ceiling probe for stronger models, reported apart from the headline |
 | `retired` | none now | left out of CI's `tasks: all` self-check and of the headline you report (`dokimi repo run` still takes them). A task moves here when its pilot is too easy to compare (6/6 in both arms), or when its gold is mostly CI and convention threads. Check one by hand with `dokimi repo tasks check --task <id>` |
 
-`.github/workflows/agent-evals.yml` reads the tiers with jq: its `plan` job passes the retired tasks as `exclude-tasks`
-and the smoke set as `smoke-tasks`. The smoke set is every `smoke`-tier task plus one task
+`.github/workflows/agent-evals.yml` reads the tiers with jq: its `plan` job passes the retired tasks, `fix_cel_thread_race` and the
+pull-request skips (`build_make_gnu`, the mutation tasks) as `exclude-tasks`, and the smoke set as `smoke-tasks`. The smoke set is every `smoke`-tier task plus one task
 for each grader no smoke task covers (the best non-retired task of that grader). `dokimi repo run` (agent scores)
 still takes every task directory, so the tiers only shape the CI self-check and the headline you choose to report.
 

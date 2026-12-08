@@ -77,11 +77,14 @@ dokimi eval check .@HEAD --manifest $M --task build_kmeans_host --warm   # self-
   step that checks every task's `tier` and derives the retired and smoke sets from `task.json` (see
   [`tasks/README.md`](tasks/README.md#tiers));
 - on every pull request that touches this directory or the agent guidance (`AGENTS.md`, `.github/instructions`,
-  `CONTRIBUTING.md`): `dokimi eval check --schema-only` (a gate) and `dokimi repo scan` (report only, as a job summary
-  and an artifact);
-- `dokimi eval check` in the eval image, one job per task: on a pull request for the tasks it changes, except the
-  `dokimi:mutation` tasks (about an hour each); weekly, and on demand (`workflow_dispatch`), for every task.
-  `fix_cel_thread_race` needs 4+ Intel CPUs (task.json `host`), which hosted runners lack, so CI skips it; check it
+  `CONTRIBUTING.md`): `dokimi eval check --schema-only` and `dokimi repo scan` are gates. A failed guidance claim
+  fails the scan (`scan-fail-on: fail`); unresolved claims stay report only, in the job summary and an artifact;
+- `dokimi eval check` in the eval image, one job per task. On a pull request: the tasks it changes, plus the smoke set
+  when it changes the harness (the workflow, the manifest, or a file under `dev/agent_evals/` outside `tasks/`).
+  A guidance-only change runs no task job. Not on a pull request: `build_make_gnu` (48 min, Make) and the
+  `dokimi:mutation` tasks (about an hour each); the monthly and manual runs check them. The monthly run
+  (`cron: '0 3 1 * *'`, the 1st of each month, 03:00 UTC) and `workflow_dispatch` check every task except
+  `fix_cel_thread_race`, which needs 4+ Intel CPUs (task.json `host`) that hosted runners lack, so CI skips it; check it
   locally with `dokimi eval check` (intel/dokimi#1695).
 
 The checks are dokimi's reusable `repo-eval.yml` workflow, pinned by commit SHA (the `uses:` ref and `dokimi-ref`).
