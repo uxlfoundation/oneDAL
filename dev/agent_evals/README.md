@@ -79,9 +79,10 @@ dokimi eval check .@HEAD --manifest $M --task build_kmeans_host --warm   # self-
 - on every pull request that touches this directory or the agent guidance (`AGENTS.md`, `.github/instructions`,
   `CONTRIBUTING.md`): `dokimi eval check --schema-only` (a gate) and `dokimi repo scan` (report only, as a job summary
   and an artifact);
-- `dokimi eval check` in the eval image, one job per task: on a pull request for the tasks it changes; weekly, and on
-  demand (`workflow_dispatch`), for every task. `fix_cel_thread_race` declares the host it needs (task.json `host`, 4+ Intel CPUs); on a runner that
-  misses it the job reports the task unsupported, with the reason, and passes (`allow-unsupported`).
+- `dokimi eval check` in the eval image, one job per task: on a pull request for the tasks it changes, except the
+  `dokimi:mutation` tasks (about an hour each); weekly, and on demand (`workflow_dispatch`), for every task.
+  `fix_cel_thread_race` needs 4+ Intel CPUs (task.json `host`), which hosted runners lack, so CI skips it; check it
+  locally with `dokimi eval check` (intel/dokimi#1695).
 
 The checks are dokimi's reusable `repo-eval.yml` workflow, pinned by commit SHA (the `uses:` ref and `dokimi-ref`).
 Agent runs stay manual: they cost tokens and depend on the agent being measured. Rerun them after a large change to

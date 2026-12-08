@@ -65,6 +65,8 @@ jobs:
           fetch-depth: 0
       - name: Task sets and bazel versions
         id: sets
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           # the Bazel versions the task bases pin must equal task-bazel-versions.txt (the eval image pre-fetches it)
@@ -95,12 +97,18 @@ jobs:
                   | sort_by(({"smoke": 0, "scored": 1, "hard": 2}[.tier]), .id) | .[0].id]
             | unique | join(" ")' "$rows")
           # exclude-tasks: the retired tasks plus fix_cel_thread_race (intel/dokimi#1695); no leading space when retired is empty
-          exclude=$(printf '%s\n' $retired fix_cel_thread_race | sort -u | paste -sd' ' -)
+          # on a pull request also the dokimi:mutation tasks (about an hour each): the weekly and manual runs check them
+          mutation=""
+          if [ "$EVENT" = pull_request ]; then
+            mutation=$(jq -r '[.[] | select(.grader == "dokimi:mutation") | .id] | join(" ")' "$rows")
+          fi
+          exclude=$(printf '%s\n' $retired fix_cel_thread_race $mutation | sort -u | paste -sd' ' -)
           echo "retired=$retired" >> "$GITHUB_OUTPUT"
           echo "exclude=$exclude" >> "$GITHUB_OUTPUT"
           echo "smoke=$smoke" >> "$GITHUB_OUTPUT"
           echo "retired (not in tasks: all): $retired" >> "$GITHUB_STEP_SUMMARY"
           echo "smoke (set for a harness change): $smoke" >> "$GITHUB_STEP_SUMMARY"
+          echo "excluded: $exclude" >> "$GITHUB_STEP_SUMMARY"
 
   repo-eval:
     name: dokimi
