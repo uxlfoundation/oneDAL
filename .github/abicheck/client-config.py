@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("profile", choices=("castxml-gcc", "native-clang"))
+parser.add_argument("profile", choices=("native-gcc", "native-clang", "castxml-clang"))
 args = parser.parse_args()
 config = yaml.safe_load(Path(__file__).with_name(".abicheck.yml").read_text())
 for library in config["release"]["libraries"].values():

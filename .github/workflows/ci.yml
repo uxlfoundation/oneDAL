@@ -292,7 +292,7 @@ jobs:
       contents: read
     env:
       ABICHECK_BASELINE_TAG: 2026.0.0
-      RELEASE_BASELINE: abicheck-baseline-linux-x86_64-icx-avx2-gen4.zip
+      RELEASE_BASELINE: abicheck-baseline-linux-x86_64-icx-avx2-gen6.zip
       ALLOW_BREAKS: ${{ contains(github.event.pull_request.labels.*.name, 'API/ABI breaking change') }}
     steps:
       - name: Checkout oneDAL
@@ -367,19 +367,25 @@ jobs:
           compiler_bin="/opt/intel/oneapi/compiler/${version:?missing DPC++ version}/bin"
           "$compiler_bin/icpx" --version
           echo "$compiler_bin" >> "$GITHUB_PATH"
-      - name: Capture the main SDK with the default Clang and SYCL profiles
-        if: matrix.reference == 'main'
+      - name: Prepare the header frontend
         env:
           MAIN_SHA: ${{ steps.base.outputs.sha }}
         run: |
           python3 -m venv "$RUNNER_TEMP/abi-capture"
-          "$RUNNER_TEMP/abi-capture/bin/pip" install 'abicheck @ https://github.com/abicheck/abicheck/archive/6796bd68f15032d49a365af8913c26fb69cf1884.tar.gz'
-          "$RUNNER_TEMP/abi-capture/bin/abicheck" dump __release_lnx_main/daal/latest \
-            --config .github/abicheck/.abicheck.yml --depth headers \
+          "$RUNNER_TEMP/abi-capture/bin/pip" install 'abicheck @ https://github.com/abicheck/abicheck/archive/5225749d6f8e03c88a9b8712f754690b37b46d66.tar.gz'
+          if [[ "${{ matrix.reference }}" == release ]]; then
+            sudo apt-get install -y gcc-13-plugin-dev
+            "$RUNNER_TEMP/abi-capture/bin/python" -m abicheck.extract.headers.gcc.build --compiler g++-13
+            exit 0
+          fi
+          "$RUNNER_TEMP/abi-capture/bin/python" .github/abicheck/client-config.py castxml-clang > "$RUNNER_TEMP/main.yml"
+          export PATH="$RUNNER_TEMP/abi-capture/bin:$PATH"
+          abicheck dump __release_lnx_main/daal/latest \
+            --config "$RUNNER_TEMP/main.yml" --depth headers \
             --label "$MAIN_SHA" --bundle-facts-out main.bundlefacts.zip
       - name: Compare the candidate SDK
         id: compare
-        uses: abicheck/abicheck/actions/compare-clients@6796bd68f15032d49a365af8913c26fb69cf1884
+        uses: abicheck/abicheck/actions/compare-clients@5225749d6f8e03c88a9b8712f754690b37b46d66
         continue-on-error: ${{ env.ALLOW_BREAKS == 'true' }}
         with:
           sdk: __release_lnx/daal/latest
@@ -393,8 +399,8 @@ jobs:
           REFERENCE: ${{ matrix.reference }}
           OUTCOME: ${{ steps.compare.outcome }}
         run: |
-          clients=(native-clang)
-          if [[ "$REFERENCE" == release ]]; then clients+=(castxml-gcc); fi
+          clients=(castxml-clang)
+          if [[ "$REFERENCE" == release ]]; then clients=(native-clang native-gcc); fi
           reports=("${clients[@]/%/.json}")
           cd __abi_report
           jq -es --argjson expected "${#clients[@]}" --arg allow "$ALLOW_BREAKS" --arg outcome "$OUTCOME" '

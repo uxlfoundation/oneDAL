@@ -19,7 +19,7 @@ clients:
   native-clang:
     baseline: ../../release-baseline.zip
     baseline-member: native-clang.bundlefacts.zip
-  castxml-gcc:
+  native-gcc:
     baseline: ../../release-baseline.zip
-    baseline-member: castxml-gcc.bundlefacts.zip
-    profile-map: {native-clang: castxml-gcc}
+    baseline-member: native-gcc.bundlefacts.zip
+    profile-map: {native-clang: native-gcc}

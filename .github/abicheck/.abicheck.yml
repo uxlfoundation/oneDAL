@@ -21,8 +21,10 @@ bundle:
 scope:
   on_incomplete: block   # default warn: an incomplete member set must not pass
 profiles:
-  castxml-gcc:
-    compile: {frontend: castxml, binding: gcc, standard: c++17}
+  castxml-clang:
+    compile: {frontend: castxml, binding: clang, standard: c++17}
+  native-gcc:
+    compile: {frontend: gcc, binding: gcc, standard: c++17}
   native-clang:
     compile: {frontend: clang, binding: clang, standard: c++17}
   sycl:

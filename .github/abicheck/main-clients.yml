@@ -16,5 +16,6 @@
 
 config: .abicheck.yml
 clients:
-  native-clang:
+  castxml-clang:
+    profile-map: {native-clang: castxml-clang}
     baseline: ../../main.bundlefacts.zip
