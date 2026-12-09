@@ -87,6 +87,34 @@ BS_BADARG_TEST("throws if the partial result is empty or inconsistent") {
                              .set_partial_sum(homogen_table::wrap(values.data(), 1, 3));
     REQUIRE_THROWS_AS(this->partial_compute(desc, partial, data), invalid_argument);
     REQUIRE_THROWS_AS(this->finalize_compute(desc, partial), invalid_argument);
+
+    INFO("the mean needs the partial sum");
+    const auto no_sum =
+        partial_compute_result<>{}.set_partial_n_rows(n_rows).set_partial_min(stat).set_partial_max(
+            stat);
+    REQUIRE_THROWS_AS(this->finalize_compute(desc, no_sum), invalid_argument);
+}
+
+// The kernels read min and max as a pair and the three sums as a unit.
+BS_BADARG_TEST("throws if the partial result lacks part of a group the kernels read") {
+    using Float = std::tuple_element_t<0, TestType>;
+    SKIP_IF((std::is_same_v<Float, double> && !this->get_policy().has_native_float64()));
+    const std::vector<Float> values(16, Float(1));
+    const auto data = homogen_table::wrap(values.data(), 4, 4);
+    const auto n_rows = homogen_table::wrap(values.data(), 1, 1);
+    const auto stat = homogen_table::wrap(values.data(), 1, 4);
+
+    const auto min_desc = this->get_descriptor().set_result_options(result_options::min);
+    const auto min_only =
+        partial_compute_result<>{}.set_partial_n_rows(n_rows).set_partial_min(stat);
+    REQUIRE_THROWS_AS(this->partial_compute(min_desc, min_only, data), invalid_argument);
+    REQUIRE_THROWS_AS(this->finalize_compute(min_desc, min_only), invalid_argument);
+
+    const auto mean_desc = this->get_descriptor().set_result_options(result_options::mean);
+    const auto sum_only =
+        partial_compute_result<>{}.set_partial_n_rows(n_rows).set_partial_sum(stat);
+    REQUIRE_THROWS_AS(this->partial_compute(mean_desc, sum_only, data), invalid_argument);
+    REQUIRE_THROWS_AS(this->finalize_compute(mean_desc, sum_only), invalid_argument);
 }
 
 BS_BADARG_TEST("accepts the partial results it produces for a single statistic") {

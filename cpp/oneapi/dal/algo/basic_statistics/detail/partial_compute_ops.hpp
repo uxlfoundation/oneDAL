@@ -29,6 +29,34 @@ struct partial_compute_ops_dispatcher {
                                             const partial_compute_input<Task>&) const;
 };
 
+/// Throws if a non-empty partial result lacks a group of statistics that the kernels read
+/// for `desc`: min with max, or all three sums.
+///
+/// @param[in] desc     The descriptor of the step that reads the partial result
+/// @param[in] partial  A partial result with `partial_n_rows` set
+template <typename Task>
+inline void check_partial_groups(const descriptor_base<Task>& desc,
+                                 const partial_compute_result<Task>& partial) {
+    const auto res_op = desc.get_result_options();
+    const bool needs_min_max = res_op.test(result_options::min) || res_op.test(result_options::max);
+    // With neither group the kernels accumulate the sums, as in the backend's partial options.
+    const bool needs_sums =
+        !needs_min_max || res_op.test(result_options::sum) ||
+        res_op.test(result_options::sum_squares) ||
+        res_op.test(result_options::sum_squares_centered) || res_op.test(result_options::mean) ||
+        res_op.test(result_options::variance) ||
+        res_op.test(result_options::second_order_raw_moment) ||
+        res_op.test(result_options::standard_deviation) || res_op.test(result_options::variation);
+    const bool has_min_max =
+        partial.get_partial_min().has_data() && partial.get_partial_max().has_data();
+    const bool has_sums = partial.get_partial_sum().has_data() &&
+                          partial.get_partial_sum_squares().has_data() &&
+                          partial.get_partial_sum_squares_centered().has_data();
+    if ((needs_min_max && !has_min_max) || (needs_sums && !has_sums)) {
+        throw invalid_argument(dal::detail::error_messages::partial_result_is_inconsistent());
+    }
+}
+
 /// Checks that the tables of a non-empty partial result have consistent sizes.
 ///
 /// @param[in] partial  A partial result with `partial_n_rows` set
@@ -87,6 +115,7 @@ struct partial_compute_ops {
         // The kernels update a non-empty partial result in place and trust its sizes.
         const auto& prev = input.get_prev();
         if (prev.get_partial_n_rows().has_data()) {
+            check_partial_groups(params, prev);
             const std::int64_t column_count = check_partial_result(prev);
             if (column_count >= 0 && column_count != data.get_column_count()) {
                 throw invalid_argument(msg::input_data_cc_neq_partial_result_cc());
