@@ -463,8 +463,8 @@ Status compute_estimates(NumericTable * dataTable, PartialResult * partialResult
                 else /* if (nObs != 0) */
                 {
                     algorithmFPType invPrevNVectors = 1.0 / (algorithmFPType)nObs;
-                    algorithmFPType invNVectors     = 1.0 / (algorithmFPType)_cd.nVectors;
                     algorithmFPType coeff           = (algorithmFPType)(nObs * _cd.nVectors) / (algorithmFPType)(nObs + _cd.nVectors);
+                    /* Use the block's own mean: one derived from the accumulated sums loses precision when |mean| >> std */
 
                     if (singleRow)
                     {
@@ -473,9 +473,9 @@ Status compute_estimates(NumericTable * dataTable, PartialResult * partialResult
                         for (size_t i = 0; i < _cd.nFeatures; i++)
                         {
                             algorithmFPType mean1 = _cd.prevSums[i] * invPrevNVectors;
-                            algorithmFPType mean2 = _sums[i] - _cd.prevSums[i];
+                            algorithmFPType mean2 = _cd.mean[i];
 
-                            _sumSqCen[i] += coeff * (mean1 * mean1 + mean2 * mean2 - 2 * mean1 * mean2);
+                            _sumSqCen[i] += coeff * ((mean2 - mean1) * (mean2 - mean1));
                         }
                     }
                     else
@@ -485,11 +485,11 @@ Status compute_estimates(NumericTable * dataTable, PartialResult * partialResult
                         for (size_t i = 0; i < _cd.nFeatures; i++)
                         {
                             algorithmFPType mean1 = _cd.prevSums[i] * invPrevNVectors;
-                            algorithmFPType mean2 = (_sums[i] - _cd.prevSums[i]) * invNVectors;
+                            algorithmFPType mean2 = _cd.mean[i];
 
                             algorithmFPType ssqdm2 = _cd.variance[i] * nVectorsM1;
 
-                            _sumSqCen[i] += (ssqdm2 + coeff * (mean1 * mean1 + mean2 * mean2 - 2 * mean1 * mean2));
+                            _sumSqCen[i] += (ssqdm2 + coeff * ((mean2 - mean1) * (mean2 - mean1)));
                         }
                     }
                 } /* if (nObs != 0) */
