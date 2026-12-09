@@ -33,7 +33,8 @@ if facts.per_library_snapshots.keys() != libraries.keys():
 for name, snapshot in facts.per_library_snapshots.items():
     (profile,) = libraries[name]["profiles"]
     frontend = config["profiles"][profile]["compile"]["frontend"]
+    producer = "gcc-experimental" if frontend == "gcc" else frontend
     skipped_headers = (snapshot.ast_toolchain or {}).get("unparseable_headers_excluded")
-    if not snapshot.from_headers or snapshot.ast_producer != frontend or skipped_headers:
-        sys.exit(f"{name}: incomplete {profile} headers")
+    if not snapshot.from_headers or snapshot.ast_producer != producer or skipped_headers:
+        sys.exit(f"{name}: incomplete {profile} headers (producer={snapshot.ast_producer}, skipped={skipped_headers})")
     print(f"{name}: {profile} ({frontend})")
