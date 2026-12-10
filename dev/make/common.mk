@@ -67,12 +67,12 @@ md5sum.cmd.win = md5sum
 md5sum.cmd.mac = md5 -q
 
 # Enable compiler-provided defences as recommended by Intel Security Development Lifecycle document (SW.01)
-secure.opts.win = $(if $(COMPILER_is_vc),-GS,)
+secure.opts.win = $(if $(COMPILER_is_vc),-GS,) -guard:cf
 secure.opts.lnx = -Wformat -Wformat-security -fstack-protector-strong
 secure.opts.mac = -Wformat -Wformat-security -fstack-protector
 
 
-secure.opts.link.win = -DYNAMICBASE -NXCOMPAT
+secure.opts.link.win = -DYNAMICBASE -NXCOMPAT -GUARD:CF
 secure.opts.link.lnx = -z relro -z now -z noexecstack
 secure.opts.link.mac =
 

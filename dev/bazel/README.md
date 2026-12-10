@@ -558,8 +558,36 @@ is listed here with its cause.
   10,183,343; Bazel 9,901,279; Bazel without `-DNDEBUG` 10,343,199; Bazel
   without `-Qopenmp-simd` 9,751,263. Both Bazel flags are the usual release
   choice, so the difference is kept rather than removed from Bazel. Adding them
-  to Make (`-Qopenmp-simd` for release-CRT DPC++ compiles only) (and `-DNDEBUG` to Linux, where neither build sets it) changes the
-  release and is left to a separate decision.
+  to Make (`-Qopenmp-simd` for release-CRT DPC++ compiles only, and
+  `-DNDEBUG` to Linux, where neither build sets it) changes the release and is
+  left to a separate decision.
+
+- **Linux: the libraries record different `DT_NEEDED` entries.** File lists and
+  undefined symbols are the same, exports too except the three linker symbols
+  below, and sizes differ by
+  2% or less. Two link choices differ:
+  - Bazel links with `--as-needed` (`cc_toolchain_lnx.bzl`), so a library
+    records only what it uses, apart from `libpthread` and `libdl`, which it
+    links with `--no-as-needed` as Make does. Make also records libraries none of its
+    symbols resolve to: `libm` in `libonedal_parameters.so` and
+    `libonedal_thread.so`; `libm`, `libsvml`,
+    `libirng` and `libintlc` in `libonedal_dpc.so`; and, in
+    `libonedal_parameters_dpc.so`, those plus `libimf`, `libgomp` and seven
+    MKL libraries.
+  - Bazel's host libraries (`libonedal_core`, `libonedal`,
+    `libonedal_parameters`, `libonedal_thread`) record `libstdc++.so.6`, which
+    provides the `__cxa_*` symbols they import. Make's record no `libstdc++`
+    (it links them with the C driver `icx`, `icx.mkl.32e.mk`), so the loader
+    finds it only when something else in the process already loaded it.
+
+  Bazel also exports the linker symbols `__bss_start`, `_edata` and `_end`
+  from every library except `libonedal_thread.so` (the only one linked with a
+  version script, `cpp/daal/thread_dynamic.lds`). Make exports them only from
+  `libonedal_thread.so`. They carry no ABI.
+
+  Measured on the EC Linux packages of 98f08ddce (2026-12-09). Bazel's entries are
+  the correct ones, so the difference is kept; fixing Make's is left to a
+  separate decision.
 
 ### Run oneAPI examples
 - To run all oneAPI C++ example use the following commands:
