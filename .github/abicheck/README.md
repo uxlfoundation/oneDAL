@@ -50,13 +50,14 @@ both sides. It never parses the headers.
 
 ## Rules
 
-Three rules demote WEAK finding kinds to `risk`; three name `libonedal_thread` internals; three name header-only `detail` helpers. Other GLOBAL removals block.
+Three rules demote WEAK finding kinds to `risk`; five exact WEAK symbols retain the same classification when native GCC recognizes the instantiation; three name `libonedal_thread` internals; three name header-only `detail` helpers. Other GLOBAL removals block.
 
 | kind | binding | to | Evidence |
 |---|---|---|---|
 | `func_removed_elf_only` | weak | risk | #3604 `-fvisibility-inlines-hidden` hides WEAK inline and template functions (2026.1.0+). |
 | `func_visibility_changed` | weak | risk | Same: default to hidden on WEAK inline functions. |
 | `var_removed_elf_only` | weak | risk | Same: WEAK template static data members. |
+| `instantiation_missing_from_binary` | weak, five exact symbols | #3604 hid the inline `AlgorithmImpl<batch>` destructor variants and three protected inline `HomogenNumericTable<float>` constructors. Release-built clients with an undefined reference to these exports can still be affected. |
 | `func_removed_elf_only`, `_daal_(static_)?threader_for.*` | any | risk | #3471: C entry points with no installed header (`abi_check.sh` skips the library). |
 | `func_`/`var_removed_elf_only`, `thread_pinner_impl_t`, `getCurrentThreadId`, `IMPL` | any | risk | #3987 hid these internals. |
 | `header_only_function_params_changed`, `inline_function_removed`, `func_variadic_added` on named `detail` helpers | any | risk | #3471, #3702, #3950 changed header-only `oneapi::dal::detail` functions; nothing exported changed. |
