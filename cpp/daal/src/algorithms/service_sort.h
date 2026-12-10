@@ -25,20 +25,11 @@
 #define __SERVICE_SORT_H__
 
 #include "src/services/service_utils.h"
-#include "src/algorithms/service_heap.h"
+#include "src/externals/service_math.h"
 #include "src/threading/threading.h"
 #include "services/collection.h"
 
 #include <type_traits>
-
-#if defined(DAAL_INTEL_CPP_COMPILER)
-    #include <immintrin.h>
-    #define __RADIX_SORT_CAST32(x) (_castf32_u32(x))
-    #define __RADIX_SORT_CAST64(x) (_castf64_u64(x))
-#else
-    #define __RADIX_SORT_CAST32(x) (*reinterpret_cast<const unsigned int *>(&(x)))
-    #define __RADIX_SORT_CAST64(x) (*reinterpret_cast<const DAAL_UINT64 *>(&(x)))
-#endif
 
 // x86-simd-sort picks its ISA from the compiler target, so it is usable only in
 // translation units built for AVX2 or for AVX-512 with DQ and VL.
@@ -85,27 +76,11 @@ constexpr size_t simdKeySortMaxSize      = size_t(1) << 22;
 constexpr size_t simdKeyValueSortMaxSize = size_t(1) << 20;
 #endif
 
-// Bitwise NaN test, which fast-math cannot fold away. The masks match src/data_management/finiteness_checker.h,
-// which cannot be included here since data_management depends on these headers.
-template <typename T, CpuType cpu>
-inline bool isNaN(const T & value)
+// Keys of non-floating-point types are never NaN
+template <typename algorithmDataType, CpuType cpu, typename = std::enable_if_t<!std::is_floating_point_v<algorithmDataType> >, typename = void>
+size_t moveNaNsToEnd(size_t n, algorithmDataType * x)
 {
-    if constexpr (std::is_same_v<T, float>)
-    {
-        constexpr unsigned int absMask = 0x7fffffffu;
-        constexpr unsigned int expMask = 0x7f800000u;
-        return (__RADIX_SORT_CAST32(value) & absMask) > expMask;
-    }
-    else if constexpr (std::is_same_v<T, double>)
-    {
-        constexpr DAAL_UINT64 absMask = 0x7fffffffffffffffull;
-        constexpr DAAL_UINT64 expMask = 0x7ff0000000000000ull;
-        return (__RADIX_SORT_CAST64(value) & absMask) > expMask;
-    }
-    else
-    {
-        return false;
-    }
+    return n;
 }
 
 /**
@@ -113,13 +88,13 @@ inline bool isNaN(const T & value)
  *
  *  \return Number of keys that are not NaN; they occupy the front of the array
  */
-template <typename algorithmDataType, CpuType cpu>
+template <typename algorithmDataType, CpuType cpu, typename = std::enable_if_t<std::is_floating_point_v<algorithmDataType> > >
 size_t moveNaNsToEnd(size_t n, algorithmDataType * x)
 {
     size_t nNotNaN = n;
     for (size_t i = 0; i < nNotNaN;)
     {
-        if (isNaN<algorithmDataType, cpu>(x[i]))
+        if (daal::internal::MathInst<algorithmDataType, cpu>::sIsNaN(x[i]))
         {
             --nNotNaN;
             daal::services::internal::swap<cpu, algorithmDataType>(x[i], x[nNotNaN]);
@@ -132,18 +107,27 @@ size_t moveNaNsToEnd(size_t n, algorithmDataType * x)
     return nNotNaN;
 }
 
+// Keys of non-floating-point types are never NaN
+template <typename algorithmDataType, typename algorithmIndexType, CpuType cpu,
+          typename = std::enable_if_t<!std::is_floating_point_v<algorithmDataType> >, typename = void>
+size_t moveNaNsToEnd(size_t n, algorithmDataType * x, algorithmIndexType * index)
+{
+    return n;
+}
+
 /**
  *  \brief Moves NaN keys, and the indices paired with them, to the end of the arrays
  *
  *  \return Number of keys that are not NaN; they occupy the front of the arrays
  */
-template <typename algorithmDataType, typename algorithmIndexType, CpuType cpu>
+template <typename algorithmDataType, typename algorithmIndexType, CpuType cpu,
+          typename = std::enable_if_t<std::is_floating_point_v<algorithmDataType> > >
 size_t moveNaNsToEnd(size_t n, algorithmDataType * x, algorithmIndexType * index)
 {
     size_t nNotNaN = n;
     for (size_t i = 0; i < nNotNaN;)
     {
-        if (isNaN<algorithmDataType, cpu>(x[i]))
+        if (daal::internal::MathInst<algorithmDataType, cpu>::sIsNaN(x[i]))
         {
             --nNotNaN;
             daal::services::internal::swap<cpu, algorithmDataType>(x[i], x[nNotNaN]);
