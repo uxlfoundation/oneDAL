@@ -28,7 +28,8 @@
 //  thread. Live memory is counted process-wide in one peak window, so while other threads run tasks
 //  the peak of a sequential task is approximate: it includes what they allocate, and their tasks
 //  starting or ending restart the window. A thread inside a parallel region adds its blocks to the
-//  process count in batches, so a peak reached there can be short by live_batch_bytes per thread.
+//  process count in batches, at most every live_publish_interval_ns unless it holds back
+//  live_cap_bytes, so a peak reached there can be short by live_cap_bytes per thread.
 //  Copies between host and device are charged to the task the same way, without a process-wide
 //  counter.
 //--
@@ -46,9 +47,12 @@
 #include <cstring>
 #include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -70,6 +74,11 @@ constexpr std::uint64_t reported_runs = 16;
 // Live memory a thread inside a parallel region holds back from the process count. Without it every
 // small block makes all threads write the same counters.
 constexpr std::int64_t live_batch_bytes = 16 * 1024;
+
+// A thread inside a parallel region adds what it holds back at most this often, unless it is
+// live_cap_bytes: a loop that allocates and frees larger blocks does not write the counters every time.
+constexpr std::uint64_t live_publish_interval_ns = 50 * 1000;
+constexpr std::int64_t live_cap_bytes            = 256 * 1024;
 
 inline std::uint64_t now_ns()
 {
@@ -150,6 +159,7 @@ struct thread_state
     std::uint64_t charged_bytes[memory_kinds]   = {};
     std::uint64_t charged_count[memory_kinds]   = {};
     std::int64_t unpublished_live[memory_kinds] = {};
+    std::uint64_t last_publish_ns               = 0; // when a parallel region last added them
     // Every copy made on this thread, in a task or not. Written by this thread only.
     std::atomic<std::uint64_t> transfer_bytes[transfer_kinds] = {};
     std::atomic<std::uint64_t> transfer_count[transfer_kinds] = {};
@@ -163,10 +173,130 @@ struct block
     const node * owner; // the task it was charged to, or nullptr
 };
 
-struct block_shard
+std::uint64_t address_hash_bits(const void * ptr)
 {
-    std::mutex mutex;
-    std::unordered_map<const void *, block> blocks;
+    // Allocators hand out the same page offsets from every per-thread arena, so the low address bits
+    // alone would collide; the multiply spreads the whole address.
+    return (reinterpret_cast<std::uintptr_t>(ptr) >> 4) * 0x9E3779B97F4A7C15ull;
+}
+
+/// The recorded blocks of one shard by address. Open addressing with linear probing, so that
+/// recording a block allocates nothing and reads one cache line when the table is not crowded.
+class block_table
+{
+public:
+    /// Records `value` at `ptr`. Returns true and the block it replaces when one is recorded there.
+    bool insert(const void * ptr, const block & value, block & replaced)
+    {
+        // Past three quarters full the probe sequences get long. If no larger table can be
+        // allocated, the block is recorded while a free slot remains and dropped after that.
+        if ((size_ + 1) * 4 > capacity_ * 3 && !grow() && size_ + 1 >= capacity_) return false;
+        const std::size_t at = find(ptr);
+        if (slots_[at].ptr)
+        {
+            replaced         = slots_[at].value;
+            slots_[at].value = value;
+            return true;
+        }
+        slots_[at] = { ptr, value };
+        ++size_;
+        return false;
+    }
+
+    /// Removes the block recorded at `ptr`. Returns false when there is none.
+    bool erase(const void * ptr, block & removed)
+    {
+        if (!capacity_) return false;
+        std::size_t hole = find(ptr);
+        if (!slots_[hole].ptr) return false;
+        removed                = slots_[hole].value;
+        const std::size_t mask = capacity_ - 1;
+        // Close the hole: move back each following block whose own slot is not between the hole and it.
+        for (std::size_t next = (hole + 1) & mask; slots_[next].ptr; next = (next + 1) & mask)
+        {
+            const std::size_t home = slot_of(slots_[next].ptr);
+            const bool stays       = hole <= next ? (hole < home && home <= next) : (hole < home || home <= next);
+            if (stays) continue;
+            slots_[hole] = slots_[next];
+            hole         = next;
+        }
+        slots_[hole].ptr = nullptr;
+        --size_;
+        return true;
+    }
+
+    /// Calls `visit(block &)` for every recorded block.
+    template <typename Visit>
+    void for_each(const Visit & visit)
+    {
+        for (std::size_t i = 0; i < capacity_; ++i)
+        {
+            if (slots_[i].ptr) visit(slots_[i].value);
+        }
+    }
+
+private:
+    struct slot
+    {
+        const void * ptr; // nullptr in a free slot
+        block value;
+    };
+
+    std::size_t slot_of(const void * ptr) const { return (address_hash_bits(ptr) >> 20) & (capacity_ - 1); }
+
+    /// The slot that holds `ptr`, or the free slot where it goes.
+    std::size_t find(const void * ptr) const
+    {
+        std::size_t at = slot_of(ptr);
+        while (slots_[at].ptr && slots_[at].ptr != ptr) at = (at + 1) & (capacity_ - 1);
+        return at;
+    }
+
+    bool grow()
+    {
+        const std::size_t capacity = capacity_ ? capacity_ * 2 : initial_capacity;
+        std::unique_ptr<slot[]> slots(new (std::nothrow) slot[capacity]());
+        if (!slots) return false;
+        slots.swap(slots_);
+        const std::size_t old_capacity = capacity_;
+        capacity_                      = capacity;
+        for (std::size_t i = 0; i < old_capacity; ++i)
+        {
+            if (slots[i].ptr) slots_[find(slots[i].ptr)] = slots[i];
+        }
+        return true;
+    }
+
+    static constexpr std::size_t initial_capacity = 16;
+
+    std::unique_ptr<slot[]> slots_;
+    std::size_t capacity_ = 0; // a power of two, or 0 before the first block
+    std::size_t size_     = 0;
+};
+
+/// Lock of a shard, held for one table update. Taking it is one atomic exchange, which is most
+/// of what a recorded block costs; a waiting thread yields, as the holder may have been preempted.
+class spin_lock
+{
+public:
+    void lock()
+    {
+        while (locked_.exchange(true, std::memory_order_acquire))
+        {
+            while (locked_.load(std::memory_order_relaxed)) std::this_thread::yield();
+        }
+    }
+    void unlock() { locked_.store(false, std::memory_order_release); }
+
+private:
+    std::atomic<bool> locked_ = { false };
+};
+
+/// Aligned to a cache line of its own: threads locking neighbouring shards would otherwise share one.
+struct alignas(64) block_shard
+{
+    spin_lock mutex;
+    block_table blocks;
 };
 
 // Enough shards that threads recording blocks at the same time rarely wait for one lock; with
@@ -187,10 +317,7 @@ struct global_state
 
 block_shard & shard_for(global_state & global, const void * ptr)
 {
-    // Allocators hand out the same page offsets from every per-thread arena, so the low address bits
-    // alone would send every thread to one shard; the multiply spreads the whole address.
-    const std::uint64_t h = (reinterpret_cast<std::uintptr_t>(ptr) >> 4) * 0x9E3779B97F4A7C15ull;
-    return global.shards[h >> (64 - shard_bits)];
+    return global.shards[address_hash_bits(ptr) >> (64 - shard_bits)];
 }
 
 /// Adds to a counter that only the calling thread writes, without a read-modify-write.
@@ -341,8 +468,18 @@ void publish_live(thread_state & ts)
 void add_live(thread_state & ts, int k, std::int64_t change)
 {
     ts.unpublished_live[k] += change;
-    const std::int64_t held_back = ts.unpublished_live[k];
-    if (!in_parallel_region(ts) || held_back >= live_batch_bytes || held_back <= -live_batch_bytes) publish_live(ts);
+    if (in_parallel_region(ts))
+    {
+        const std::int64_t held_back = ts.unpublished_live[k] < 0 ? -ts.unpublished_live[k] : ts.unpublished_live[k];
+        if (held_back < live_batch_bytes) return;
+        if (held_back < live_cap_bytes)
+        {
+            const std::uint64_t now = now_ns();
+            if (now - ts.last_publish_ns < live_publish_interval_ns) return;
+            ts.last_publish_ns = now;
+        }
+    }
+    publish_live(ts);
 }
 
 node * find_node(thread_state & ts, const node * parent, const char * name)
@@ -400,6 +537,43 @@ bool claim_copy_trace(node * owner, int k)
     return claimed;
 }
 
+/// Takes the peak of a sequential task from the window it opened, and restores the enclosing one.
+void close_peak_window(thread_state & ts, const frame & f, node * n)
+{
+    publish_live(ts);
+    global_state & global = state();
+    for (int k = 0; k < memory_kinds; ++k)
+    {
+        const std::int64_t peak = global.region_peak[k].load(std::memory_order_relaxed) - f.live_at_start[k];
+        if (peak > 0 && static_cast<std::uint64_t>(peak) > n->peak_bytes[k].load(std::memory_order_relaxed))
+            n->peak_bytes[k].store(static_cast<std::uint64_t>(peak), std::memory_order_relaxed);
+        if (!ts.stack.empty())
+        {
+            atomic_max(global.region_peak[k], f.outer_peak[k]);
+            continue;
+        }
+        // No enclosing window to restore: the next task starts from live memory. Written only
+        // when the task allocated, so concurrent tasks on other threads do not contend here.
+        const std::int64_t live = global.live[k].load(std::memory_order_relaxed);
+        if (global.region_peak[k].load(std::memory_order_relaxed) != live) global.region_peak[k].store(live, std::memory_order_relaxed);
+    }
+}
+
+/// Writes the tracer line of a closed task, unless the runs of its call path are used up.
+void trace_task(const thread_state & ts, node * n, std::uint64_t spent)
+{
+    // A nested path is traced the first time it runs; a top-level path, and any path at level 5, on its first runs.
+    const bool several = ts.stack.empty() || is_service_debug_enabled();
+    const bool write   = claim_trace(n, several ? reported_runs : 1);
+    // Once the path's runs are used up, this thread stops asking.
+    n->traced = !write;
+    if (!write) return;
+    std::ostringstream out;
+    out << n->name << ' ' << format_time(spent) << '\n';
+    const std::string text = out.str();
+    profiler_log(text.data(), text.size());
+}
+
 void close_task(thread_state & ts, const frame & f, std::uint64_t end)
 {
     node * n                    = f.task;
@@ -409,43 +583,8 @@ void close_task(thread_state & ts, const frame & f, std::uint64_t end)
     owner_add(n->total_ns, spent);
     if (spent > n->max_ns.load(std::memory_order_relaxed)) n->max_ns.store(spent, std::memory_order_relaxed);
     if (ts.charged == n) publish_charges(ts);
-    if (!f.parallel)
-    {
-        publish_live(ts);
-        global_state & global = state();
-        for (int k = 0; k < memory_kinds; ++k)
-        {
-            const std::int64_t peak = global.region_peak[k].load(std::memory_order_relaxed) - f.live_at_start[k];
-            if (peak > 0 && static_cast<std::uint64_t>(peak) > n->peak_bytes[k].load(std::memory_order_relaxed))
-                n->peak_bytes[k].store(static_cast<std::uint64_t>(peak), std::memory_order_relaxed);
-            if (!ts.stack.empty())
-            {
-                atomic_max(global.region_peak[k], f.outer_peak[k]);
-            }
-            else
-            {
-                // No enclosing window to restore: the next task starts from live memory. Written only
-                // when the task allocated, so concurrent tasks on other threads do not contend here.
-                const std::int64_t live = global.live[k].load(std::memory_order_relaxed);
-                if (global.region_peak[k].load(std::memory_order_relaxed) != live) global.region_peak[k].store(live, std::memory_order_relaxed);
-            }
-        }
-    }
-    // A nested path is traced the first time it runs; a top-level path, and any path at level 5, on its first runs.
-    if (is_tracer_enabled() && !n->traced)
-    {
-        const bool several = ts.stack.empty() || is_service_debug_enabled();
-        const bool write   = claim_trace(n, several ? reported_runs : 1);
-        // Once the path's runs are used up, this thread stops asking.
-        n->traced = !write;
-        if (write)
-        {
-            std::ostringstream out;
-            out << n->name << ' ' << format_time(spent) << '\n';
-            const std::string text = out.str();
-            profiler_log(text.data(), text.size());
-        }
-    }
+    if (!f.parallel) close_peak_window(ts, f, n);
+    if (is_tracer_enabled() && !n->traced) trace_task(ts, n, spent);
 }
 
 int begin_task(thread_state & ts, const char * name, bool threading, bool on_queue)
@@ -671,11 +810,10 @@ std::unique_ptr<merged> build_tree()
     }
     for (block_shard & shard : global.shards)
     {
-        std::lock_guard<std::mutex> shard_lock(shard.mutex);
-        for (const auto & entry : shard.blocks)
-        {
-            if (entry.second.owner) resolve(*root, memo, entry.second.owner)->held_bytes[entry.second.kind] += entry.second.size;
-        }
+        std::lock_guard<spin_lock> shard_guard(shard.mutex);
+        shard.blocks.for_each([&](const block & held) {
+            if (held.owner) resolve(*root, memo, held.owner)->held_bytes[held.kind] += held.size;
+        });
     }
     for (auto & child : root->children) finish(*child, false, ~std::uint64_t(0));
     return root;
@@ -717,11 +855,21 @@ void flatten(const merged & m, std::int64_t parent, std::int64_t depth, std::vec
     }
 }
 
-/// Shortens a qualified type name: the outer type keeps its first and last scopes that are not
-/// library namespaces, a template argument keeps only its last one.
-std::string shorten_type_name(const char * type, std::size_t length)
+bool is_word_char(char c)
 {
-    std::string text(type, length);
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+/// Whether a scope of a qualified name says nothing about the kernel: a library namespace or a keyword.
+bool is_noise_scope(const std::string & scope)
+{
+    static const char * const noise[] = { "oneapi",  "dal",        "daal",   "backend", "internal", "detail", "v1",   "v2",
+                                          "interop", "algorithms", "method", "task",    "struct",   "class",  "enum", "parameters" };
+    return std::any_of(std::begin(noise), std::end(noise), [&](const char * n) { return scope == n; });
+}
+
+std::string without_anonymous_namespaces(std::string text)
+{
     for (const char * anonymous : { "(anonymous namespace)::", "{anonymous}::", "`anonymous namespace'::" })
     {
         for (auto at = text.find(anonymous); at != std::string::npos; at = text.find(anonymous))
@@ -729,70 +877,59 @@ std::string shorten_type_name(const char * type, std::size_t length)
             text.erase(at, std::strlen(anonymous));
         }
     }
-    const auto is_word  = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
-    const auto is_noise = [](const std::string & scope) {
-        static const char * const noise[] = { "oneapi",  "dal",        "daal",   "backend", "internal", "detail", "v1",   "v2",
-                                              "interop", "algorithms", "method", "task",    "struct",   "class",  "enum", "parameters" };
-        for (const char * n : noise)
-        {
-            if (scope == n)
-            {
-                return true;
-            }
-        }
-        return false;
-    };
+    return text;
+}
 
+/// Reads the word at `i` and the spaces after it, and moves `i` past them.
+std::string read_word(const std::string & text, std::size_t & i)
+{
+    std::size_t end = i;
+    while (end < text.size() && is_word_char(text[end])) ++end;
+    std::string word = text.substr(i, end - i);
+    i                = end;
+    while (i < text.size() && text[i] == ' ') ++i;
+    return word;
+}
+
+/// Reads the qualified name at `i` and moves `i` past it. Of its scopes that are not noise,
+/// `scopes[1]` gets the last and `scopes[0]` the one before it.
+void read_qualified_name(const std::string & text, std::size_t & i, std::string scopes[2])
+{
+    for (;;)
+    {
+        std::string scope = read_word(text, i);
+        // MSVC spells `struct x` and `class x`.
+        const bool keyword = scope == "struct" || scope == "class" || scope == "enum";
+        if (!is_noise_scope(scope))
+        {
+            if (scopes[0].empty()) scopes[0] = scopes[1];
+            scopes[1] = std::move(scope);
+        }
+        const bool qualified = text.compare(i, 2, "::") == 0;
+        if (qualified) i += 2;
+        if (!qualified && !(keyword && i < text.size() && is_word_char(text[i]))) return;
+    }
+}
+
+/// Shortens a qualified type name: the outer type keeps its first and last scopes that are not
+/// library namespaces, a template argument keeps only its last one.
+std::string shorten_type_name(const char * type, std::size_t length)
+{
+    const std::string text = without_anonymous_namespaces(std::string(type, length));
     std::string out;
     int depth     = 0;
     std::size_t i = 0;
     while (i < text.size())
     {
-        if (!is_word(text[i]))
+        if (!is_word_char(text[i]))
         {
             depth += (text[i] == '<') - (text[i] == '>');
-            if (text[i] != ' ')
-            {
-                out += text[i];
-            }
+            if (text[i] != ' ') out += text[i];
             ++i;
             continue;
         }
         std::string scopes[2];
-        for (;;)
-        {
-            std::size_t end = i;
-            while (end < text.size() && is_word(text[end]))
-            {
-                ++end;
-            }
-            std::string scope = text.substr(i, end - i);
-            i                 = end;
-            while (i < text.size() && text[i] == ' ')
-            {
-                ++i;
-            }
-            // MSVC spells `struct x` and `class x`.
-            const bool keyword = scope == "struct" || scope == "class" || scope == "enum";
-            if (!is_noise(scope))
-            {
-                if (scopes[0].empty())
-                {
-                    scopes[0] = scopes[1];
-                }
-                scopes[1] = std::move(scope);
-            }
-            if (text.compare(i, 2, "::") == 0)
-            {
-                i += 2;
-                continue;
-            }
-            if (keyword && i < text.size() && is_word(text[i]))
-            {
-                continue;
-            }
-            break;
-        }
+        read_qualified_name(text, i, scopes);
         if (depth == 0 && !scopes[0].empty())
         {
             out += scopes[0];
@@ -801,6 +938,61 @@ std::string shorten_type_name(const char * type, std::size_t length)
         out += scopes[1];
     }
     return out;
+}
+
+/// Writes the analyzer line of one task.
+void print_row(std::ostream & out, const profiler_report_row & row, std::uint64_t total)
+{
+    for (std::int64_t level = 0; level < row.depth; ++level) out << "|  ";
+    out << "|-- " << row.name << " time: " << format_time(row.time_ns) << ' ' << std::fixed << std::setprecision(2)
+        << (total > 0 ? 100.0 * static_cast<double>(row.time_ns) / static_cast<double>(total) : 0.0) << "% " << row.count << " times ";
+    if (row.parallel)
+        out << "in a parallel region on " << row.threads << " threads";
+    else if (row.on_queue)
+        out << "on a SYCL queue";
+    else
+        out << "in a sequential region";
+    static const char * const kind_names[memory_kinds] = { "host", "device" };
+    for (int k = 0; k < memory_kinds; ++k)
+    {
+        if (!row.alloc_count[k]) continue;
+        out << ", " << kind_names[k] << " memory " << format_bytes(row.alloc_bytes[k]) << " in " << row.alloc_count[k]
+            << (row.alloc_count[k] == 1 ? " block" : " blocks");
+        if (!row.parallel) out << " peak " << format_bytes(row.peak_bytes[k]);
+        if (row.held_bytes[k]) out << " held " << format_bytes(row.held_bytes[k]);
+    }
+    for (int k = 0; k < transfer_kinds; ++k)
+    {
+        if (!row.transfer_count[k]) continue;
+        out << ", " << transfer_names[k] << ' ' << format_bytes(row.transfer_bytes[k]) << " in " << row.transfer_count[k]
+            << (row.transfer_count[k] == 1 ? " copy" : " copies");
+    }
+    out << '\n';
+}
+
+/// Writes the line with every copy made on any thread, in a task or not.
+void print_copy_totals(std::ostream & out)
+{
+    std::uint64_t bytes[transfer_kinds] = {};
+    std::uint64_t count[transfer_kinds] = {};
+    {
+        global_state & global = state();
+        std::lock_guard<std::mutex> lock(global.threads_mutex);
+        for (const thread_state * ts : global.threads)
+        {
+            for (int k = 0; k < transfer_kinds; ++k)
+            {
+                bytes[k] += ts->transfer_bytes[k].load(std::memory_order_relaxed);
+                count[k] += ts->transfer_count[k].load(std::memory_order_relaxed);
+            }
+        }
+    }
+    out << "DAAL KERNEL_PROFILER: copies";
+    for (int k = 0; k < transfer_kinds; ++k)
+    {
+        out << (k ? ", " : " ") << transfer_names[k] << ' ' << format_bytes(bytes[k]) << " in " << count[k] << (count[k] == 1 ? " copy" : " copies");
+    }
+    out << '\n';
 }
 
 void report_at_exit()
@@ -912,19 +1104,11 @@ DAAL_EXPORT void profiler_record_alloc(const void * ptr, std::size_t size, profi
     node * owner          = charge_target(ts);
     global_state & global = state();
     {
+        block stale         = { 0, 0, nullptr };
         block_shard & shard = shard_for(global, ptr);
-        std::lock_guard<std::mutex> lock(shard.mutex);
-        const auto stale = shard.blocks.find(ptr);
-        if (stale != shard.blocks.end())
-        {
-            // The block at this address was released without a recorded free; drop it from live memory.
-            ts.unpublished_live[stale->second.kind] -= static_cast<std::int64_t>(stale->second.size);
-            stale->second = { size, k, owner };
-        }
-        else
-        {
-            shard.blocks.emplace(ptr, block { size, k, owner });
-        }
+        std::lock_guard<spin_lock> lock(shard.mutex);
+        // A block already at this address was released without a recorded free; drop it from live memory.
+        if (shard.blocks.insert(ptr, block { size, k, owner }, stale)) ts.unpublished_live[stale.kind] -= static_cast<std::int64_t>(stale.size);
     }
     if (owner != ts.charged)
     {
@@ -946,11 +1130,8 @@ DAAL_EXPORT void profiler_record_free(const void * ptr)
     block freed;
     {
         block_shard & shard = shard_for(global, ptr);
-        std::lock_guard<std::mutex> lock(shard.mutex);
-        auto found = shard.blocks.find(ptr);
-        if (found == shard.blocks.end()) return;
-        freed = found->second;
-        shard.blocks.erase(found);
+        std::lock_guard<spin_lock> lock(shard.mutex);
+        if (!shard.blocks.erase(ptr, freed)) return;
     }
     add_live(this_thread(), freed.kind, -static_cast<std::int64_t>(freed.size));
 }
@@ -1008,35 +1189,7 @@ DAAL_EXPORT void profiler_print_report(std::ostream & out)
         if (row.depth == 0) total += row.time_ns;
     }
     out << "Algorithm tree analyzer" << '\n';
-    for (const auto & row : rows)
-    {
-        std::string prefix;
-        for (std::int64_t level = 0; level < row.depth; ++level) prefix += "|  ";
-        out << prefix << "|-- " << row.name << " time: " << format_time(row.time_ns) << ' ' << std::fixed << std::setprecision(2)
-            << (total > 0 ? 100.0 * static_cast<double>(row.time_ns) / static_cast<double>(total) : 0.0) << "% " << row.count << " times ";
-        if (row.parallel)
-            out << "in a parallel region on " << row.threads << " threads";
-        else if (row.on_queue)
-            out << "on a SYCL queue";
-        else
-            out << "in a sequential region";
-        static const char * const kind_names[memory_kinds] = { "host", "device" };
-        for (int k = 0; k < memory_kinds; ++k)
-        {
-            if (!row.alloc_count[k]) continue;
-            out << ", " << kind_names[k] << " memory " << format_bytes(row.alloc_bytes[k]) << " in " << row.alloc_count[k]
-                << (row.alloc_count[k] == 1 ? " block" : " blocks");
-            if (!row.parallel) out << " peak " << format_bytes(row.peak_bytes[k]);
-            if (row.held_bytes[k]) out << " held " << format_bytes(row.held_bytes[k]);
-        }
-        for (int k = 0; k < transfer_kinds; ++k)
-        {
-            if (!row.transfer_count[k]) continue;
-            out << ", " << transfer_names[k] << ' ' << format_bytes(row.transfer_bytes[k]) << " in " << row.transfer_count[k]
-                << (row.transfer_count[k] == 1 ? " copy" : " copies");
-        }
-        out << '\n';
-    }
+    for (const auto & row : rows) print_row(out, row, total);
     out << "|--(end)" << '\n';
     out << "DAAL KERNEL_PROFILER: kernels total time " << format_time(total) << '\n';
     if (is_memory_tracking_enabled())
@@ -1045,30 +1198,7 @@ DAAL_EXPORT void profiler_print_report(std::ostream & out)
         out << "DAAL KERNEL_PROFILER: memory peak host " << format_bytes(global.process_peak[0].load(std::memory_order_relaxed)) << ", device "
             << format_bytes(global.process_peak[1].load(std::memory_order_relaxed)) << '\n';
     }
-    if (is_transfer_tracking_enabled())
-    {
-        std::uint64_t bytes[transfer_kinds] = {};
-        std::uint64_t count[transfer_kinds] = {};
-        {
-            global_state & global = state();
-            std::lock_guard<std::mutex> lock(global.threads_mutex);
-            for (const thread_state * ts : global.threads)
-            {
-                for (int k = 0; k < transfer_kinds; ++k)
-                {
-                    bytes[k] += ts->transfer_bytes[k].load(std::memory_order_relaxed);
-                    count[k] += ts->transfer_count[k].load(std::memory_order_relaxed);
-                }
-            }
-        }
-        out << "DAAL KERNEL_PROFILER: copies";
-        for (int k = 0; k < transfer_kinds; ++k)
-        {
-            out << (k ? ", " : " ") << transfer_names[k] << ' ' << format_bytes(bytes[k]) << " in " << count[k]
-                << (count[k] == 1 ? " copy" : " copies");
-        }
-        out << '\n';
-    }
+    if (is_transfer_tracking_enabled()) print_copy_totals(out);
 }
 
 DAAL_EXPORT void profiler_reset()
@@ -1096,8 +1226,8 @@ DAAL_EXPORT void profiler_reset()
     // Blocks still allocated stay counted as live, but no longer charged to a task.
     for (block_shard & shard : global.shards)
     {
-        std::lock_guard<std::mutex> shard_lock(shard.mutex);
-        for (auto & entry : shard.blocks) entry.second.owner = nullptr;
+        std::lock_guard<spin_lock> shard_guard(shard.mutex);
+        shard.blocks.for_each([](block & held) { held.owner = nullptr; });
     }
     for (int k = 0; k < memory_kinds; ++k)
     {

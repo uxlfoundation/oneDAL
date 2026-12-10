@@ -179,7 +179,7 @@ device memory separately:
   sequential rows have it. It is approximate while other threads run tasks: it counts what they
   allocate, and their tasks starting or ending restart the window, which can hide part of the peak.
   Threads inside a parallel region add their blocks to the live count in batches, so a peak
-  reached there can be short by up to 16 KB per thread;
+  reached there can be short by up to 256 KB per thread;
 - ``held``, the bytes the task allocated that were not freed when the report was built.
 
 Example rows (for ``cov_dense_batch`` on a GPU):
