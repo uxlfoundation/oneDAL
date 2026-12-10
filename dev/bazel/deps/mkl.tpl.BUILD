@@ -1,4 +1,5 @@
 package(default_visibility = ["//visibility:public"])
+load("@onedal//dev/bazel/config:config.bzl", "unsupported_config")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
 # This template is used for non-Windows MKL packages. Windows uses mkl_win.tpl.BUILD.
@@ -88,31 +89,36 @@ cc_library(
     # `mkl_runtime` filegroup, which globs lib/libmkl*.so*.
 )
 
-_MKL_SYCL_DOMAIN_LIBS = [
-    glob(["lib/libmkl_sycl_{}.so*".format(domain)], allow_empty = True)
+_MKL_SYCL_DOMAIN_LIBS = {
+    domain: glob(["lib/libmkl_sycl_{}.so*".format(domain)], allow_empty = True)
     for domain in ["blas", "lapack", "sparse", "rng"]
-]
+}
 
-# The SYCL domains are optional for the host targets; a DPC++ target built
+_MKL_SYCL_DOMAINS_MISSING = [domain for domain, libs in _MKL_SYCL_DOMAIN_LIBS.items() if not libs]
+
+# The SYCL domains are optional for the host targets; a DPC++ target analysed
 # against an MKLROOT that lacks one fails here instead of linking without it.
-genrule(
-    name = "mkl_sycl_domains_missing",
-    outs = ["libmkl_sycl_domains_missing.so"],
-    cmd = "echo 'MKLROOT has no libmkl_sycl_{blas,lapack,sparse,rng}.so;" +
-          " the DPC++ targets need them (conda-forge: mkl-devel-dpcpp)' >&2; exit 1",
-)
+[
+    unsupported_config(
+        name = "mkl_sycl_domains_missing",
+        message = "MKLROOT has no {}; the DPC++ targets need {} (conda-forge: mkl-devel-dpcpp)".format(
+            ", ".join(["libmkl_sycl_{}.so".format(domain) for domain in _MKL_SYCL_DOMAINS_MISSING]),
+            "it" if len(_MKL_SYCL_DOMAINS_MISSING) == 1 else "them",
+        ),
+    )
+    for _ in _MKL_SYCL_DOMAINS_MISSING[:1]
+]
 
 cc_library(
     name = "mkl_dpc_utils",
     linkopts = [
         "-fsycl-max-parallel-link-jobs=16",
     ],
-    srcs = [lib for libs in _MKL_SYCL_DOMAIN_LIBS for lib in libs] +
-           ([":mkl_sycl_domains_missing"] if [] in _MKL_SYCL_DOMAIN_LIBS else []),
+    srcs = [lib for libs in _MKL_SYCL_DOMAIN_LIBS.values() for lib in libs],
     deps = [
         ":mkl_classic_dynamic",
         "@openmp//:openmp_binary",
-    ]
+    ] + ([":mkl_sycl_domains_missing"] if _MKL_SYCL_DOMAINS_MISSING else []),
 )
 
 cc_library(
