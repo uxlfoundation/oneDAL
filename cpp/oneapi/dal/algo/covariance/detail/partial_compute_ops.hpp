@@ -29,6 +29,25 @@ struct partial_compute_ops_dispatcher {
                                             const partial_compute_input<Task>&) const;
 };
 
+/// Checks that the tables of a non-empty partial result have consistent sizes.
+///
+/// @param[in] partial  A partial result with `partial_n_rows` set
+/// @return             The column count the partial result was computed for
+template <typename Task>
+inline std::int64_t check_partial_result(const partial_compute_result<Task>& partial) {
+    using msg = dal::detail::error_messages;
+    const auto& n_rows = partial.get_partial_n_rows();
+    const auto& sum = partial.get_partial_sum();
+    const auto& crossproduct = partial.get_partial_crossproduct();
+    const std::int64_t column_count = sum.get_column_count();
+    if (n_rows.get_row_count() != 1 || n_rows.get_column_count() != 1 || !sum.has_data() ||
+        sum.get_row_count() != 1 || crossproduct.get_row_count() != column_count ||
+        crossproduct.get_column_count() != column_count) {
+        throw invalid_argument(msg::partial_result_is_inconsistent());
+    }
+    return column_count;
+}
+
 template <typename Descriptor>
 struct partial_compute_ops {
     using float_t = typename Descriptor::float_t;
@@ -42,6 +61,13 @@ struct partial_compute_ops {
 
         if (!input.get_data().has_data()) {
             throw domain_error(msg::input_data_is_empty());
+        }
+
+        // The kernels add the block to a non-empty partial result in place and trust its sizes.
+        const auto& prev = input.get_prev();
+        if (prev.get_partial_n_rows().has_data() &&
+            check_partial_result(prev) != input.get_data().get_column_count()) {
+            throw invalid_argument(msg::input_data_cc_neq_partial_result_cc());
         }
     }
 
