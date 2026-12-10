@@ -50,7 +50,7 @@ both sides. It never parses the headers.
 
 ## Rules
 
-Three rules demote WEAK finding kinds to `risk`; five exact WEAK symbols retain the same classification when native GCC recognizes the instantiation; three name `libonedal_thread` internals; three name header-only `detail` helpers. Other GLOBAL removals block.
+Three rules classify WEAK finding kinds as `risk`. Five named WEAK symbols retain this classification when native GCC recognizes their template instantiations. Other rules cover `libonedal_thread` internals and header-only `detail` helpers. Other GLOBAL removals block.
 
 | kind | binding | to | Evidence |
 |---|---|---|---|
