@@ -107,6 +107,10 @@ static infer_result<Task> call_daal_kernel(const context_cpu& ctx,
     const auto daal_voting_mode = convert_to_daal_bf_voting_mode(desc.get_voting_mode());
     daal_parameter.voteWeights = daal_voting_mode;
 
+    check_infer_column_count(dynamic_cast_to_knn_model<Task, brute_force_model_impl<Task>>(m)
+                                 ->get_data()
+                                 .get_column_count(),
+                             data.get_column_count());
     const auto model_ptr = convert_onedal_to_daal_knn_model<Float, Task>(m);
 
     interop::status_to_exception(

@@ -32,15 +32,13 @@ typedef daal::data_management::NumericTable::StorageLayout NTLayout;
 
 constexpr uint32_t floatExpMask  = 0x7f800000u;
 constexpr uint32_t floatFracMask = 0x007fffffu;
-constexpr uint32_t floatZeroBits = 0x00000000u;
 
 constexpr uint64_t doubleExpMask  = 0x7ff0000000000000ull;
 constexpr uint64_t doubleFracMask = 0x000fffffffffffffull;
-constexpr uint64_t doubleZeroBits = 0x0000000000000000ull;
 
-bool valuesAreNotFinite(const float * dataPtr, size_t n, bool allowNaN);
-
-bool valuesAreNotFinite(const double * dataPtr, size_t n, bool allowNaN);
+// Instantiated for float and double in finiteness_checker.cpp, which is built for the base CPU only
+template <typename DataType>
+bool valuesAreNotFinite(const DataType * dataPtr, size_t n, bool allowNaN);
 
 template <typename DataType, CpuType cpu>
 services::Status allValuesAreFiniteImpl(NumericTable & table, bool allowNaN, bool * finiteness);

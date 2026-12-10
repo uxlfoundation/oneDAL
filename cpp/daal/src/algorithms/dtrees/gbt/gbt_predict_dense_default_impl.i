@@ -25,13 +25,13 @@
 #ifndef __GBT_PREDICT_DENSE_DEFAULT_IMPL_I__
 #define __GBT_PREDICT_DENSE_DEFAULT_IMPL_I__
 
-#include "data_management/data/internal/finiteness_checker.h"
 #include "src/algorithms/dtrees/dtrees_feature_type_helper.h"
 #include "src/algorithms/dtrees/dtrees_model_impl.h"
 #include "src/algorithms/dtrees/dtrees_predict_dense_default_impl.i"
 #include "src/algorithms/dtrees/dtrees_train_data_helper.i"
 #include "src/algorithms/dtrees/gbt/gbt_internal.h"
 #include "src/algorithms/dtrees/gbt/gbt_model_impl.h"
+#include "src/externals/service_math.h"
 #include "src/services/service_arrays.h"
 #include "src/services/service_defines.h"
 #include "src/services/service_environment.h"
@@ -88,7 +88,7 @@ inline FeatureIndexType updateIndexDense(FeatureIndexType idx, algorithmFPType v
                                          const PredictDispatcher<false, true> & dispatcher)
 {
     // Only continious features, missing values might be present
-    if (checkFinitenessByComparison(valueFromDataSet))
+    if (daal::internal::MathInst<algorithmFPType, DAAL_BASE_CPU>::sIsNaN(valueFromDataSet))
     {
         // If defaultLeft == 1 and value is missing we go to left child, if it is 0 we go to right child
         return idx * 2 + (defaultLeft[idx] != 1);
@@ -105,7 +105,7 @@ inline FeatureIndexType updateIndexDense(FeatureIndexType idx, algorithmFPType v
                                          const PredictDispatcher<true, true> & dispatcher)
 {
     // Continious and categorical features, missing values might be present
-    if (checkFinitenessByComparison(valueFromDataSet))
+    if (daal::internal::MathInst<algorithmFPType, DAAL_BASE_CPU>::sIsNaN(valueFromDataSet))
     {
         // If defaultLeft == 1 and value is missing we go to left child, if it is 0 we go to right child
         return idx * 2 + (defaultLeft[idx] != 1);
@@ -152,7 +152,7 @@ inline FeatureIndexType updateIndex(FeatureIndexType idx, algorithmFPType valueF
                                     FeatureIndexType splitFeature, const PredictDispatcher<false, true> & dispatcher)
 {
     // Only continious features, missing values might be present
-    if (checkFinitenessByComparison(valueFromDataSet))
+    if (daal::internal::MathInst<algorithmFPType, DAAL_BASE_CPU>::sIsNaN(valueFromDataSet))
     {
         // If defaultLeft == 1 and value is missing we go to left child, if it is 0 we go to right child
         return leftChildIndexes[idx] + ((idx != leftChildIndexes[idx]) && (defaultLeft[idx] != 1));
@@ -169,7 +169,7 @@ inline FeatureIndexType updateIndex(FeatureIndexType idx, algorithmFPType valueF
                                     FeatureIndexType splitFeature, const PredictDispatcher<true, true> & dispatcher)
 {
     // Continious and categorical features, missing values might be present
-    if (checkFinitenessByComparison(valueFromDataSet))
+    if (daal::internal::MathInst<algorithmFPType, DAAL_BASE_CPU>::sIsNaN(valueFromDataSet))
     {
         // If defaultLeft == 1 and value is missing we go to left child, if it is 0 we go to right child
         return leftChildIndexes[idx] + ((idx != leftChildIndexes[idx]) && (defaultLeft[idx] != 1));
@@ -283,7 +283,7 @@ inline bool hasMissingValues(const algorithmFPType * x, size_t n)
 {
     bool hasMissing = false;
     PRAGMA_OMP_SIMD_ARGS(reduction(| : hasMissing))
-    for (size_t i = 0; i < n; ++i) hasMissing |= checkFinitenessByComparison(x[i]);
+    for (size_t i = 0; i < n; ++i) hasMissing |= daal::internal::MathInst<algorithmFPType, DAAL_BASE_CPU>::sIsNaN(x[i]);
     return hasMissing;
 }
 
