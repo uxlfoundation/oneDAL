@@ -26,6 +26,13 @@
 #include <thread>
 #include <vector>
 
+#ifdef __linux__
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 #include "oneapi/dal/test/engine/common.hpp"
 #include "oneapi/dal/detail/memory.hpp"
 #include "oneapi/dal/detail/profiler.hpp"
@@ -509,6 +516,41 @@ TEST("profiler replaces a block whose address is recorded again without a free")
     prof::profiler_record_free(&block);
 }
 
+TEST("profiler keeps every recorded block through frees in any order") {
+    start_recording();
+    // Enough addresses, 16 bytes apart, to crowd and grow the tables that hold the blocks.
+    constexpr std::size_t n = 200000;
+    std::vector<char> addresses(n * 16);
+    const auto address = [&](std::size_t i) {
+        return &addresses[i * 16];
+    };
+    // A permutation of the blocks: a step coprime to their number.
+    const auto shuffled = [&](std::size_t i) {
+        return (i * 7919) % n;
+    };
+    std::uint64_t held = 0;
+    {
+        auto outer = prof::profiler::start_task("outer");
+        for (std::size_t i = 0; i < n; ++i) {
+            prof::profiler_record_alloc(address(i), i + 1, prof::profiler_memory_kind::host);
+            held += i + 1;
+        }
+    }
+    REQUIRE(prof::profiler_report()[0].held_bytes[host_memory] == held);
+    // Every block has its own size, so the bytes still held tell whether the right ones are gone.
+    for (std::size_t i = 0; i < n / 2; ++i) {
+        prof::profiler_record_free(address(shuffled(i)));
+        held -= shuffled(i) + 1;
+    }
+    REQUIRE(prof::profiler_report()[0].held_bytes[host_memory] == held);
+    for (std::size_t i = n / 2; i < n; ++i) {
+        prof::profiler_record_free(address(shuffled(i)));
+    }
+    const rows_t rows = prof::profiler_report();
+    REQUIRE(rows[0].held_bytes[host_memory] == 0);
+    REQUIRE(rows[0].alloc_count[host_memory] == n);
+}
+
 constexpr int host_to_device = static_cast<int>(prof::profiler_transfer_kind::host_to_device);
 constexpr int device_to_host = static_cast<int>(prof::profiler_transfer_kind::device_to_host);
 constexpr int device_to_device = static_cast<int>(prof::profiler_transfer_kind::device_to_device);
@@ -656,17 +698,50 @@ TEST("profiler output does not grow with the number of runs") {
         return found;
     };
     const std::string self = std::filesystem::read_symlink("/proc/self/exe").string();
+    // The child is started without a shell: this binary, the hidden test, and the level in its environment.
     const auto child_stderr = [&](int level) {
-        const std::string command = "ONEDAL_VERBOSE=" + std::to_string(level) + " '" + self +
-                                    "' '[.profiler_child]' 2>&1 >/dev/null";
+        std::vector<std::string> variables;
+        for (char** variable = environ; *variable; ++variable) {
+            if (std::string(*variable).rfind("ONEDAL_VERBOSE=", 0) != 0) {
+                variables.emplace_back(*variable);
+            }
+        }
+        variables.push_back("ONEDAL_VERBOSE=" + std::to_string(level));
+        std::vector<char*> envp;
+        for (std::string& variable : variables) {
+            envp.push_back(variable.data());
+        }
+        envp.push_back(nullptr);
+        std::string filter = "[.profiler_child]";
+        std::string program = self;
+        char* const argv[] = { program.data(), filter.data(), nullptr };
+
+        int ends[2];
+        REQUIRE(pipe(ends) == 0);
+        posix_spawn_file_actions_t actions;
+        REQUIRE(posix_spawn_file_actions_init(&actions) == 0);
+        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+        posix_spawn_file_actions_adddup2(&actions, ends[1], STDERR_FILENO);
+        posix_spawn_file_actions_addclose(&actions, ends[0]);
+        posix_spawn_file_actions_addclose(&actions, ends[1]);
+        pid_t child = -1;
+        const int spawned =
+            posix_spawn(&child, program.c_str(), &actions, nullptr, argv, envp.data());
+        posix_spawn_file_actions_destroy(&actions);
+        REQUIRE(spawned == 0);
+        close(ends[1]);
         std::string text;
-        FILE* const pipe = popen(command.c_str(), "r");
-        REQUIRE(pipe != nullptr);
+        FILE* const stream = fdopen(ends[0], "r");
+        REQUIRE(stream != nullptr);
         char buffer[4096];
-        for (std::size_t got; (got = std::fread(buffer, 1, sizeof(buffer), pipe)) > 0;) {
+        for (std::size_t got; (got = std::fread(buffer, 1, sizeof(buffer), stream)) > 0;) {
             text.append(buffer, got);
         }
-        REQUIRE(pclose(pipe) == 0);
+        std::fclose(stream);
+        int status = -1;
+        REQUIRE(waitpid(child, &status, 0) == child);
+        REQUIRE(WIFEXITED(status));
+        REQUIRE(WEXITSTATUS(status) == 0);
         return text;
     };
 
