@@ -551,11 +551,13 @@ is listed here with its cause.
   `-DNDEBUG` to Linux, where neither build sets it) changes the release and is
   left to a separate decision.
 
-- **Linux: the libraries record different `DT_NEEDED` entries.** File lists,
-  exported symbols and undefined symbols are the same, and sizes differ by
+- **Linux: the libraries record different `DT_NEEDED` entries.** File lists and
+  undefined symbols are the same, exports too except the three linker symbols
+  below, and sizes differ by
   2% or less. Two link choices differ:
   - Bazel links with `--as-needed` (`cc_toolchain_lnx.bzl`), so a library
-    records only what it uses. Make also records libraries none of its
+    records only what it uses, apart from `libpthread` and `libdl`, which it
+    links with `--no-as-needed` as Make does. Make also records libraries none of its
     symbols resolve to: `libm` in `libonedal_parameters.so` and
     `libonedal_thread.so`; `libm`, `libsvml`,
     `libirng` and `libintlc` in `libonedal_dpc.so`; and, in
