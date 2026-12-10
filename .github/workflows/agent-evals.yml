@@ -96,14 +96,14 @@ jobs:
               + [$open[] as $g | [$rows[] | select(.grader == $g and .tier != "retired")]
                   | sort_by(({"smoke": 0, "scored": 1, "hard": 2}[.tier]), .id) | .[0].id]
             | unique | join(" ")' "$rows")
-          # exclude-tasks: the retired tasks plus fix_cel_thread_race (intel/dokimi#1695); no leading space when retired is empty
+          # exclude-tasks: the retired tasks; no leading space when retired is empty
           # on a pull request also build_make_gnu (48 min, Make) and the dokimi:mutation tasks (about an hour each): the monthly and manual runs check them
           pr_skip="build_make_gnu"
           pr_only=""
           if [ "$EVENT" = pull_request ]; then
             pr_only="$pr_skip $(jq -r '[.[] | select(.grader == "dokimi:mutation") | .id] | join(" ")' "$rows")"
           fi
-          exclude=$(printf '%s\n' $retired fix_cel_thread_race $pr_only | sort -u | paste -sd' ' -)
+          exclude=$(printf '%s\n' $retired $pr_only | sort -u | paste -sd' ' -)
           echo "retired=$retired" >> "$GITHUB_OUTPUT"
           echo "exclude=$exclude" >> "$GITHUB_OUTPUT"
           echo "smoke=$smoke" >> "$GITHUB_OUTPUT"
@@ -119,16 +119,16 @@ jobs:
       contents: read
     # intel/dokimi main; keep the two SHAs equal, and update them together with any change the new version needs in
     # repo-eval.yaml or the tasks
-    uses: intel/dokimi/.github/workflows/repo-eval.yml@ead65f9f03ef7f982f86b5d3c6db479fb567a1f3
+    uses: intel/dokimi/.github/workflows/repo-eval.yml@46003e6fb18358eac8f2a591d0fbc981a0a08e5a
     with:
-      dokimi-ref: ead65f9f03ef7f982f86b5d3c6db479fb567a1f3
+      dokimi-ref: 46003e6fb18358eac8f2a591d0fbc981a0a08e5a
       manifest: dev/agent_evals/repo-eval.yaml
       tasks: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.tasks || 'all') || 'changed' }}
       # retired tasks are left out of `all` and of the smoke set; a task named by hand on workflow_dispatch is skipped too
       exclude-tasks: ${{ needs.plan.outputs.exclude }}
       smoke-tasks: ${{ needs.plan.outputs.smoke }}
-      # fix_cel_thread_race (excluded above) needs 4+ Intel CPUs (task.json `host`): checked locally with
-      # `dokimi eval check` on an Intel host, a one-task job of an unsupported task fails (intel/dokimi#1695).
+      # A task passes its job when only its task.json host needs are unmet (fix_cel_thread_race: 4+ Intel CPUs, reported as skipped here).
+      # tasks-gate fails the run only when no selected task was checked at all.
       allow-unsupported: true
       # a failed guidance claim fails the job; unresolved claims stay report only
       scan-fail-on: fail

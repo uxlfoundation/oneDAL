@@ -83,9 +83,9 @@ dokimi eval check .@HEAD --manifest $M --task build_kmeans_host --warm   # self-
   when it changes the harness (the workflow, the manifest, or a file under `dev/agent_evals/` outside `tasks/`).
   A guidance-only change runs no task job. Not on a pull request: `build_make_gnu` (48 min, Make) and the
   `dokimi:mutation` tasks (about an hour each); the monthly and manual runs check them. The monthly run
-  (`cron: '0 3 1 * *'`, the 1st of each month, 03:00 UTC) and `workflow_dispatch` check every task except
-  `fix_cel_thread_race`, which needs 4+ Intel CPUs (task.json `host`) that hosted runners lack, so CI skips it; check it
-  locally with `dokimi eval check` (intel/dokimi#1695).
+  (`cron: '0 3 1 * *'`, the 1st of each month, 03:00 UTC) and `workflow_dispatch` check every task. `fix_cel_thread_race`
+  needs 4+ Intel CPUs (task.json `host`) that hosted runners lack, so its job reports it as skipped there (not a fail);
+  it is checked for real only by `dokimi eval check` on an Intel host, run locally.
 
 The checks are dokimi's reusable `repo-eval.yml` workflow, pinned by commit SHA (the `uses:` ref and `dokimi-ref`).
 Agent runs stay manual: they cost tokens and depend on the agent being measured. Rerun them after a large change to

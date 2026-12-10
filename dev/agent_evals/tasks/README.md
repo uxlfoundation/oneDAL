@@ -97,7 +97,7 @@ Each task has a `tier` in its `task.json`; a missing key means `scored`. dokimi 
 | `hard` | `fix_cel_thread_race`, `fix_df_extratrees_reg`, `test_add_minkowski` | ceiling probe for stronger models, reported apart from the headline |
 | `retired` | none now | left out of CI's `tasks: all` self-check and of the headline you report (`dokimi repo run` still takes them). A task moves here when its pilot is too easy to compare (6/6 in both arms), or when its gold is mostly CI and convention threads. Check one by hand with `dokimi repo tasks check --task <id>` |
 
-`.github/workflows/agent-evals.yml` reads the tiers with jq: its `plan` job passes the retired tasks, `fix_cel_thread_race` and the
+`.github/workflows/agent-evals.yml` reads the tiers with jq: its `plan` job passes the retired tasks and the
 pull-request skips (`build_make_gnu`, the mutation tasks) as `exclude-tasks`, and the smoke set as `smoke-tasks`. The smoke set is every `smoke`-tier task plus one task
 for each grader no smoke task covers (the best non-retired task of that grader). `dokimi repo run` (agent scores)
 still takes every task directory, so the tiers only shape the CI self-check and the headline you choose to report.
@@ -105,7 +105,7 @@ still takes every task directory, so the tiers only shape the CI self-check and 
 `fix_cel_thread_race` only fails on hardware where the race can happen. It was measured to need at least 3 CPUs,
 as oneTBB counts them (the affinity mask and the cgroup quota), and it was never seen on AMD EPYC 7763. The task
 therefore declares `"host": {"min_cpus": 4, "cpu_vendors": ["GenuineIntel"]}`; on other hosts dokimi reports the
-task unsupported instead of a false pass (`repo run` runs no agent there; `repo tasks check` skips the null run).
+task unsupported instead of a false pass (`repo run` runs no agent there; `repo tasks check` skips the null run). The hosted CI job reports it as skipped; `dokimi eval check` on an Intel host checks it for real.
 
 ### test (2): write tests that would catch bugs
 
