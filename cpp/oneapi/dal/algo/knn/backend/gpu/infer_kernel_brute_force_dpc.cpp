@@ -93,7 +93,13 @@ static infer_result<Task> kernel(const descriptor_t<Task>& desc,
     const std::int64_t infer_row_count = infer.get_row_count();
     const std::int64_t neighbor_count = desc.get_neighbor_count();
 
-    ONEDAL_ASSERT(train.get_column_count() == infer.get_column_count());
+    // A throw on one rank would leave the other ranks waiting in the allgather.
+    if (distr_mode) {
+        ONEDAL_ASSERT(train.get_column_count() == infer.get_column_count());
+    }
+    else {
+        check_infer_column_count(train.get_column_count(), infer.get_column_count());
+    }
 
     auto arr_responses = array<res_t>{};
     auto wrapped_responses = pr::ndview<res_t, 1>{};
