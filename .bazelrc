@@ -34,6 +34,11 @@ build:windows --action_env=INCLUDE
 build:windows --action_env=LIB
 build:windows --incompatible_strict_action_env
 
+# Config files the Intel compilers read instead of the default `icx.cfg`;
+# conda-forge points them at its sysroot, which the toolchain probe has already seen.
+build --action_env=ICXCFG
+build --action_env=ICPXCFG
+
 # Windows stores the variable as `Path` (cmd) or `PATH` (MSYS bash); forward both.
 test --test_env=PATH
 test --test_env=Path

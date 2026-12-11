@@ -38,6 +38,7 @@ on:
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/instructions/**'
       - '.github/workflows/check-intel-urls.yml'
+      - '.github/workflows/ci-bazel-conda.yml'
       - '.github/workflows/ci-conda-recipe.yml'
       - '.github/workflows/coverity.yml'
       - '.github/workflows/docker-validation-nightly.yml'
@@ -360,10 +361,11 @@ jobs:
           - leg: clang
             runner: ubuntu-24.04
             algo: kmeans
-          - leg: clang-libcxx
+          # Clang with libc++ unpacked into a directory of its own, as a sanitized libc++
+          # would be installed, and passed through BAZEL_CXXOPTS/BAZEL_LINKOPTS.
+          - leg: clang-libcxx-prefix
             runner: ubuntu-24.04
-            algo: linear_regression
-            flags: --cxxopt=-stdlib=libc++ --linkopt=-stdlib=libc++
+            algo: pca
           # The oldest supported gcc (Ubuntu 22.04 default).
           - leg: gcc11
             runner: ubuntu-22.04
@@ -387,11 +389,22 @@ jobs:
             exit 1
           fi
           clang --version
-      - name: Install libc++
-        if: matrix.leg == 'clang-libcxx'
+      - name: Unpack libc++ into a prefix
+        if: matrix.leg == 'clang-libcxx-prefix'
         run: |
           clang_major=$(clang -dumpversion | cut -d. -f1)
-          sudo apt-get install -y "libc++-${clang_major}-dev" "libc++abi-${clang_major}-dev"
+          cd "${RUNNER_TEMP}"
+          sudo apt-get update -qq
+          apt-get download "libc++-${clang_major}-dev" "libc++1-${clang_major}" \
+              "libc++abi-${clang_major}-dev" "libc++abi1-${clang_major}" \
+              "libunwind-${clang_major}" "libunwind-${clang_major}-dev"
+          for deb in ./*.deb; do dpkg -x "${deb}" libcxx; done
+          prefix="${RUNNER_TEMP}/libcxx/usr/lib/llvm-${clang_major}"
+          {
+            echo "BAZEL_CXXOPTS=-nostdinc++:-isystem${prefix}/include/c++/v1"
+            echo "BAZEL_LINKOPTS=-stdlib=libc++:-L${prefix}/lib:-Wl,-rpath,${prefix}/lib"
+            echo "LIBCXX_PREFIX=${prefix}"
+          } >> "$GITHUB_ENV"
       - name: Install Bazel
         run: |
           .ci/env/bazelisk.sh
@@ -403,7 +416,7 @@ jobs:
         run: |
           case "${{ matrix.leg }}" in
             clang) cap=150M ;;
-            clang-libcxx) cap=200M ;;
+            clang-libcxx-prefix) cap=200M ;;
             gcc11) cap=350M ;;
             *) cap=400M ;;
           esac
@@ -426,9 +439,9 @@ jobs:
           path: ${{ runner.temp }}/bazel-repo
           key: bazel-repo-linux-x64-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'dev/bazel/deps/*.bzl') }}
       - name: Bazel tests
-        run: bazel test --cpu=avx2 ${{ matrix.flags }} //cpp/oneapi/dal/algo/${{ matrix.algo }}:tests
+        run: bazel test --cpu=avx2 //cpp/oneapi/dal/algo/${{ matrix.algo }}:tests
       - name: Bazel example
-        run: bazel test --cpu=avx2 ${{ matrix.flags }} //examples/oneapi/cpp:${{ matrix.algo }}
+        run: bazel test --cpu=avx2 //examples/oneapi/cpp:${{ matrix.algo }}
       - name: Check the compiler
         run: |
           # The C runtime objects carry a GCC tag in every build, so look for clang.
@@ -438,6 +451,13 @@ jobs:
           if [ "${built_by}" != "${expected}" ]; then
             echo "Expected a ${expected} build, got ${built_by}" >&2
             exit 1
+          fi
+          if [ -n "${LIBCXX_PREFIX:-}" ]; then
+            ldd "bazel-bin/cpp/oneapi/dal/algo/${{ matrix.algo }}/test_batch_host" | tee ldd.txt
+            if ! grep -q "libc++.so.1 => ${LIBCXX_PREFIX}/lib/" ldd.txt; then
+              echo "Expected libc++ from ${LIBCXX_PREFIX}" >&2
+              exit 1
+            fi
           fi
       # Clang analysis of the release graph (--nobuild, a minute or two), the only per-PR
       # clang check of it. On a pull request it runs only when the PR touches Bazel files.
