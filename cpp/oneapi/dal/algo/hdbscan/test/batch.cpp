@@ -1177,11 +1177,13 @@ TEMPLATE_LIST_TEST_M(hdbscan_batch_test,
 
     const auto x = make_table<Float>(single_root_data, single_root_row_count, 2);
 
-    // Every point falls out of the root at the same lambda, so scikit-learn keeps them all in
-    // one cluster with membership 1, and the leaf root's size of 0 never trips max_cluster_size.
+    // single_root_row_count == 16, so both values put min_cluster_size above the row count.
     const std::int64_t min_cluster_size = GENERATE(17, 100);
     const std::int64_t max_cluster_size = GENERATE(0, 4);
     CAPTURE(min_cluster_size, max_cluster_size);
+
+    // Every point falls out of the root at the same lambda, so scikit-learn keeps them all in
+    // one cluster with membership 1, and the leaf root's size of 0 never trips max_cluster_size.
     const std::vector<std::int32_t> ref_labels(single_root_row_count, 0);
     const std::vector<double> ref_probabilities(single_root_row_count, 1.0);
 
