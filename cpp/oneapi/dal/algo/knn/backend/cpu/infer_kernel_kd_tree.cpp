@@ -99,6 +99,8 @@ static infer_result<Task> call_daal_kernel(const context_cpu& ctx,
     const auto daal_data = interop::convert_to_daal_table<Float>(data);
 
     const auto model_ptr = dynamic_cast_to_knn_model<Task, kd_tree_model_impl<Task>>(m);
+    check_infer_column_count(model_ptr->get_interop()->get_daal_model()->getNumberOfFeatures(),
+                             data.get_column_count());
 
     interop::status_to_exception(interop::call_daal_kernel<Float, daal_knn_kd_tree_kernel_t>(
         ctx,

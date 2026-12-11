@@ -27,6 +27,8 @@
 
 #include "finiteness_checker_impl.i"
 
+#include <limits>
+
 namespace daal
 {
 namespace data_management
@@ -39,17 +41,6 @@ using namespace daal::internal;
 
 const size_t BLOCK_SIZE       = 8192;
 const size_t THREADING_BORDER = 262144;
-
-template <typename DataType>
-DataType getInf()
-{
-    DataType inf;
-    if (sizeof(DataType) == 4)
-        *((uint32_t *)(&inf)) = floatExpMask;
-    else
-        *((uint64_t *)(&inf)) = doubleExpMask;
-    return inf;
-}
 
 // These functions are used for AVX2, AVX512 and SVE
 // and are therefore outside of their separate
@@ -74,7 +65,7 @@ DataType computeSumSIMD(size_t nDataPtrs, size_t nElementsPerPtr, const DataType
 
     daal::services::internal::TArray<DataType, cpu> partialSumsArr(nTotalBlocks);
     DataType * pSums = partialSumsArr.get();
-    if (!pSums) return getInf<DataType>();
+    if (!pSums) return std::numeric_limits<DataType>::infinity();
     for (size_t iBlock = 0; iBlock < nTotalBlocks; ++iBlock) pSums[iBlock] = 0;
 
     daal::conditional_threader_for(inParallel, nTotalBlocks, [&](size_t iBlock) {
@@ -151,7 +142,7 @@ double computeSumSOASIMD(NumericTable & table, bool & sumIsFinite, services::Sta
 
     if (breakFlag)
     {
-        sum         = getInf<double>();
+        sum         = std::numeric_limits<double>::infinity();
         sumIsFinite = false;
     }
     else

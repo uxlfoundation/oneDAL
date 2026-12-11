@@ -20,6 +20,7 @@
 #include "services/env_detect.h"
 #include "src/services/service_data_utils.h"
 #include "src/externals/service_dispatch.h"
+#include "src/externals/service_math.h"
 #include "src/threading/threading.h"
 #include "service_numeric_table.h"
 #include "src/algorithms/service_error_handling.h"
@@ -33,25 +34,18 @@ namespace internal
 {
 using namespace daal::internal;
 
-bool valuesAreNotFinite(const float * dataPtr, size_t n, bool allowNaN)
+template <typename DataType>
+bool valuesAreNotFinite(const DataType * dataPtr, size_t n, bool allowNaN)
 {
-    const uint32_t * uint32Ptr = (const uint32_t *)dataPtr;
-
+    using Math = MathInst<DataType, DAAL_BASE_CPU>;
     for (size_t i = 0; i < n; ++i)
-        // check: all value exponent bits are 1 (so, it's inf or nan) and it's not allowed nan
-        if (floatExpMask == (uint32Ptr[i] & floatExpMask) && !(floatZeroBits != (uint32Ptr[i] & floatFracMask) && allowNaN)) return true;
+        // One test per element: sIsInf(x) || sIsNaN(x) is not folded into one compare and it is slower
+        if (allowNaN ? Math::sIsInf(dataPtr[i]) : !Math::sIsFinite(dataPtr[i])) return true;
     return false;
 }
 
-bool valuesAreNotFinite(const double * dataPtr, size_t n, bool allowNaN)
-{
-    const uint64_t * uint64Ptr = (const uint64_t *)dataPtr;
-
-    for (size_t i = 0; i < n; ++i)
-        // check: all value exponent bits are 1 (so, it's inf or nan) and it's not allowed nan
-        if (doubleExpMask == (uint64Ptr[i] & doubleExpMask) && !(doubleZeroBits != (uint64Ptr[i] & doubleFracMask) && allowNaN)) return true;
-    return false;
-}
+template bool valuesAreNotFinite<float>(const float * dataPtr, size_t n, bool allowNaN);
+template bool valuesAreNotFinite<double>(const double * dataPtr, size_t n, bool allowNaN);
 
 template <typename DataType>
 DAAL_EXPORT bool allValuesAreFinite(NumericTable & table, bool allowNaN)
