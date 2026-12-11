@@ -238,7 +238,7 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
     if (_cd.malloc_errors) return Status(daal::services::ErrorMemoryAllocationFailed);
 
     /* Rows and features splitting by blocks */
-    const size_t blockSize          = getDefaultBatchModeBlockSize<cpu>(_cd.nVectors);
+    const size_t blockSize          = getDefaultBatchModeBlockSize<cpu>(_cd.nVectors, _cd.nFeatures);
     const size_t numRowsInBlock     = (_cd.nVectors > blockSize) ? blockSize : _cd.nVectors;
     const size_t numRowsBlocks      = _cd.nVectors / numRowsInBlock;
     const size_t numRowsInLastBlock = numRowsInBlock + (_cd.nVectors - numRowsBlocks * numRowsInBlock);
@@ -309,11 +309,6 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
         });
     } /* end for  DAAL_PROFILER_TASK(LowOrderMomentsBatchTask.ProcessBlocks); */
 
-    /* Number of already merged values */
-    algorithmFPType n_current = 0;
-
-    bool bMemoryAllocationFailed = false;
-
     /* "Short names" for result arrays */
     algorithmFPType * _min   = _cd.resultArray[(int)minimum];
     algorithmFPType * _max   = _cd.resultArray[(int)maximum];
@@ -328,83 +323,46 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
 
     {
         DAAL_PROFILER_TASK(LowOrderMomentsBatchTask.MergeBlocks);
-        /* Merge results by TLS buffers */
-        tls_data.reduce([&](tls_moments_data_t<algorithmFPType, cpu> * _td) {
-            if (_td->malloc_errors)
+        typedef tls_moments_data_t<algorithmFPType, cpu> tls_data_t;
+        /* The TLS buffers, in the order of the merge */
+        size_t nTls = 0;
+        tls_data.reduce([&](tls_data_t *) { nTls++; });
+        daal::services::internal::TArray<tls_data_t *, cpu> tlsList(nTls);
+        bool bMemoryAllocationFailed = (nTls > 0 && !tlsList.get());
+        size_t iTls                  = 0;
+        tls_data.reduce([&](tls_data_t * _td) {
+            bMemoryAllocationFailed = bMemoryAllocationFailed || _td->malloc_errors;
+            if (tlsList.get()) tlsList[iTls++] = _td;
+        });
+        if (bMemoryAllocationFailed || !safeStat)
+        {
+            tls_data.reduce([](tls_data_t * _td) { delete _td; });
+            if (bMemoryAllocationFailed) return Status(daal::services::ErrorMemoryAllocationFailed);
+            DAAL_CHECK_SAFE_STATUS();
+        }
+
+        /* Columns that a task merges from all TLS buffers: one parallel loop, and the results stay in cache */
+        const size_t featuresPerTask = 1024;
+        const size_t nFeatureBlocks  = (_cd.nFeatures + featuresPerTask - 1) / featuresPerTask;
+        const auto mergeFeatures     = [&](size_t iFeatureBlock) {
+            const size_t _jstart = iFeatureBlock * featuresPerTask;
+            const size_t _jend   = (_jstart + featuresPerTask > _cd.nFeatures) ? _cd.nFeatures : _jstart + featuresPerTask;
+            /* Number of already merged values */
+            algorithmFPType n_current = 0;
+            for (size_t i = 0; i < nTls; i++)
             {
-                bMemoryAllocationFailed = true;
-                delete _td;
-                return;
-            }
-            if (!safeStat)
-            {
-                delete _td;
-                return;
-            }
-            /* loop invariants */
-            algorithmFPType n1_p_n2 = n_current + _td->nvectors;
-            algorithmFPType n1_m_n2 = n_current * _td->nvectors;
-            /* 0 on the first merge, where a select keeps a huge delta from giving inf * 0 */
-            algorithmFPType delta_scale    = n1_m_n2 / n1_p_n2;
-            algorithmFPType mean_scale     = algorithmFPType(1.0) / (n1_p_n2);
-            algorithmFPType variance_scale = algorithmFPType(1.0) / (n1_p_n2 - algorithmFPType(1.0));
+                const tls_data_t * const _td = tlsList[i];
+                /* loop invariants */
+                algorithmFPType n1_p_n2 = n_current + _td->nvectors;
+                algorithmFPType n1_m_n2 = n_current * _td->nvectors;
+                /* 0 on the first merge, where a select keeps a huge delta from giving inf * 0 */
+                algorithmFPType delta_scale    = n1_m_n2 / n1_p_n2;
+                algorithmFPType mean_scale     = algorithmFPType(1.0) / (n1_p_n2);
+                algorithmFPType variance_scale = algorithmFPType(1.0) / (n1_p_n2 - algorithmFPType(1.0));
 
-#undef _THREAD_REDUCTION_MIN_SIZE_
-#define _THREAD_REDUCTION_MIN_SIZE_ 128
-
-            /* Make reduction stage threaded for wide matrices */
-            if (_cd.nFeatures >= _THREAD_REDUCTION_MIN_SIZE_)
-            {
-
-#undef _FEATURE_BLOCK_SIZE_
-#define _FEATURE_BLOCK_SIZE_ 32
-                const size_t numFeaturesInBlock     = (_cd.nFeatures > _FEATURE_BLOCK_SIZE_) ? _FEATURE_BLOCK_SIZE_ : _cd.nFeatures;
-                const size_t numFeatureBlocks       = _cd.nFeatures / numFeaturesInBlock;
-                const size_t numFeaturesInLastBlock = numFeaturesInBlock + (_cd.nFeatures - numFeatureBlocks * numFeaturesInBlock);
-
-                daal::threader_for(numFeatureBlocks, 1, [&](int iFeatureBlock) {
-                    size_t _jstart = iFeatureBlock * numFeaturesInBlock;
-                    size_t _jend   = _jstart + ((iFeatureBlock < (numFeatureBlocks - 1)) ? numFeaturesInBlock : numFeaturesInLastBlock);
-
-                    PRAGMA_OMP_SIMD
-                    PRAGMA_VECTOR_ALWAYS
-                    for (size_t j = _jstart; j < _jend; j++)
-                    {
-#if defined _MEAN_ENABLE_ || defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
-                        algorithmFPType delta = _td->mean[j] - _mean[j];
-    #ifdef _MEAN_ENABLE_
-                        _mean[j] = (_mean[j] * n_current + _td->mean[j] * _td->nvectors) * mean_scale; /* merging means */
-    #endif
-#endif
-
-#ifdef _SUM_ENABLE_
-                        if (_td->keepSums) _sum[j] += _td->sum[j];
-#endif
-#ifdef _SUM2_ENABLE_
-                        if (_td->keepSums) _sum2[j] += _td->sum2[j];
-#endif
-#if defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
-                        _sum2c[j] = (_td->varc[j] + _varc[j] * (n_current - 1)
-                                     + (delta_scale > 0 ? delta * delta * delta_scale : algorithmFPType(0))); /* merging _sum2c */
-#endif
-#if defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
-                        _varc[j] = _sum2c[j] * variance_scale; /* merging variances */
-#endif
-
-#ifdef _MIN_ENABLE_
-                        if (_td->min[j] < _min[j]) _min[j] = _td->min[j]; /* merging min */
-#endif
-#ifdef _MAX_ENABLE_
-                        if (_td->max[j] > _max[j]) _max[j] = _td->max[j]; /* merging max */
-#endif
-                    }
-                });
-            } /* if(_cd.nFeatures >= _THREAD_REDUCTION_MIN_SIZE_) */
-            else /* if(_cd.nFeatures < _THREAD_REDUCTION_MIN_SIZE_) */
-            {
                 PRAGMA_OMP_SIMD
                 PRAGMA_VECTOR_ALWAYS
-                for (size_t j = 0; j < _cd.nFeatures; j++)
+                for (size_t j = _jstart; j < _jend; j++)
                 {
 #if defined _MEAN_ENABLE_ || defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
                     algorithmFPType delta = _td->mean[j] - _mean[j];
@@ -434,17 +392,18 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
                     if (_td->max[j] > _max[j]) _max[j] = _td->max[j]; /* merging max */
 #endif
                 }
-            } /* if(_cd.nFeatures < _THREAD_REDUCTION_MIN_SIZE_) */
-
-            /* Increase number of already merged values */
-            n_current += _td->nvectors;
-
-            delete _td;
-        });
-
-        if (bMemoryAllocationFailed) return Status(daal::services::ErrorMemoryAllocationFailed);
-
-        DAAL_CHECK_SAFE_STATUS();
+                n_current += _td->nvectors;
+            }
+        };
+        if (nFeatureBlocks > 1)
+        {
+            daal::threader_for(nFeatureBlocks, 1, mergeFeatures);
+        }
+        else
+        {
+            mergeFeatures(0);
+        }
+        for (size_t i = 0; i < nTls; i++) delete tlsList[i];
 
         /* Final loop for std deviations and variations */
 #if (defined _STDEV_ENABLE_ || defined _VART_ENABLE_)

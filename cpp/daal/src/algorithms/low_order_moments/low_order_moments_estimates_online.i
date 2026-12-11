@@ -274,7 +274,7 @@ Status compute_estimates(NumericTable * dataTable, PartialResult * partialResult
 #endif
 
     /* Rows and features splitting by blocks */
-    const size_t blockSize          = getDefaultBatchModeBlockSize<cpu>(_cd.nVectors);
+    const size_t blockSize          = getDefaultBatchModeBlockSize<cpu>(_cd.nVectors, _cd.nFeatures);
     const size_t numRowsInBlock     = (_cd.nVectors > blockSize) ? blockSize : _cd.nVectors;
     const size_t numRowsBlocks      = _cd.nVectors / numRowsInBlock;
     const size_t numRowsInLastBlock = numRowsInBlock + (_cd.nVectors - numRowsBlocks * numRowsInBlock);
