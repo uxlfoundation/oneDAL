@@ -87,6 +87,20 @@ def test_non_library_files_are_not_gated(monkeypatch, tmp_path):
     assert rc == 0
 
 
+def test_uppercase_windows_library_is_gated(monkeypatch, tmp_path, capsys):
+    rc = run(monkeypatch, tmp_path, {"bin/ONEDAL.DLL": 1000}, {"bin/ONEDAL.DLL": 5000}, "--max-size-ratio", "1.5")
+    assert rc == 1
+    assert "Library size ratio failures: 1" in capsys.readouterr().out
+
+
+def test_gate_with_no_library_compared_fails(monkeypatch, tmp_path, capsys):
+    rc = run(monkeypatch, tmp_path, {"share/notes.txt": 10}, {"share/notes.txt": 10}, "--max-size-ratio", "1.5")
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "no library was compared" in out
+    assert "Release comparison failed" in out
+
+
 def test_zero_size_libraries(monkeypatch, tmp_path):
     assert run(monkeypatch, tmp_path / "same", {LIB: 0}, {LIB: 0}, "--max-size-ratio", "1.5") == 0
     assert run(monkeypatch, tmp_path / "grew", {LIB: 0}, {LIB: 10}, "--max-size-ratio", "1.5") == 1
@@ -98,6 +112,8 @@ def test_zero_size_libraries(monkeypatch, tmp_path):
         ("libonedal.a", True),
         ("onedal_core.lib", True),
         ("onedal.dll", True),
+        ("ONEDAL.DLL", True),
+        ("ONEDAL_CORE.LIB", True),
         ("libonedal.so", True),
         ("libonedal_core.so.4.0", True),
         ("libonedal.so.txt", False),

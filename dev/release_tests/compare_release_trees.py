@@ -672,7 +672,7 @@ def compare_shared_library_exports(platform, make_root, bazel_root, files, limit
 
 # Static and shared libraries that --max-size-ratio compares. `.so` names carry
 # the SONAME version (`libonedal_core.so.4.0`), so the version suffix is matched too.
-SIZE_GATED_LIBRARY = re.compile(r"\.(a|lib|dll)$|\.so(\.\d+)*$")
+SIZE_GATED_LIBRARY = re.compile(r"\.(a|lib|dll)$|\.so(\.\d+)*$", re.IGNORECASE)
 
 
 def size_ratio_argument(text):
@@ -713,6 +713,11 @@ def compare_library_sizes(make_root, bazel_root, files, max_ratio):
             status = "ok" if within else "FAIL"
             print(f"  {path:<{width}}  {make_size:>12}  {bazel_size:>12}  {ratio:>8.3f}  {status}")
     print(f"Compared library sizes: {len(rows)}")
+
+    if not rows:
+        # A gate that compared nothing would pass vacuously, e.g. on a wrong tree layout.
+        print("Library size gate failed: --max-size-ratio is set but no library was compared")
+        return 1
 
     failures = sum(1 for row in rows if not row[4])
     if failures:

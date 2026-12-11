@@ -994,7 +994,7 @@ pkg-config, and Bazel metadata for the folded layout.
 | `PLAT=winarm`                  | `--platforms=@config//:windows_arm64`                        | Windows ARM64 with `clang-cl` (ref backend only); off an ARM64 host also `CC="clang-cl --target=aarch64-pc-windows-msvc"` |
 | `COMPILER=clang` (Windows)     | `ONEDAL_WIN_COMPILER=clang bazel build ...`                   | `clang-cl` + `lld-link` + `llvm-lib`; implied when targeting Windows ARM64, untested on x86_64 (Make has no `COMPILER.win.clang` for it either) |
 | `RNG_BACKEND=openrng`          | `--rng_backend=openrng --backend_config=ref`                  | Use OpenRNG instead of the ref RNG (ref backend only; needs `OPENRNGROOT`) |
-| `REQPROFILE=yes`               | none (not ported)                                            | Make adds no instrumentation since #3155 (no ITT calls left in `cpp/`); use runtime `ONEDAL_VERBOSE` |
+| `REQPROFILE=yes`               | none (not ported)                                            | Make still defines `-DONEDAL_KERNEL_PROFILER` and links `libittnotify`, but no code in `cpp/` reads the define (no ITT calls left since #3155), so it changes nothing; use runtime `ONEDAL_VERBOSE` |
 | `DAALTHRS=` (empty)            | none (not ported)                                            | Threading folded into the core, no `libonedal_thread`; Bazel always builds the TBB layer and CMake still expects `onedal_thread` |
 | `CORE.ALGORITHMS.CUSTOM=...`   | none (not ported)                                            | No subset selector; depend on the wanted algorithms' `:kernel` targets (e.g. `//cpp/daal/src/algorithms/pca:kernel`) |
 
