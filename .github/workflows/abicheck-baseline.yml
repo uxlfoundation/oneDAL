@@ -76,24 +76,12 @@ jobs:
           sparse-checkout: .github/abicheck
           persist-credentials: false
       - name: Capture the host and SYCL interfaces
-        run: |
-          set -eo pipefail
-          icpx --version
-          python3 -m venv "$RUNNER_TEMP/abi-env"
-          source "$RUNNER_TEMP/abi-env/bin/activate"
-          python -m pip install git+https://github.com/abicheck/abicheck.git@5225749d6f8e03c88a9b8712f754690b37b46d66
-          g++-13 --version
-          clang++-18 --version
-          sudo apt-get install -y gcc-13-plugin-dev
-          python -m abicheck.extract.headers.gcc.build --compiler g++-13
-          for profile in native-gcc native-clang; do
-            cfg="$RUNNER_TEMP/$profile.yml"
-            python __abicheck_cfg/.github/abicheck/client-config.py "$profile" > "$cfg"
-            abicheck dump __release_lnx/daal/latest --config "$cfg" --depth headers \
-              --label "$TAG" --bundle-facts-out "$profile.bundlefacts.zip"
-            python __abicheck_cfg/.github/abicheck/verify-baseline.py "$cfg" "$profile.bundlefacts.zip"
-          done
-          abicheck project pack-baselines "$ASSET" native-gcc.bundlefacts.zip native-clang.bundlefacts.zip
+        uses: abicheck/abicheck/actions/capture-baselines@4ae3c9a91b70d71d49996db6bcdc5c1e6656b467
+        with:
+          sdk: __release_lnx/daal/latest
+          matrix: __abicheck_cfg/.github/abicheck/release-clients.yml
+          label: ${{ env.TAG }}
+          output: ${{ env.ASSET }}
       - name: Publish the immutable baseline and record its digest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
