@@ -996,7 +996,7 @@ pkg-config, and Bazel metadata for the folded layout.
 | `RNG_BACKEND=openrng`          | `--rng_backend=openrng --backend_config=ref`                  | Use OpenRNG instead of the ref RNG (ref backend only; needs `OPENRNGROOT`) |
 | `REQPROFILE=yes`               | none (not ported)                                            | Make still defines `-DONEDAL_KERNEL_PROFILER` and links `libittnotify`, but no code in `cpp/` reads the define (no ITT calls left since #3155), so it changes nothing; use runtime `ONEDAL_VERBOSE` |
 | `DAALTHRS=` (empty)            | none (not ported)                                            | Threading folded into the core, no `libonedal_thread`; Bazel always builds the TBB layer and CMake still expects `onedal_thread` |
-| `CORE.ALGORITHMS.CUSTOM=...`   | none (not ported)                                            | No subset selector; depend on the wanted algorithms' `:kernel` targets (e.g. `//cpp/daal/src/algorithms/pca:kernel`) |
+| `CORE.ALGORITHMS.CUSTOM=...`   | none (not ported)                                            | No subset selector; depend on the wanted algorithms' `:kernel` targets. Make's `pca` also pulls `pca/transform`, so list both: `//cpp/daal/src/algorithms/pca:kernel` and `//cpp/daal/src/algorithms/pca/transform:kernel` |
 
 With `--code_coverage=true`, Bazel keeps instrumentation on oneDAL-owned
 actions instead of forwarding global `--copt`/`--linkopt` values into external
