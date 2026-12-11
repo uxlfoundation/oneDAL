@@ -111,23 +111,30 @@ struct PostProcessing<lloydDense, algorithmFPType, cpu>
             algorithmFPType beta               = 0.0;
             DAAL_INT ldaty                     = nClusters;
 
-            // threader_isolate keeps this thread from starting another block while it waits in MKL gemm;
-            // that block would get the same x_clusters from tlsTask and overwrite it.
-            daal::threader_isolate([&]() {
-                BlasInst<algorithmFPType, cpu>::xxgemm(&transa, &transb, &_m, &_n, &_k, &alpha, inClusters, &lda, data, &ldy, &beta, x_clusters,
-                                                       &ldaty);
-            });
+            if (!catCoef)
+            {
+                // threader_isolate keeps this thread from starting another block while it waits in MKL gemm;
+                // that block would get the same x_clusters from tlsTask and overwrite it.
+                daal::threader_isolate([&]() {
+                    BlasInst<algorithmFPType, cpu>::xxgemm(&transa, &transb, &_m, &_n, &_k, &alpha, inClusters, &lda, data, &ldy, &beta, x_clusters,
+                                                           &ldaty);
+                });
+            }
 
             for (size_t i = 0; i < blockSize; i++)
             {
-                algorithmFPType minGoalVal = clustersSq[0] - x_clusters[i * nClusters];
+                algorithmFPType minGoalVal = catCoef ? kmeansMixedDistanceSquared<algorithmFPType, cpu>(data + i * p, inClusters, catCoef, p) :
+                                                       clustersSq[0] - x_clusters[i * nClusters];
                 size_t minIdx              = 0;
 
                 for (size_t j = 1; j < nClusters; j++)
                 {
-                    if (minGoalVal > clustersSq[j] - x_clusters[i * nClusters + j])
+                    const algorithmFPType goalVal =
+                        catCoef ? kmeansMixedDistanceSquared<algorithmFPType, cpu>(data + i * p, inClusters + j * p, catCoef, p) :
+                                  clustersSq[j] - x_clusters[i * nClusters + j];
+                    if (minGoalVal > goalVal)
                     {
-                        minGoalVal = clustersSq[j] - x_clusters[i * nClusters + j];
+                        minGoalVal = goalVal;
                         minIdx     = j;
                     }
                 }
@@ -168,6 +175,11 @@ struct PostProcessing<lloydDense, algorithmFPType, cpu>
             for (size_t k = 0; k < blockSize; k++)
             {
                 const size_t assk = assignments[k];
+                if (catCoef)
+                {
+                    goal += kmeansMixedDistanceSquared<algorithmFPType, cpu>(data + k * p, inClusters + assk * p, catCoef, p);
+                    continue;
+                }
                 PRAGMA_VECTOR_UNALIGNED
                 for (size_t j = 0; j < p; j++)
                 {
