@@ -20,7 +20,7 @@ build --flag_alias=build_date=@config//:build_date
 
 # The SYCL OpenCL backend reads these to find the available devices.
 test --test_env=OCL_ICD_FILENAMES \
-     --test_env=SYCL_DEVICE_FILTER
+     --test_env=ONEAPI_DEVICE_SELECTOR
 
 test --test_env=FI_PROVIDER_PATH
 
