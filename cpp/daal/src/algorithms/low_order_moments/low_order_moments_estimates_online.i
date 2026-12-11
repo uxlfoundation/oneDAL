@@ -113,10 +113,14 @@ struct tls_moments_data_t
 #if (defined _MEAN_ENABLE_) || (defined _VARC_ENABLE_)
     algorithmFPType * mean;
 #endif
+#if (defined _SUM_ENABLE_) || (defined _MEAN_ENABLE_) || (defined _SUM2_ENABLE_)
+    /* In float, n * mean scales the rounding of the running mean by n, so the sums are kept per row */
+    static constexpr bool keepSums = !IsSameType<algorithmFPType, double>::value;
+#endif
 #if (defined _SUM_ENABLE_) || (defined _MEAN_ENABLE_)
     algorithmFPType * sum;
 #endif
-#if (defined _SUM2_ENABLE_) || (defined _SORM_ENABLE_)
+#ifdef _SUM2_ENABLE_
     algorithmFPType * sum2;
 #endif
 #if (defined _VARC_ENABLE_) || (defined _STDEV_ENABLE_) || (defined _VART_ENABLE_)
@@ -138,10 +142,10 @@ struct tls_moments_data_t
         mean = daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures);
 #endif
 #if (defined _SUM_ENABLE_) || (defined _MEAN_ENABLE_)
-        sum = daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures);
+        sum = keepSums ? daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures) : nullptr;
 #endif
-#if (defined _SUM2_ENABLE_) || (defined _SORM_ENABLE_)
-        sum2 = daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures);
+#ifdef _SUM2_ENABLE_
+        sum2 = keepSums ? daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures) : nullptr;
 #endif
 #if (defined _VARC_ENABLE_) || (defined _STDEV_ENABLE_) || (defined _VART_ENABLE_)
         varc = daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures);
@@ -158,10 +162,10 @@ struct tls_moments_data_t
             (!mean) ||
 #endif
 #if (defined _SUM_ENABLE_) || (defined _MEAN_ENABLE_)
-            (!sum) ||
+            (keepSums && !sum) ||
 #endif
-#if (defined _SUM2_ENABLE_) || (defined _SORM_ENABLE_)
-            (!sum2) ||
+#ifdef _SUM2_ENABLE_
+            (keepSums && !sum2) ||
 #endif
 #if (defined _VARC_ENABLE_) || (defined _STDEV_ENABLE_) || (defined _VART_ENABLE_)
             (!varc) ||
@@ -200,18 +204,10 @@ struct tls_moments_data_t
         }
 #endif
 #if (defined _SUM_ENABLE_) || (defined _MEAN_ENABLE_)
-        if (sum)
-        {
-            daal::services::internal::service_scalable_free<algorithmFPType, cpu>(sum);
-            sum = 0;
-        }
+        if (sum) daal::services::internal::service_scalable_free<algorithmFPType, cpu>(sum);
 #endif
-#if (defined _SUM2_ENABLE_) || (defined _SORM_ENABLE_)
-        if (sum2)
-        {
-            daal::services::internal::service_scalable_free<algorithmFPType, cpu>(sum2);
-            sum2 = 0;
-        }
+#ifdef _SUM2_ENABLE_
+        if (sum2) daal::services::internal::service_scalable_free<algorithmFPType, cpu>(sum2);
 #endif
 #if (defined _VARC_ENABLE_) || (defined _STDEV_ENABLE_) || (defined _VART_ENABLE_)
         if (varc)
@@ -278,7 +274,7 @@ Status compute_estimates(NumericTable * dataTable, PartialResult * partialResult
 #endif
 
     /* Rows and features splitting by blocks */
-    const size_t blockSize          = getDefaultBatchModeBlockSize<cpu>(_cd.nVectors);
+    const size_t blockSize          = getDefaultBatchModeBlockSize<cpu>(_cd.nVectors, _cd.nFeatures);
     const size_t numRowsInBlock     = (_cd.nVectors > blockSize) ? blockSize : _cd.nVectors;
     const size_t numRowsBlocks      = _cd.nVectors / numRowsInBlock;
     const size_t numRowsInLastBlock = numRowsInBlock + (_cd.nVectors - numRowsBlocks * numRowsInBlock);
@@ -317,9 +313,6 @@ Status compute_estimates(NumericTable * dataTable, PartialResult * partialResult
                 {
                     const algorithmFPType arg = _dataArray_block[i * _cd.nFeatures + j];
 
-#if defined _SUM2_ENABLE_ || defined _SORM_ENABLE_
-                    const algorithmFPType arg2 = arg * arg;
-#endif
 #if defined _MEAN_ENABLE_ || defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
                     const algorithmFPType delta = arg - _td->mean[j];
 #endif
@@ -330,10 +323,10 @@ Status compute_estimates(NumericTable * dataTable, PartialResult * partialResult
                     _td->max[j] = arg > _td->max[j] ? arg : _td->max[j];
 #endif
 #if (defined _SUM_ENABLE_) || (defined _MEAN_ENABLE_)
-                    _td->sum[j] += arg;
+                    if (_td->keepSums) _td->sum[j] += arg;
 #endif
 #ifdef _SUM2_ENABLE_
-                    _td->sum2[j] += arg2;
+                    if (_td->keepSums) _td->sum2[j] += arg * arg;
 #endif
 #ifdef _MEAN_ENABLE_
                     _td->mean[j] += delta * _invN;
@@ -370,8 +363,9 @@ Status compute_estimates(NumericTable * dataTable, PartialResult * partialResult
             }
 
             /* loop invariants */
-            algorithmFPType n1_p_n2        = n_current + _td->nvectors;
-            algorithmFPType n1_m_n2        = n_current * _td->nvectors;
+            algorithmFPType n1_p_n2 = n_current + _td->nvectors;
+            algorithmFPType n1_m_n2 = n_current * _td->nvectors;
+            /* 0 on the first merge, where a select keeps a huge delta from giving inf * 0 */
             algorithmFPType delta_scale    = n1_m_n2 / n1_p_n2;
             algorithmFPType mean_scale     = algorithmFPType(1.0) / (n1_p_n2);
             algorithmFPType variance_scale = algorithmFPType(1.0) / (n1_p_n2 - algorithmFPType(1.0));
@@ -390,14 +384,15 @@ Status compute_estimates(NumericTable * dataTable, PartialResult * partialResult
                 if (_td->max[j] > _max[j]) _max[j] = _td->max[j]; /* merging _max */
 #endif
 #if (defined _SUM_ENABLE_) || (defined _MEAN_ENABLE_)
-                _sums[j] += _td->sum[j]; /* merging _sums */
+                if (_td->keepSums) _sums[j] += _td->sum[j];
 #endif
 #ifdef _SUM2_ENABLE_
-                _sumSq[j] += _td->sum2[j]; /* merging sum2 */
+                if (_td->keepSums) _sumSq[j] += _td->sum2[j];
 #endif
 #if defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
                 _cd.variance[j] =
-                    (_td->varc[j] + _cd.variance[j] * (n_current - 1) + delta * delta * delta_scale) * variance_scale; /* merging variances */
+                    (_td->varc[j] + _cd.variance[j] * (n_current - 1) + (delta_scale > 0 ? delta * delta * delta_scale : algorithmFPType(0)))
+                    * variance_scale; /* merging variances */
 #endif
 #ifdef _MEAN_ENABLE_
                 _cd.mean[j] = (_cd.mean[j] * n_current + _td->mean[j] * _td->nvectors) * mean_scale; /* merging means */
@@ -411,6 +406,29 @@ Status compute_estimates(NumericTable * dataTable, PartialResult * partialResult
 
         if (bMemoryAllocationFailed) return Status(daal::services::ErrorMemoryAllocationFailed);
         DAAL_CHECK_SAFE_STATUS();
+
+        /* double derives the sums of the block from its mean and variance */
+#if (defined _SUM_ENABLE_) || (defined _MEAN_ENABLE_) || (defined _SUM2_ENABLE_)
+        if (!tls_moments_data_t<algorithmFPType, cpu>::keepSums)
+        {
+            const algorithmFPType nBlock = algorithmFPType(_cd.nVectors);
+    #ifdef _SUM2_ENABLE_
+            /* The variance of one row is NaN after the merge above, while its centered sum of squares is exactly 0 */
+            const algorithmFPType nBlockM1 = algorithmFPType(_cd.nVectors) - algorithmFPType(1.0);
+            const bool blockHasSpread      = (_cd.nVectors > 1);
+    #endif
+            PRAGMA_OMP_SIMD
+            PRAGMA_VECTOR_ALWAYS
+            for (size_t i = 0; i < _cd.nFeatures; i++)
+            {
+    #ifdef _SUM2_ENABLE_
+                const algorithmFPType blockSumSqCen = blockHasSpread ? _cd.variance[i] * nBlockM1 : algorithmFPType(0);
+                _sumSq[i] += blockSumSqCen + nBlock * _cd.mean[i] * _cd.mean[i];
+    #endif
+                _sums[i] = _cd.mean[i] * nBlock;
+            }
+        }
+#endif
 
         if (isOnline)
         {
