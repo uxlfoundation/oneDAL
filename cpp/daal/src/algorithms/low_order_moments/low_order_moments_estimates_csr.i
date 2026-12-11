@@ -33,6 +33,7 @@
 
 /// Welford's update of one column's running moments with the observation `x`. The count is
 /// always kept: it gives the number of implicit zeros of the column.
+template <CpuType cpu>
 inline void addObservation(double * const col, const double x)
 {
     const double c = col[slotCount] + 1.0;
@@ -50,66 +51,72 @@ inline void addObservation(double * const col, const double x)
 #endif
 }
 
-/// Moments of all rows of a CSR table, from its stored values only. Each chunk runs Welford's
-/// update over its values; the chunks are merged, and the implicit zeros join as one final
-/// observation of value 0 and weight (nRows - nnz_j), as a weighted dense column would.
-/// The sum and the sum of squares are derived from the mean and the centered sum of squares.
-///
-/// @param[in]  table      The CSR table
-/// @param[in]  userSums   Precomputed column sums used for the mean, or nullptr
-/// @param[out] moments    The moments of the enabled estimates; `sum` holds `userSums` when they are given
-template <typename algorithmFPType, CpuType cpu>
-Status computeMoments(CSRNumericTableIface & table, size_t nRows, size_t nFeatures, const algorithmFPType * userSums, Moments<cpu> & moments)
+/// Starts the running moments of the columns [jBegin, jEnd) of a chunk.
+template <CpuType cpu>
+inline void initColumns(double * const a, const size_t jBegin, const size_t jEnd)
 {
-    Status st;
-    DAAL_CHECK_STATUS(st, moments.init(nFeatures));
-    moments.nRows = nRows;
-    if (nRows == 0) return st;
-
-    const size_t chunkRows = rowsPerChunk(nRows, nFeatures, table.getDataSize());
-    const size_t nChunks   = (nRows + chunkRows - 1) / chunkRows;
-    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nFeatures, slotsPerColumn);
-    const size_t stride = nFeatures * slotsPerColumn;
-    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nChunks, stride);
-    TArrayScalable<double, cpu> acc(nChunks * stride);
-    DAAL_CHECK_MALLOC(acc.get());
-
-    SafeStatus safeStat;
-    daal::threader_for(nChunks, 1, [&](size_t iChunk) {
-        double * const a = acc.get() + iChunk * stride;
-        PRAGMA_OMP_SIMD
-        for (size_t j = 0; j < nFeatures; j++)
-        {
-            double * const col = a + j * slotsPerColumn;
-            col[slotCount]     = 0.0;
+    PRAGMA_OMP_SIMD
+    for (size_t j = jBegin; j < jEnd; j++)
+    {
+        double * const col = a + j * slotsPerColumn;
+        col[slotCount]     = 0.0;
 #ifdef _CSR_CENTERED_ENABLE_
-            col[slotMean] = 0.0;
-            col[slotM2]   = 0.0;
+        col[slotMean] = 0.0;
+        col[slotM2]   = 0.0;
 #endif
 #ifdef _MIN_ENABLE_
-            col[slotMin] = MaxVal<double>::get();
+        col[slotMin] = MaxVal<double>::get();
 #endif
 #ifdef _MAX_ENABLE_
-            col[slotMax] = -MaxVal<double>::get();
+        col[slotMax] = -MaxVal<double>::get();
 #endif
+    }
+}
+
+/// Adds stored values of rows that do not repeat a column to the running moments of a chunk, in
+/// the given order.
+///
+/// @param[in,out] a       Running moments of the chunk, slotsPerColumn values per column
+/// @param[in]     values  Stored values
+/// @param[in]     cols    One-based column indices of the stored values
+/// @param[in]     n       Number of stored values
+template <typename algorithmFPType, typename Index, CpuType cpu>
+inline void accumulateSorted(double * const a, const algorithmFPType * const values, const Index * const cols, const size_t n)
+{
+    for (size_t k = 0; k < n; k++)
+    {
+        addObservation<cpu>(a + (size_t(cols[k]) - 1) * slotsPerColumn, double(values[k]));
+    }
+}
+
+/// Adds all values of the rows of a chunk to its running moments. Rows with strictly sorted
+/// indices go to accumulateSorted. Values of a column repeated in a row are summed, as in the
+/// dense row: sorted rows sum the adjacent repeats, the others go through a per-column scratch.
+///
+/// @param[in,out] a           Running moments of the chunk, slotsPerColumn values per column
+/// @param[in]     values      Stored values of the chunk
+/// @param[in]     cols        One-based column indices of the stored values
+/// @param[in]     rowOffsets  One-based row offsets of the chunk, rows + 1 values
+/// @param[in]     rows        Number of rows in the chunk
+/// @param[in]     nFeatures   Number of columns
+template <typename algorithmFPType, CpuType cpu>
+Status accumulateRows(double * const a, const algorithmFPType * const values, const size_t * const cols, const size_t * const rowOffsets,
+                      const size_t rows, const size_t nFeatures)
+{
+    TArrayScalable<size_t, cpu> seenRow;
+    TArrayScalable<double, cpu> pending;
+    for (size_t rBegin = 0; rBegin < rows;)
+    {
+        size_t rEnd = rBegin + 1;
+        while (rEnd < rows && rowOffsets[rEnd] - rowOffsets[rBegin] < sortedSlabValues) rEnd++;
+        const size_t first = rowOffsets[rBegin] - rowOffsets[0];
+        if (strictlySortedRows<cpu>(cols + first, rowOffsets + rBegin, rEnd - rBegin))
+        {
+            accumulateSorted<algorithmFPType, size_t, cpu>(a, values + first, cols + first, rowOffsets[rEnd] - rowOffsets[rBegin]);
+            rBegin = rEnd;
+            continue;
         }
-
-        const size_t start = iChunk * chunkRows;
-        const size_t rows  = (start + chunkRows > nRows) ? nRows - start : chunkRows;
-        ReadRowsCSR<algorithmFPType, cpu> block(&table, start, rows);
-        DAAL_CHECK_BLOCK_STATUS_THR(block);
-        const algorithmFPType * const values = block.values();
-        const size_t * const cols            = block.cols();
-        const size_t nnz                     = block.rows()[rows] - block.rows()[0];
-        // A sparse block can report success with no buffer when converting the value type fails to allocate.
-        DAAL_CHECK_THR(nnz == 0 || (values && cols), ErrorMemoryAllocationFailed);
-
-        // Values of a column repeated in a row are summed, as in the dense row. Rows with sorted
-        // indices sum the adjacent repeats; the others go through a per-column scratch.
-        const size_t * const rowOffsets = block.rows();
-        TArrayScalable<size_t, cpu> seenRow;
-        TArrayScalable<double, cpu> pending;
-        for (size_t r = 0; r < rows; r++)
+        for (size_t r = rBegin; r < rEnd; r++)
         {
             const size_t begin = rowOffsets[r] - rowOffsets[0];
             const size_t end   = rowOffsets[r + 1] - rowOffsets[0];
@@ -128,7 +135,7 @@ Status computeMoments(CSRNumericTableIface & table, size_t nRows, size_t nFeatur
                     {
                         x += values[k];
                     }
-                    addObservation(a + (j - 1) * slotsPerColumn, x);
+                    addObservation<cpu>(a + (j - 1) * slotsPerColumn, x);
                 }
                 continue;
             }
@@ -136,7 +143,7 @@ Status computeMoments(CSRNumericTableIface & table, size_t nRows, size_t nFeatur
             {
                 seenRow.reset(nFeatures);
                 pending.reset(nFeatures);
-                DAAL_CHECK_THR(seenRow.get() && pending.get(), ErrorMemoryAllocationFailed);
+                DAAL_CHECK_MALLOC(seenRow.get() && pending.get());
                 services::internal::service_memset_seq<size_t, cpu>(seenRow.get(), noRow, nFeatures);
             }
             for (size_t k = begin; k < end; k++)
@@ -149,12 +156,193 @@ Status computeMoments(CSRNumericTableIface & table, size_t nRows, size_t nFeatur
             {
                 const size_t j = cols[k] - 1;
                 if (seenRow[j] != r) continue;
-                addObservation(a + j * slotsPerColumn, pending[j]);
+                addObservation<cpu>(a + j * slotsPerColumn, pending[j]);
                 seenRow[j] = noRow;
             }
         }
+        rBegin = rEnd;
+    }
+    return Status();
+}
+
+/// Adds all values of the chunks to their running moments, the tiles of columns of each chunk
+/// in parallel. A pass groups the values of some rows of each chunk by tile; each tile then adds
+/// its values in the order of the rows, which is the sequence of updates of accumulateRows. A
+/// pass of a chunk with a row that is not strictly sorted goes to accumulateRows.
+///
+/// @param[in,out] acc        Running moments of the chunks, `stride` values per chunk
+/// @param[in]     stride     Number of columns times slotsPerColumn
+/// @param[in]     blocks     Rows of each chunk
+/// @param[in]     nChunks    Number of chunks
+/// @param[in]     chunkRows  Number of rows in a chunk; the last one may have fewer
+/// @param[in]     nRows      Number of rows in the table
+/// @param[in]     nFeatures  Number of columns
+/// @param[in,out] ws         The tiles and the buffers of the passes
+template <typename algorithmFPType, CpuType cpu>
+Status accumulateTiled(double * const acc, const size_t stride, const ReadRowsCSR<algorithmFPType, cpu> * const blocks, const size_t nChunks,
+                       const size_t chunkRows, const size_t nRows, const size_t nFeatures, TileWorkspace<algorithmFPType, cpu> & ws)
+{
+    const ColumnTiles<cpu> & tiles = ws.tiles;
+    const size_t nTiles            = tiles.nTiles;
+    const size_t nPieces           = ws.nPieces;
+    daal::threader_for(nChunks * nTiles, 1, [&](size_t i) {
+        const size_t t = i % nTiles;
+        initColumns<cpu>(acc + (i / nTiles) * stride, tiles.firstColumn[t], tiles.firstColumn[t + 1]);
     });
-    DAAL_CHECK_SAFE_STATUS();
+
+    SafeStatus safeStat;
+    for (size_t iChunk = 0; iChunk < nChunks; iChunk++) ws.rowEnd[iChunk] = 0;
+    for (;;)
+    {
+        /* The next rows of each chunk that fill its buffers at most; a longer row is a pass that goes by rows */
+        bool anyRows = false;
+        for (size_t iChunk = 0; iChunk < nChunks; iChunk++)
+        {
+            const size_t rows         = (iChunk + 1 == nChunks) ? nRows - iChunk * chunkRows : chunkRows;
+            const size_t * const offs = blocks[iChunk].rows();
+            const size_t rBegin       = ws.rowEnd[iChunk];
+            ws.rowBegin[iChunk]       = rBegin;
+            if (rBegin == rows) continue;
+            const size_t * const past = services::internal::upperBound<cpu>(offs + rBegin + 1, offs + rows + 1, offs[rBegin] + ws.passValues);
+            const size_t rEnd         = size_t(past - offs) - 1;
+            ws.rowEnd[iChunk]         = rEnd > rBegin ? rEnd : rBegin + 1;
+            ws.sorted[iChunk]         = (offs[ws.rowEnd[iChunk]] - offs[rBegin] <= ws.passValues) ? 1 : 0;
+            anyRows                   = true;
+        }
+        if (!anyRows) break;
+
+        daal::threader_for(nChunks * nPieces, 1, [&](size_t i) {
+            const size_t iChunk   = i / nPieces;
+            const size_t p        = i % nPieces;
+            const size_t rBegin   = ws.rowBegin[iChunk];
+            const size_t passRows = ws.rowEnd[iChunk] - rBegin;
+            ws.pieceSorted[i]     = 1;
+            if (passRows == 0 || !ws.sorted[iChunk]) return;
+            const size_t * const offs = blocks[iChunk].rows();
+            const size_t pBegin       = rBegin + p * passRows / nPieces;
+            const size_t pEnd         = rBegin + (p + 1) * passRows / nPieces;
+            const size_t pFirst       = offs[pBegin] - offs[0];
+            const size_t * const cols = blocks[iChunk].cols() + pFirst;
+            ws.pieceSorted[i]         = strictlySortedRows<cpu>(cols, offs + pBegin, pEnd - pBegin) ? 1 : 0;
+            if (!ws.pieceSorted[i]) return;
+            groupByTile<algorithmFPType, cpu>(tiles, blocks[iChunk].values() + pFirst, cols, offs[pEnd] - offs[pBegin], offs[pBegin] - offs[rBegin],
+                                              ws.values.get() + iChunk * ws.passValues, ws.cols.get() + iChunk * ws.passValues,
+                                              ws.tileStart.get() + i * ws.stride, ws.cursor.get() + i * ws.stride);
+        });
+        for (size_t i = 0; i < nChunks * nPieces; i++)
+        {
+            if (!ws.pieceSorted[i]) ws.sorted[i / nPieces] = 0;
+        }
+
+        daal::threader_for(nChunks * nTiles, 1, [&](size_t i) {
+            const size_t iChunk = i / nTiles;
+            const size_t t      = i % nTiles;
+            const size_t rBegin = ws.rowBegin[iChunk];
+            const size_t rEnd   = ws.rowEnd[iChunk];
+            if (rBegin == rEnd) return;
+            double * const a = acc + iChunk * stride;
+            if (ws.sorted[iChunk])
+            {
+                const algorithmFPType * const values = ws.values.get() + iChunk * ws.passValues;
+                const uint32_t * const cols          = ws.cols.get() + iChunk * ws.passValues;
+                for (size_t p = 0; p < nPieces; p++)
+                {
+                    const uint32_t * const start = ws.tileStart.get() + (iChunk * nPieces + p) * ws.stride + t;
+                    accumulateSorted<algorithmFPType, uint32_t, cpu>(a, values + start[0], cols + start[0], start[1] - start[0]);
+                }
+            }
+            else if (t == 0)
+            {
+                const size_t * const offs = blocks[iChunk].rows();
+                const size_t first        = offs[rBegin] - offs[0];
+                safeStat |= accumulateRows<algorithmFPType, cpu>(a, blocks[iChunk].values() + first, blocks[iChunk].cols() + first, offs + rBegin,
+                                                                 rEnd - rBegin, nFeatures);
+            }
+        });
+        DAAL_CHECK_SAFE_STATUS();
+    }
+    return Status();
+}
+
+/// Moments of all rows of a CSR table, from its stored values only. Each chunk runs Welford's
+/// update over its values; the chunks are merged, and the implicit zeros join as one final
+/// observation of value 0 and weight (nRows - nnz_j), as a weighted dense column would.
+/// The sum and the sum of squares are derived from the mean and the centered sum of squares.
+///
+/// @param[in]  table      The CSR table
+/// @param[in]  nRows      Number of rows
+/// @param[in]  nFeatures  Number of columns
+/// @param[in]  userSums   Precomputed column sums used for the mean, or nullptr
+/// @param[in]  tiled      Splits the columns of each chunk into tiles that run in parallel
+/// @param[out] moments    The moments of the enabled estimates; `sum` holds `userSums` when they are given
+template <typename algorithmFPType, CpuType cpu>
+Status computeMoments(CSRNumericTableIface & table, size_t nRows, size_t nFeatures, const algorithmFPType * userSums, bool tiled,
+                      Moments<cpu> & moments)
+{
+    Status st;
+    DAAL_CHECK_STATUS(st, moments.init(nFeatures));
+    moments.nRows = nRows;
+    if (nRows == 0) return st;
+
+    const size_t nnzTotal  = table.getDataSize();
+    const size_t chunkRows = rowsPerChunk<cpu>(nRows, nFeatures, nnzTotal);
+    const size_t nChunks   = (nRows + chunkRows - 1) / chunkRows;
+    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nFeatures, slotsPerColumn);
+    const size_t stride = nFeatures * slotsPerColumn;
+    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nChunks, stride);
+    TArrayScalable<double, cpu> acc(nChunks * stride);
+    DAAL_CHECK_MALLOC(acc.get());
+
+    /* Without the buffers of the tiles the chunks go by rows */
+    TileWorkspace<algorithmFPType, cpu> ws;
+    const size_t nTiles = tiled ? tileCount<cpu>(nFeatures, nnzTotal, nChunks, threader_get_threads_number()) : 1;
+    const bool byTiles  = nTiles > 1 && ws.init(nFeatures, nChunks, nTiles);
+
+    SafeStatus safeStat;
+    if (!byTiles)
+    {
+        daal::threader_for(nChunks, 1, [&](size_t iChunk) {
+            double * const a = acc.get() + iChunk * stride;
+            initColumns<cpu>(a, 0, nFeatures);
+            const size_t start = iChunk * chunkRows;
+            const size_t rows  = (start + chunkRows > nRows) ? nRows - start : chunkRows;
+            ReadRowsCSR<algorithmFPType, cpu> block(&table, start, rows);
+            DAAL_CHECK_BLOCK_STATUS_THR(block);
+            const size_t nnz = block.rows()[rows] - block.rows()[0];
+            // A sparse block can report success with no buffer when converting the value type fails to allocate.
+            DAAL_CHECK_THR(nnz == 0 || (block.values() && block.cols()), ErrorMemoryAllocationFailed);
+            safeStat |= accumulateRows<algorithmFPType, cpu>(a, block.values(), block.cols(), block.rows(), rows, nFeatures);
+        });
+        DAAL_CHECK_SAFE_STATUS();
+    }
+    else
+    {
+        /* The chunks are read first: the tiles are balanced on a sample of all of them */
+        TArray<ReadRowsCSR<algorithmFPType, cpu>, cpu> blocks(nChunks);
+        DAAL_CHECK_MALLOC(blocks.get());
+        daal::threader_for(nChunks, 1, [&](size_t iChunk) {
+            const size_t start = iChunk * chunkRows;
+            const size_t rows  = (start + chunkRows > nRows) ? nRows - start : chunkRows;
+            blocks[iChunk].set(&table, start, rows);
+            DAAL_CHECK_BLOCK_STATUS_THR(blocks[iChunk]);
+            const size_t nnz = blocks[iChunk].rows()[rows] - blocks[iChunk].rows()[0];
+            DAAL_CHECK_THR(nnz == 0 || (blocks[iChunk].values() && blocks[iChunk].cols()), ErrorMemoryAllocationFailed);
+        });
+        DAAL_CHECK_SAFE_STATUS();
+
+        /* The tiles are balanced on the values of rows taken at a regular step */
+        constexpr size_t sampleValues = size_t(1) << 16;
+        const size_t rowStep          = nnzTotal / sampleValues + 1;
+        for (size_t r = 0; r < nRows; r += rowStep)
+        {
+            const size_t iChunk       = r / chunkRows;
+            const size_t * const offs = blocks[iChunk].rows() + (r - iChunk * chunkRows);
+            ws.tiles.sample(blocks[iChunk].cols() + (offs[0] - blocks[iChunk].rows()[0]), offs[1] - offs[0]);
+        }
+        DAAL_CHECK_STATUS(st, ws.tiles.balance(nTiles));
+
+        DAAL_CHECK_STATUS(st, (accumulateTiled<algorithmFPType, cpu>(acc.get(), stride, blocks.get(), nChunks, chunkRows, nRows, nFeatures, ws)));
+    }
 
     /* Merge the chunks in order, a block of columns per task, then add the implicit zeros */
     const size_t nColumnBlocks = (nFeatures + columnsPerTask - 1) / columnsPerTask;
@@ -198,7 +386,7 @@ Status computeMoments(CSRNumericTableIface & table, size_t nRows, size_t nFeatur
             {
                 const double * const col = chunk + t * slotsPerColumn;
 #ifdef _CSR_CENTERED_ENABLE_
-                mergeMoments(c[t], m[t], m2[t], col[slotCount], col[slotMean], col[slotM2]);
+                mergeMoments<cpu>(c[t], m[t], m2[t], col[slotCount], col[slotMean], col[slotM2]);
 #else
                 c[t] += col[slotCount];
 #endif
@@ -222,7 +410,7 @@ Status computeMoments(CSRNumericTableIface & table, size_t nRows, size_t nFeatur
             hi[t] = (zeros > 0.0 && 0.0 > hi[t]) ? 0.0 : hi[t];
 #endif
 #ifdef _CSR_CENTERED_ENABLE_
-            mergeMoments(c[t], m[t], m2[t], zeros, 0.0, 0.0);
+            mergeMoments<cpu>(c[t], m[t], m2[t], zeros, 0.0, 0.0);
 #endif
         }
 #ifdef _CSR_CENTERED_ENABLE_
@@ -280,7 +468,7 @@ Status computeBatch(NumericTable * dataTable, Result * result)
 #endif
 
     Moments<cpu> m;
-    DAAL_CHECK_STATUS(st, (computeMoments<algorithmFPType, cpu>(*csr, nRows, nFeatures, userSums.get(), m)));
+    DAAL_CHECK_STATUS(st, (computeMoments<algorithmFPType, cpu>(*csr, nRows, nFeatures, userSums.get(), method == fastCSR, m)));
     if (nRows == 0) return st;
 
     WriteOnlyRows<algorithmFPType, cpu> out[lastResultId + 1];
@@ -356,7 +544,7 @@ Status computeOnline(NumericTable * dataTable, PartialResult * partialResult, bo
 #endif
 
     Moments<cpu> m;
-    DAAL_CHECK_STATUS(st, (computeMoments<algorithmFPType, cpu>(*csr, nRows, nFeatures, userSums.get(), m)));
+    DAAL_CHECK_STATUS(st, (computeMoments<algorithmFPType, cpu>(*csr, nRows, nFeatures, userSums.get(), method == fastCSR, m)));
 
     WriteRows<algorithmFPType, cpu> part[lastPartialResultId + 1];
     algorithmFPType * res[lastPartialResultId + 1];

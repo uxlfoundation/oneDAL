@@ -16,8 +16,11 @@
 
 #include "oneapi/dal/test/engine/common.hpp"
 #include "algorithms/moments/low_order_moments_batch.h"
+#include "algorithms/moments/low_order_moments_online.h"
 #include "data_management/data/csr_numeric_table.h"
 #include "data_management/data/homogen_numeric_table.h"
+#include "services/env_detect.h"
+#include "src/algorithms/low_order_moments/low_order_moments_csr_impl.i"
 
 #include <algorithm>
 #include <cmath>
@@ -142,6 +145,179 @@ static void checkCsrMoments()
         REQUIRE(std::abs(block.getBlockPtr()[j] - refVart[j - 1]) <= tol * std::max(1.0, std::abs(refVart[j - 1])));
     }
     result->get(variation)->releaseBlockOfRows(block);
+}
+
+/// The results that `estimates` computes; the others are left unwritten.
+static std::vector<ResultId> computedIds(EstimatesToCompute estimates)
+{
+    if (estimates == estimatesMinMax) return { minimum, maximum };
+    if (estimates == estimatesMeanVariance) return { mean, variance };
+    std::vector<ResultId> ids;
+    for (size_t id = 0; id <= lastResultId; ++id) ids.push_back(ResultId(id));
+    return ids;
+}
+
+/// Runs `method` on `table` and returns its results, one vector per ResultId; the vectors of
+/// the results `estimates` does not compute are empty.
+template <typename FPType, Method method>
+static std::vector<std::vector<double> > computeAll(const NumericTablePtr & table, EstimatesToCompute estimates)
+{
+    Batch<FPType, method> algorithm;
+    algorithm.input.set(data, table);
+    algorithm.parameter.estimatesToCompute = estimates;
+    REQUIRE(algorithm.compute().ok());
+    const auto result = algorithm.getResult();
+    std::vector<std::vector<double> > all(lastResultId + 1);
+    for (ResultId id : computedIds(estimates))
+    {
+        BlockDescriptor<double> block;
+        result->get(id)->getBlockOfRows(0, 1, readOnly, block);
+        all[id].assign(block.getBlockPtr(), block.getBlockPtr() + table->getNumberOfColumns());
+        result->get(id)->releaseBlockOfRows(block);
+    }
+    return all;
+}
+
+/// Sets the number of threads for the scope and restores the previous one.
+struct ScopedThreads
+{
+    explicit ScopedThreads(size_t n) : previous(services::Environment::getInstance()->getNumberOfThreads())
+    {
+        services::Environment::getInstance()->setNumberOfThreads(n);
+    }
+    ~ScopedThreads() { services::Environment::getInstance()->setNumberOfThreads(previous); }
+    const size_t previous;
+};
+
+/// Runs `method` online over `table` given twice and returns all its results, one vector per ResultId.
+template <typename FPType, Method method>
+static std::vector<std::vector<double> > computeAllOnline(const NumericTablePtr & table)
+{
+    Online<FPType, method> algorithm;
+    algorithm.input.set(data, table);
+    REQUIRE(algorithm.compute().ok());
+    REQUIRE(algorithm.compute().ok());
+    REQUIRE(algorithm.finalizeCompute().ok());
+    const auto result = algorithm.getResult();
+    std::vector<std::vector<double> > all;
+    for (size_t id = 0; id <= lastResultId; ++id)
+    {
+        BlockDescriptor<double> block;
+        result->get(ResultId(id))->getBlockOfRows(0, 1, readOnly, block);
+        all.emplace_back(block.getBlockPtr(), block.getBlockPtr() + table->getNumberOfColumns());
+        result->get(ResultId(id))->releaseBlockOfRows(block);
+    }
+    return all;
+}
+
+/// A CSR table with `perRow` random columns in each row, strictly sorted. The first `repeatRows`
+/// rows repeat their first column, and row `unsortedRow`, if there is one, is out of order.
+template <typename FPType>
+static NumericTablePtr makeWideTable(size_t nRows, size_t nFeatures, size_t perRow, size_t repeatRows, size_t unsortedRow,
+                                     std::vector<FPType> & values, std::vector<size_t> & colIndices, std::vector<size_t> & rowOffsets)
+{
+    std::mt19937 gen(4070);
+    std::uniform_real_distribution<double> noise(-1.0, 1.0);
+    std::uniform_int_distribution<size_t> column(0, nFeatures - 1);
+    rowOffsets.assign(nRows + 1, 0);
+    std::vector<size_t> js;
+    for (size_t i = 0; i < nRows; ++i)
+    {
+        rowOffsets[i] = values.size() + 1;
+        js.resize(perRow);
+        for (auto & j : js) j = column(gen);
+        std::sort(js.begin(), js.end());
+        js.erase(std::unique(js.begin(), js.end()), js.end());
+        if (i < repeatRows) js.insert(js.begin(), js[0]);
+        if (i == unsortedRow) std::swap(js.front(), js.back());
+        for (size_t j : js)
+        {
+            values.push_back(FPType(1000.0 + double(j % 17) + noise(gen)));
+            colIndices.push_back(j + 1);
+        }
+    }
+    rowOffsets[nRows] = values.size() + 1;
+    services::Status status;
+    auto table =
+        CSRNumericTable::create(values.data(), colIndices.data(), rowOffsets.data(), nFeatures, nRows, CSRNumericTableIface::oneBased, &status);
+    REQUIRE(status.ok());
+    return table;
+}
+
+/// True when fastCSR splits the chunks of such a table into tiles with `nThreads` threads.
+static bool splitsIntoTiles(size_t nRows, size_t nFeatures, size_t nnz, size_t nThreads)
+{
+    const size_t chunkRows = internal::csr::rowsPerChunk<DAAL_BASE_CPU>(nRows, nFeatures, nnz);
+    const size_t nChunks   = (nRows + chunkRows - 1) / chunkRows;
+    return internal::csr::tileCount<DAAL_BASE_CPU>(nFeatures, nnz, nChunks, nThreads) > 1;
+}
+
+// fastCSR splits a wide table into tiles of columns; each column sees the same updates in the
+// same order as in singlePassCSR, so the results agree bit for bit.
+TEMPLATE_TEST("fastCSR tiles give the results of singlePassCSR", "[unit][low_order_moments]", float, double)
+{
+    // Two row chunks: one thread keeps them whole, 16 split them into tiles whatever the core count.
+    // The first chunk has rows that repeat a column and goes by rows; so does the chunk of an unsorted row.
+    const ScopedThreads threads(GENERATE(size_t(1), size_t(16)));
+    constexpr size_t nRows             = 30000;
+    constexpr size_t nFeatures         = 9000;
+    const size_t unsortedRow           = GENERATE(size_t(30000), size_t(29999), size_t(12345));
+    const EstimatesToCompute estimates = GENERATE(estimatesAll, estimatesMinMax, estimatesMeanVariance);
+    std::vector<TestType> values;
+    std::vector<size_t> colIndices, rowOffsets;
+    const auto table = makeWideTable<TestType>(nRows, nFeatures, 48, 100, unsortedRow, values, colIndices, rowOffsets);
+
+    // 16 threads must split the chunks, or both methods go by rows and the comparison shows nothing.
+    REQUIRE(splitsIntoTiles(nRows, nFeatures, values.size(), 16));
+
+    const auto fast   = computeAll<TestType, fastCSR>(table, estimates);
+    const auto single = computeAll<TestType, singlePassCSR>(table, estimates);
+    if (estimates == estimatesAll)
+    {
+        const auto fastOnline   = computeAllOnline<TestType, fastCSR>(table);
+        const auto singleOnline = computeAllOnline<TestType, singlePassCSR>(table);
+        for (size_t id = 0; id <= lastResultId; ++id)
+        {
+            for (size_t j = 0; j < nFeatures; ++j)
+            {
+                INFO("online result " << id << ", column " << j);
+                REQUIRE(fastOnline[id][j] == singleOnline[id][j]);
+            }
+        }
+    }
+
+    for (ResultId id : computedIds(estimates))
+    {
+        for (size_t j = 0; j < nFeatures; ++j)
+        {
+            INFO("result " << int(id) << ", column " << j);
+            REQUIRE(fast[id][j] == single[id][j]);
+        }
+    }
+}
+
+// A chunk with more values than a pass of the tiles copies is taken in several passes.
+TEMPLATE_TEST("fastCSR tiles take a large chunk in several passes", "[unit][low_order_moments]", float, double)
+{
+    constexpr size_t nThreads = 16;
+    const ScopedThreads threads(nThreads);
+    constexpr size_t nRows     = 72000;
+    constexpr size_t nFeatures = 72000;
+    std::vector<TestType> values;
+    std::vector<size_t> colIndices, rowOffsets;
+    const auto table = makeWideTable<TestType>(nRows, nFeatures, 64, 0, nRows, values, colIndices, rowOffsets);
+    REQUIRE(splitsIntoTiles(nRows, nFeatures, values.size(), nThreads));
+    REQUIRE(internal::csr::rowsPerChunk<DAAL_BASE_CPU>(nRows, nFeatures, values.size()) == nRows);
+    REQUIRE(values.size() > internal::csr::tilePassValues<DAAL_BASE_CPU>(1));
+
+    const auto fast   = computeAll<TestType, fastCSR>(table, estimatesAll);
+    const auto single = computeAll<TestType, singlePassCSR>(table, estimatesAll);
+    for (size_t id = 0; id <= lastResultId; ++id)
+    {
+        // One comparison per result keeps the assertion count small on this many columns.
+        INFO("result " << id);
+        REQUIRE(fast[id] == single[id]);
+    }
 }
 
 // oneAPI basic statistics reaches fastCSR only, so the other CSR kernels are run from here.
