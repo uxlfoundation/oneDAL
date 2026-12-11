@@ -17,7 +17,7 @@
 
 # ABI gate
 
-`LinuxAbicheckScan` checks the six Linux AVX2 shared libraries built by `LinuxMakeDPCPP`. Binary and source breaks fail the job unless the PR carries the `API/ABI breaking change` label. Each job uploads Markdown and JSON reports to `abicheck-<reference>-report`.
+`LinuxAbicheckScan` checks the five public Linux AVX2 shared libraries built by `LinuxMakeDPCPP`. Binary and source breaks fail the job unless the PR carries the `API/ABI breaking change` label. Each job uploads Markdown and JSON reports to `abicheck-<reference>-report`.
 
 | Reference | CPU headers (four libraries) | SYCL headers (two libraries) |
 |---|---|---|
@@ -27,9 +27,11 @@
 
 The baseline is a GitHub release asset. The [2026.0.0 archive](https://github.com/uxlfoundation/oneDAL/releases/download/2026.0.0/abicheck-baseline-linux-x86_64-icx-avx2-gen6.zip) contains `native-gcc.bundlefacts.zip` and `native-clang.bundlefacts.zip`, captured from the same SDK. CI verifies the downloaded archive against the SHA-256 recorded in `baselines.sha256`.
 
-The `compare-clients` action checks both release profiles in one job and reuses the two candidate SYCL captures between profiles. Each client report includes all six libraries and cross-library findings. The `main` job checks the CastXML/Clang profile against the first parent of the tested merge commit. It restores the SDK for that SHA or builds it on a cache miss.
+The `compare-clients` action checks both release profiles in one job and reuses the two candidate SYCL captures between profiles. Each client report includes all five libraries and cross-library findings. The `main` job checks the CastXML/Clang profile against the first parent of the tested merge commit. It restores the SDK for that SHA or builds it on a cache miss.
 
 `.abicheck.yml` defines the DAAL and oneDAL public headers for each library and sets `ONEDAL_DATA_PARALLEL=1` for SYCL. The GCC client uses the native plugin built for GCC 13.
+
+The SDK examples still link and run with the internal threading library. ABI jobs omit that library from their private SDK copies because directory discovery scans every shared object.
 
 The SYCL profile examines the host-facing API used by SYCL applications. Device binaries, other ISAs, and Windows are outside this Linux build.
 
@@ -50,7 +52,7 @@ both sides. It never parses the headers.
 
 ## Rules
 
-Three rules classify WEAK finding kinds as `risk`. Five named WEAK symbols retain this classification when native GCC recognizes their template instantiations. Other rules cover `libonedal_thread` internals and header-only `detail` helpers. Other GLOBAL removals block.
+Three rules classify WEAK finding kinds as `risk`. Five named WEAK symbols retain this classification when native GCC recognizes their template instantiations. Other rules cover header-only `detail` helpers. Other GLOBAL removals block.
 
 | kind | binding | to | Evidence |
 |---|---|---|---|
@@ -58,8 +60,6 @@ Three rules classify WEAK finding kinds as `risk`. Five named WEAK symbols retai
 | `func_visibility_changed` | weak | risk | Same: default to hidden on WEAK inline functions. |
 | `var_removed_elf_only` | weak | risk | Same: WEAK template static data members. |
 | `instantiation_missing_from_binary` | weak, five exact symbols | #3604 hid the inline `AlgorithmImpl<batch>` destructor variants and three protected inline `HomogenNumericTable<float>` constructors. Release-built clients with an undefined reference to these exports can still be affected. |
-| `func_removed_elf_only`, `_daal_(static_)?threader_for.*` | any | risk | #3471: C entry points with no installed header (`abi_check.sh` skips the library). |
-| `func_`/`var_removed_elf_only`, `thread_pinner_impl_t`, `getCurrentThreadId`, `IMPL` | any | risk | #3987 hid these internals. |
 | `header_only_function_params_changed`, `inline_function_removed`, `func_variadic_added` on named `detail` helpers | any | risk | #3471, #3702, #3950 changed header-only `oneapi::dal::detail` functions; nothing exported changed. |
 
 * `symbol_pattern` is a full match; `'.*'` is required (abicheck refuses a weak-binding rule with no selector).

@@ -58,19 +58,6 @@ reclassify:
     binding: weak
     to: risk
     reason: "Inline DAAL symbol hidden by #3604."
-  # libonedal_thread internals with no installed header (#3471, #3987).
-  - kind: func_removed_elf_only
-    symbol_pattern: '_daal_(static_)?threader_for.*'
-    to: risk
-    reason: libonedal_thread C entry points, accepted in #3471; abi_check.sh skips libonedal_thread.so.
-  - kind: func_removed_elf_only
-    symbol_pattern: '_Z18getCurrentThreadIdv|_ZN20thread_pinner_impl_t.*'
-    to: risk
-    reason: libonedal_thread internals hidden by #3987.
-  - kind: var_removed_elf_only
-    symbol_pattern: 'IMPL|_ZT[IVS]20thread_pinner_impl_t'
-    to: risk
-    reason: thread_pinner_impl_t typeinfo/vtable and IMPL global hidden by #3987.
   # Header-only oneapi::dal::detail helpers changed after 2026.0.0 (clang AST sees inline bodies).
   - kind: header_only_function_params_changed
     symbol_pattern: 'threader_for|threader_for_simple|threader_func|make_default_metadata(_from_arrays)?'

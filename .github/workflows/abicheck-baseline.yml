@@ -75,6 +75,8 @@ jobs:
           path: __abicheck_cfg
           sparse-checkout: .github/abicheck
           persist-credentials: false
+      - name: Exclude the internal threading library from ABI discovery
+        run: find __release_lnx -name 'libonedal_thread.so*' -delete
       - name: Capture the host and SYCL interfaces
         uses: abicheck/abicheck/actions/capture-baselines@4ae3c9a91b70d71d49996db6bcdc5c1e6656b467
         with:

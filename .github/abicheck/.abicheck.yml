@@ -56,16 +56,15 @@ release:
     libonedal_parameters.so:
       profiles: [native-clang]
       includes: [include]
-      headers: [include/oneapi/dal/detail/parameters/system_parameters.hpp]
+      headers:
+        - include/oneapi/dal/detail/parameters/system_parameters.hpp
+        - include/oneapi/dal.hpp
     libonedal_parameters_dpc.so:
       profiles: [sycl]
       includes: [include]
-      headers: [include/oneapi/dal/detail/parameters/system_parameters.hpp]
-    libonedal_thread.so:
-      profiles: [native-clang]
-      includes: [include]
       headers:
-        - include/daal.h
+        - include/oneapi/dal/detail/parameters/system_parameters.hpp
+        - include/oneapi/dal.hpp
 resource_limits:
   # The SYCL umbrella snapshot exceeds the default one-million-node decode limit.
   max_bundle_facts_decode_nodes: 25000000

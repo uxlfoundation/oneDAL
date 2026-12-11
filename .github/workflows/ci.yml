@@ -274,7 +274,7 @@ jobs:
           export MKLROOT="${CONDA_PREFIX}"
           .ci/scripts/test.sh --test-kind samples --build-dir "${RELEASE_DIR}" --compiler gnu --interface daal/cpp/mpi --conda-env ci-env --build-system cmake
 
-  # Blocking abicheck gate: six shipped libraries, public headers and exports, header depth.
+  # Blocking abicheck gate: five public libraries, public headers and exports, header depth.
   # Design, rules and rotation: .github/abicheck/README.md.
   LinuxAbicheckScan:
     name: Abicheck (${{ matrix.reference }})
@@ -367,6 +367,13 @@ jobs:
           compiler_bin="/opt/intel/oneapi/compiler/${version:?missing DPC++ version}/bin"
           "$compiler_bin/icpx" --version
           echo "$compiler_bin" >> "$GITHUB_PATH"
+      - name: Exclude the internal threading library from ABI discovery
+        run: |
+          for sdk in __release_lnx __release_lnx_main; do
+            if [[ -d "$sdk" ]]; then
+              find "$sdk" -name 'libonedal_thread.so*' -delete
+            fi
+          done
       - name: Capture the main SDK with CastXML/Clang and SYCL
         if: matrix.reference == 'main'
         uses: abicheck/abicheck/actions/capture-baselines@4ae3c9a91b70d71d49996db6bcdc5c1e6656b467
