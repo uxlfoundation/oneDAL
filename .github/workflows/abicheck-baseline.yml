@@ -38,7 +38,7 @@ jobs:
     # Forks may dispatch it to publish onto their own releases.
     if: github.repository == 'uxlfoundation/oneDAL' || github.event_name == 'workflow_dispatch'
     env:
-      ASSET: abicheck-baseline-linux-x86_64-icx-avx2-gen6.zip
+      ASSET: abicheck-baseline-linux-x86_64-icx-avx2-gen7.zip
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
