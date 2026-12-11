@@ -1,0 +1,139 @@
+#===============================================================================
+# Copyright contributors to the oneDAL project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#===============================================================================
+
+# No-LLM checks: dokimi's reusable repo-eval workflow, pinned by SHA. No model call, no token.
+# Runs on eval-path PRs, monthly (schedule) and on demand (workflow_dispatch).
+name: Agent evals
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'dev/agent_evals/**'
+      - '**/AGENTS.md'
+      - '.github/instructions/**'
+      - '.github/copilot-instructions.md'
+      - 'CONTRIBUTING.md'
+      - '.github/workflows/agent-evals.yml'
+  schedule:
+    - cron: '0 3 1 * *'
+  workflow_dispatch:
+    inputs:
+      tasks:
+        description: 'Space-separated task ids for the self-check (empty = all)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref_name }}-${{ github.event.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  # The task sets come from the task.json tiers (jq below), not from a list here; the bazel versions must match the
+  # committed task-bazel-versions.txt that the eval image pre-fetches. dokimi reads no tier, so this job is the check.
+  plan:
+    name: eval sets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      retired: ${{ steps.sets.outputs.retired }}
+      exclude: ${{ steps.sets.outputs.exclude }}
+      smoke: ${{ steps.sets.outputs.smoke }}
+    steps:
+      # Full history: the Bazel check below reads each task base's .bazelversion.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Task sets and bazel versions
+        id: sets
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          # the Bazel versions the task bases pin must equal task-bazel-versions.txt (the eval image pre-fetches it)
+          for t in dev/agent_evals/tasks/*/task.json; do
+            sed -n 's/.*"base": "\([^"]*\)".*/\1/p' "$t"
+          done | sort -u | while read -r b; do
+            [ -n "$b" ] || continue
+            git show "$b:.bazelversion"
+          done | sort -uV > "${TMPDIR:-/tmp}/bazel-versions.now"
+          diff "${TMPDIR:-/tmp}/bazel-versions.now" dev/agent_evals/task-bazel-versions.txt
+          echo "bazel-versions: $(tr '\n' ' ' < "${TMPDIR:-/tmp}/bazel-versions.now")"
+          # one row per task directory: id, tier (a missing key means scored), grader
+          rows="$RUNNER_TEMP/task-rows.json"
+          jq -c '{id: (input_filename | split("/")[-2]), tier: (.tier // "scored"), grader: (.grader // "")}' \
+            dev/agent_evals/tasks/*/task.json | jq -s '.' > "$rows"
+          bad=$(jq -r '.[] | select(.tier | IN("smoke", "scored", "hard", "retired") | not)
+            | "\(.id): tier \(.tier | tojson) is not smoke, scored, hard or retired"' "$rows")
+          if [ -n "$bad" ]; then echo "$bad" >&2; exit 1; fi
+          # retired: left out of `all` and of the smoke set
+          retired=$(jq -r '[.[] | select(.tier == "retired") | .id] | sort | join(" ")' "$rows")
+          # smoke: every smoke-tier task, plus for each grader no smoke task covers its best non-retired task
+          # (smoke, then scored, then hard; then id order)
+          smoke=$(jq -r '. as $rows
+            | ([$rows[] | select(.tier == "smoke") | .grader] | unique) as $covered
+            | ([$rows[] | select(.tier != "retired") | .grader] | unique - $covered) as $open
+            | ([$rows[] | select(.tier == "smoke") | .id])
+              + [$open[] as $g | [$rows[] | select(.grader == $g and .tier != "retired")]
+                  | sort_by(({"smoke": 0, "scored": 1, "hard": 2}[.tier]), .id) | .[0].id]
+            | unique | join(" ")' "$rows")
+          # exclude-tasks: the retired tasks; no leading space when retired is empty
+          # on a pull request also build_make_gnu (48 min, Make) and the dokimi:mutation tasks (about an hour each): the monthly and manual runs check them
+          pr_skip="build_make_gnu"
+          pr_only=""
+          if [ "$EVENT" = pull_request ]; then
+            pr_only="$pr_skip $(jq -r '[.[] | select(.grader == "dokimi:mutation") | .id] | join(" ")' "$rows")"
+          fi
+          exclude=$(printf '%s\n' $retired $pr_only | sort -u | paste -sd' ' -)
+          echo "retired=$retired" >> "$GITHUB_OUTPUT"
+          echo "exclude=$exclude" >> "$GITHUB_OUTPUT"
+          echo "smoke=$smoke" >> "$GITHUB_OUTPUT"
+          echo "retired (not in tasks: all): $retired" >> "$GITHUB_STEP_SUMMARY"
+          echo "smoke (set for a harness change): $smoke" >> "$GITHUB_STEP_SUMMARY"
+          echo "excluded: $exclude" >> "$GITHUB_STEP_SUMMARY"
+
+  repo-eval:
+    name: dokimi
+    needs: plan
+    if: github.repository == 'uxlfoundation/oneDAL' || github.event_name != 'schedule'
+    permissions:
+      contents: read
+    # intel/dokimi main; keep the two SHAs equal, and update them together with any change the new version needs in
+    # repo-eval.yaml or the tasks
+    uses: intel/dokimi/.github/workflows/repo-eval.yml@46003e6fb18358eac8f2a591d0fbc981a0a08e5a
+    with:
+      dokimi-ref: 46003e6fb18358eac8f2a591d0fbc981a0a08e5a
+      manifest: dev/agent_evals/repo-eval.yaml
+      tasks: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.tasks || 'all') || 'changed' }}
+      # retired tasks are left out of `all` and of the smoke set; a task named by hand on workflow_dispatch is skipped too
+      exclude-tasks: ${{ needs.plan.outputs.exclude }}
+      smoke-tasks: ${{ needs.plan.outputs.smoke }}
+      # A task passes its job when only its task.json host needs are unmet (fix_cel_thread_race: 4+ Intel CPUs, reported as skipped here).
+      # tasks-gate fails the run only when no selected task was checked at all.
+      allow-unsupported: true
+      # a failed guidance claim fails the job; unresolved claims stay report only
+      scan-fail-on: fail
+      # the caches start empty on a hosted runner: null and oracle run with network
+      warm: true
+      runs-on: ubuntu-24.04
+      max-parallel: 4  # shares the org runner pool with the main CI
+      timeout-minutes: 180

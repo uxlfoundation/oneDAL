@@ -1,0 +1,2629 @@
+diff --git a/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_batch_impl.i b/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_batch_impl.i
+index 823a0d611..6f703f91b 100644
+--- a/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_batch_impl.i
++++ b/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_batch_impl.i
+@@ -27,6 +27,7 @@
+ #include "services/daal_defines.h"
+ #include "src/externals/service_memory.h"
+ #include "src/data_management/service_numeric_table.h"
++#include "src/services/service_data_utils.h"
+ #include "src/services/service_defines.h"
+ 
+ #include "src/algorithms/kmeans/kmeans_lloyd_impl.i"
+@@ -45,6 +46,209 @@ namespace kmeans
+ {
+ namespace internal
+ {
++/// Indices of the clusters that hold no points. Snapshotted before pass 1 starts
++/// moving rows: pass 1 drains the counters of the clusters it steals from, and a
++/// cluster drained that way must not be seeded again. scikit-learn's
++/// `_relocate_empty_clusters` snapshots for the same reason.
++template <CpuType cpu>
++static size_t collectEmptyClusters(const size_t nClusters, const int * const clusterS0, size_t * const emptyClusters)
++{
++    size_t nEmpty = 0;
++    for (size_t i = 0; i < nClusters; i++)
++    {
++        if (clusterS0[i] == 0)
++        {
++            emptyClusters[nEmpty] = i;
++            nEmpty++;
++        }
++    }
++    return nEmpty;
++}
++
++/// Seeds empty clusters with candidate rows farthest from their assigned centroids,
++/// mimicking scikit-learn's `_relocate_empty_clusters` logic.
++///
++/// Iterates through candidates sorted by decreasing distance, stopping when candidates
++/// are exhausted or distance reaches zero (to prevent duplicate centroids). Relocated
++/// rows are subtracted from their source cluster's aggregates.
++///
++/// @param ntData             Input data table of size `n x p`
++/// @param p                  Number of features in the input data table
++/// @param nClusters          Number of clusters
++/// @param emptyClusters      Array of size `nClusters`; emptyClusters[i] stores the index of the i-th empty cluster
++/// @param nEmpty             Number of empty clusters
++/// @param cValues            Sorted array of maximum distances from assigned centroids to candidate rows
++/// @param cIndices           Array of original dataset row indices corresponding to `cValues` candidates
++/// @param cNum               Total number of available candidate rows in `cValues` and `cIndices`
++/// @param pointAssignments   Array tracking the current cluster assignment index for each data row
++/// @param inClusters         Array of size `nClusters x p` containing the initial centroid values
++/// @param clusterS0          Output/Input array tracking number of points assigned per cluster (S0 statistic)
++/// @param clusterS1          Output/Input array tracking the coordinate sum of points per cluster (S1 statistic)
++/// @param clusters           Output array of size `nClusters x p` holding updated centroid coordinates
++/// @param clusterReplaced    Output boolean array tracking which empty clusters have been successfully seeded
++/// @param l2Norm             Output accumulator for the cumulative L2 norm of the relocated points
++/// @param goalFuncCorrection Accumulates distances of relocated rows (measured against
++///                           initial centroids) for the caller to adjust the objective function.
++template <typename algorithmFPType, CpuType cpu>
++static Status relocateEmptyClusters(NumericTable * const ntData, const size_t p, const size_t nClusters, const size_t * const emptyClusters,
++                                    const size_t nEmpty, const algorithmFPType * const cValues, const size_t * const cIndices, const size_t cNum,
++                                    const int * const pointAssignments, const algorithmFPType * const inClusters, int * const clusterS0,
++                                    algorithmFPType * const clusterS1, algorithmFPType * const clusters, bool * const clusterReplaced,
++                                    algorithmFPType & l2Norm, algorithmFPType & goalFuncCorrection)
++{
++    size_t cPos = 0;
++    for (size_t e = 0; e < nEmpty; e++)
++    {
++        if (cPos == cNum || !(cValues[cPos] > (algorithmFPType)0.0))
++        {
++            break;
++        }
++
++        const size_t i               = emptyClusters[e];
++        const size_t candidateRowIdx = cIndices[cPos];
++        goalFuncCorrection += cValues[cPos];
++        cPos++;
++
++        ReadRows<algorithmFPType, cpu> mtRow(ntData, candidateRowIdx, 1);
++        DAAL_CHECK_BLOCK_STATUS(mtRow);
++        const algorithmFPType * const row = mtRow.get();
++
++        // The `> 0` test only keeps the counter from going negative: candidate
++        // rows are distinct and each contributes exactly 1 to its source cluster.
++        const int srcCluster = pointAssignments[candidateRowIdx];
++        DAAL_ASSERT(srcCluster >= 0 && (size_t)srcCluster < nClusters);
++        if (clusterS0[srcCluster] > 0)
++        {
++            clusterS0[srcCluster]--;
++            PRAGMA_OMP_SIMD
++            PRAGMA_VECTOR_ALWAYS
++            for (size_t j = 0; j < p; j++)
++            {
++                clusterS1[srcCluster * p + j] -= row[j];
++            }
++        }
++
++        // Reduced into a per-cluster local so the inner loop can carry a
++        // `reduction` clause; the partial is added to `l2Norm` once.
++        algorithmFPType clusterL2Norm = (algorithmFPType)0.0;
++        PRAGMA_OMP_SIMD_ARGS(reduction(+ : clusterL2Norm))
++        PRAGMA_VECTOR_ALWAYS
++        for (size_t j = 0; j < p; j++)
++        {
++            const algorithmFPType dist = inClusters[i * p + j] - row[j];
++            clusterL2Norm += dist * dist;
++        }
++        l2Norm += clusterL2Norm;
++
++        DAAL_CHECK(!daal::services::internal::daal_memcpy_s(&clusters[i * p], p * sizeof(algorithmFPType), row, p * sizeof(algorithmFPType)),
++                   services::ErrorMemoryCopyFailedInternal);
++        clusterReplaced[i] = true;
++    }
++    return Status();
++}
++
++/// Pass 2: recomputes the centroid of every cluster pass 1 did not seed, from the
++/// theft-adjusted aggregates. Returns the cluster holding the most points, the
++/// one pass 3 duplicates, or `nClusters` if no cluster holds any.
++///
++/// @param nClusters       Number of clusters
++/// @param p               Number of features
++/// @param clusterS0       Input array of size `nClusters` tracking the point count per cluster (S0 statistic)
++/// @param clusterS1       Input array of size `nClusters x p` tracking the coordinate sum of points per cluster (S1 statistic)
++/// @param clusterReplaced Input boolean array of size `nClusters` indicating which clusters were already seeded in Pass 1
++/// @param inClusters      Input array of size `nClusters x p` containing the initial centroid coordinates
++/// @param clusters        Output array of size `nClusters x p` holding the newly recomputed centroid coordinates
++/// @param l2Norm          Output accumulator for the cumulative L2 norm distance between initial and updated centroids
++/// @return                Index of the cluster holding the most points, or `nClusters` if all clusters are empty
++
++template <typename algorithmFPType, CpuType cpu>
++static size_t updateCentroidsFromAggregates(const size_t nClusters, const size_t p, const int * const clusterS0,
++                                            const algorithmFPType * const clusterS1, const bool * const clusterReplaced,
++                                            const algorithmFPType * const inClusters, algorithmFPType * const clusters, algorithmFPType & l2Norm)
++{
++    size_t largestCluster = nClusters;
++    for (size_t i = 0; i < nClusters; i++)
++    {
++        if (clusterReplaced[i] || clusterS0[i] <= 0)
++        {
++            continue;
++        }
++        if (largestCluster == nClusters || clusterS0[i] > clusterS0[largestCluster])
++        {
++            largestCluster = i;
++        }
++
++        const algorithmFPType coeff = (algorithmFPType)1.0 / clusterS0[i];
++
++        algorithmFPType clusterL2Norm = (algorithmFPType)0.0;
++        PRAGMA_OMP_SIMD_ARGS(reduction(+ : clusterL2Norm))
++        PRAGMA_VECTOR_ALWAYS
++        for (size_t j = 0; j < p; j++)
++        {
++            const algorithmFPType newCluster = clusterS1[i * p + j] * coeff;
++            const algorithmFPType dist       = inClusters[i * p + j] - newCluster;
++            clusterL2Norm += dist * dist;
++            clusters[i * p + j] = newCluster;
++        }
++        l2Norm += clusterL2Norm;
++    }
++    return largestCluster;
++}
++
++/// Fills remaining empty or fully-drained clusters with a duplicate of the
++/// largest cluster's centroid to maintain compatibility with scikit-learn.
++///
++/// If no clusters contain data points, the previous (initial) centroids are
++/// preserved to prevent uninitialized outputs.
++///
++/// @param nClusters       Number of clusters
++/// @param p               Number of features in the cluster coordinate space
++/// @param largestCluster  Index of the cluster holding the most points, used as the source for duplication
++/// @param clusterS0       Input array of size `nClusters` tracking the point count per cluster (S0 statistic)
++/// @param clusterReplaced Input boolean array of size `nClusters` indicating which clusters were already seeded in Pass 1
++/// @param inClusters      Input array of size `nClusters x p` containing the initial centroid coordinates
++/// @param clusters        Output array of size `nClusters x p` holding the updated centroid coordinates
++/// @param l2Norm          Output accumulator for the cumulative L2 norm distance between initial and updated centroids
++/// @return                Status of the execution
++
++template <typename algorithmFPType, CpuType cpu>
++static Status fillDrainedClusters(const size_t nClusters, const size_t p, const size_t largestCluster, const int * const clusterS0,
++                                  const bool * const clusterReplaced, const algorithmFPType * const inClusters, algorithmFPType * const clusters,
++                                  algorithmFPType & l2Norm)
++{
++    for (size_t i = 0; i < nClusters; i++)
++    {
++        if (clusterReplaced[i] || clusterS0[i] > 0)
++        {
++            continue;
++        }
++        if (largestCluster < nClusters)
++        {
++            algorithmFPType clusterL2Norm = (algorithmFPType)0.0;
++            PRAGMA_OMP_SIMD_ARGS(reduction(+ : clusterL2Norm))
++            PRAGMA_VECTOR_ALWAYS
++            for (size_t j = 0; j < p; j++)
++            {
++                const algorithmFPType newCluster = clusters[largestCluster * p + j];
++                const algorithmFPType dist       = inClusters[i * p + j] - newCluster;
++                clusterL2Norm += dist * dist;
++                clusters[i * p + j] = newCluster;
++            }
++            l2Norm += clusterL2Norm;
++        }
++        else if (clusters != inClusters)
++        {
++            // Not a single cluster holds an observation, so there is no centroid
++            // to duplicate. Keep the previous one, which also keeps `clusters[i]`
++            // from being left uninitialized on iteration 0.
++            DAAL_CHECK(!daal::services::internal::daal_memcpy_s(&clusters[i * p], p * sizeof(algorithmFPType), &inClusters[i * p],
++                                                                p * sizeof(algorithmFPType)),
++                       services::ErrorMemoryCopyFailedInternal);
++        }
++    }
++    return Status();
++}
++
+ template <Method method, typename algorithmFPType, CpuType cpu>
+ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTable * const * a, const NumericTable * const * r, const Parameter * par)
+ {
+@@ -54,16 +258,28 @@ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTab
+     const size_t n         = ntData->getNumberOfRows();
+     const size_t p         = ntData->getNumberOfColumns();
+     const size_t nClusters = par->nClusters;
+-    int result             = 0;
++
++    // Cluster indices are narrowed to `int` when they are written into the
++    // assignment table (`WriteOnlyRows<int, cpu>`) and into the internal
++    // `pointAssignments` buffer, so they have to fit into `int`.
++    DAAL_CHECK(nClusters <= static_cast<size_t>(services::internal::MaxVal<int>::get()), services::ErrorKMeansNumberOfClustersIsTooLarge);
+ 
+     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters, sizeof(int));
++    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, n, sizeof(int));
+     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters, p);
+     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters * p, sizeof(algorithmFPType));
+     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, p, sizeof(algorithmFPType));
+ 
+     TArray<int, cpu> clusterS0(nClusters);
+     TArray<algorithmFPType, cpu> clusterS1(nClusters * p);
+-    DAAL_CHECK(clusterS0.get() && clusterS1.get(), services::ErrorMemoryAllocationFailed);
++    TArray<bool, cpu> clusterReplaced(nClusters);
++    TArray<size_t, cpu> emptyClusters(nClusters);
++    // Per-point cluster assignment, needed only when a cluster ends up empty: the
++    // row that seeds it is taken away from the cluster it was assigned to.
++    TArray<int, cpu> pointAssignmentsHolder(n);
++    DAAL_CHECK(clusterS0.get() && clusterS1.get() && clusterReplaced.get() && emptyClusters.get() && pointAssignmentsHolder.get(),
++               services::ErrorMemoryAllocationFailed);
++    int * pointAssignments = pointAssignmentsHolder.get();
+ 
+     ReadRows<algorithmFPType, cpu> mtInClusters(*const_cast<NumericTable *>(a[1]), 0, nClusters);
+     DAAL_CHECK_BLOCK_STATUS(mtInClusters);
+@@ -106,6 +322,9 @@ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTab
+ 
+     TArray<algorithmFPType, cpu> cValues(nClusters);
+     TArray<size_t, cpu> cIndices(nClusters);
++    // Not read here (batch resolves the source cluster from `pointAssignments`);
++    // the buffer exists so batch and distributed share the same candidate search.
++    TArray<int, cpu> cSources(nClusters);
+ 
+     algorithmFPType oldTargetFunc(0.0);
+ 
+@@ -121,7 +340,8 @@ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTab
+         {
+             DAAL_PROFILER_TASK(addNTToTaskThreaded);
+             /* For the last iteration we do not need to recount of assignmets */
+-            s = task->template addNTToTaskThreaded<method>(ntData, nullptr, blockSize, assignmetsNT && (kIter == nIter - 1) ? assignmetsNT : nullptr);
++            s = task->template addNTToTaskThreaded<method>(ntData, nullptr, blockSize, assignmetsNT && (kIter == nIter - 1) ? assignmetsNT : nullptr,
++                                                           pointAssignments);
+         }
+ 
+         if (!s)
+@@ -136,55 +356,36 @@ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTab
+         }
+ 
+         size_t cNum;
+-        DAAL_CHECK_STATUS(s, task->kmeansComputeCentroidsCandidates(cValues.get(), cIndices.get(), cNum));
+-        size_t cPos = 0;
++        DAAL_CHECK_STATUS(s, task->kmeansComputeCentroidsCandidates(cValues.get(), cIndices.get(), cSources.get(), cNum));
+ 
++        // Distances of the rows relocated into empty clusters, subtracted from the
++        // objective function this iteration reports.
+         algorithmFPType newCentersGoalFunc = (algorithmFPType)0.0;
+-        algorithmFPType l2Norm             = (algorithmFPType)0.0;
++        // Squared L2 norm of the centroid shift, `sum_i ||inClusters[i] - clusters[i]||^2`,
++        // checked against `par->accuracyThreshold` below. Every cluster contributes
++        // exactly once, whichever pass writes it; a cluster left at its previous
++        // centroid shifts by zero.
++        algorithmFPType l2Norm = (algorithmFPType)0.0;
+         {
+             DAAL_PROFILER_TASK(kmeansMergeReduceCentroids);
+ 
+-            // Read previous centroids from `inClusters`, not from the
+-            // write-only `clusters` buffer: on the very first iteration
+-            // `clusters` is the user-supplied result table whose contents
+-            // are uninitialized prior to being written. From iteration 1
+-            // onward `inClusters == clusters` (set at the end of the loop),
+-            // so the L2-norm of the centroid shift is unchanged.
+-            for (size_t i = 0; i < nClusters; i++)
+-            {
+-                if (clusterS0[i] > 0)
+-                {
+-                    const algorithmFPType coeff = 1.0 / clusterS0[i];
+-
+-                    PRAGMA_OMP_SIMD
+-                    PRAGMA_VECTOR_ALWAYS
+-                    for (size_t j = 0; j < p; j++)
+-                    {
+-                        const algorithmFPType newCluster = clusterS1[i * p + j] * coeff;
+-                        const algorithmFPType dist       = inClusters[i * p + j] - newCluster;
+-                        l2Norm += dist * dist;
+-                        clusters[i * p + j] = newCluster;
+-                    }
+-                }
+-                else
+-                {
+-                    DAAL_CHECK(cPos < cNum, services::ErrorKMeansNumberOfClustersIsTooLarge);
+-                    newCentersGoalFunc += cValues[cPos];
+-                    ReadRows<algorithmFPType, cpu> mtRow(ntData, cIndices[cPos], 1);
+-                    const algorithmFPType * row = mtRow.get();
+-
+-                    PRAGMA_OMP_SIMD
+-                    PRAGMA_VECTOR_ALWAYS
+-                    for (size_t j = 0; j < p; j++)
+-                    {
+-                        const algorithmFPType dist = inClusters[i * p + j] - row[j];
+-                        l2Norm += dist * dist;
+-                    }
+-                    result |=
+-                        daal::services::internal::daal_memcpy_s(&clusters[i * p], p * sizeof(algorithmFPType), row, p * sizeof(algorithmFPType));
+-                    cPos++;
+-                }
+-            }
++            // Empty clusters are handled in the three passes defined above this
++            // function. Previous centroids are read from `inClusters` rather than
++            // from `clusters`: on iteration 0 `clusters` is the write-only result
++            // table and its contents are undefined, and from iteration 1 onward the
++            // two alias.
++            service_memset_seq<bool, cpu>(clusterReplaced.get(), false, nClusters);
++            const size_t nEmpty = collectEmptyClusters<cpu>(nClusters, clusterS0.get(), emptyClusters.get());
++
++            DAAL_CHECK_STATUS(s, (relocateEmptyClusters<algorithmFPType, cpu>(
++                                     ntData, p, nClusters, emptyClusters.get(), nEmpty, cValues.get(), cIndices.get(), cNum, pointAssignments,
++                                     inClusters, clusterS0.get(), clusterS1.get(), clusters, clusterReplaced.get(), l2Norm, newCentersGoalFunc)));
++
++            const size_t largestCluster = updateCentroidsFromAggregates<algorithmFPType, cpu>(nClusters, p, clusterS0.get(), clusterS1.get(),
++                                                                                              clusterReplaced.get(), inClusters, clusters, l2Norm);
++
++            DAAL_CHECK_STATUS(s, (fillDrainedClusters<algorithmFPType, cpu>(nClusters, p, largestCluster, clusterS0.get(), clusterReplaced.get(),
++                                                                            inClusters, clusters, l2Norm)));
+         }
+         {
+             DAAL_PROFILER_TASK(kmeansUpdateObjectiveFunction);
+@@ -238,7 +439,7 @@ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTab
+         DAAL_CHECK_BLOCK_STATUS(mtIterations);
+         *mtIterations.get() = kIter;
+     }
+-    return (!result) ? s : services::Status(services::ErrorMemoryCopyFailedInternal);
++    return s;
+ }
+ 
+ } // namespace internal
+diff --git a/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_distr_step1_impl.i b/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_distr_step1_impl.i
+index cfe44b0ee..74062fdd0 100644
+--- a/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_distr_step1_impl.i
++++ b/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_distr_step1_impl.i
+@@ -27,9 +27,12 @@
+ #include "services/daal_defines.h"
+ #include "src/externals/service_memory.h"
+ #include "src/data_management/service_numeric_table.h"
++#include "src/services/service_data_utils.h"
+ 
+ #include "src/algorithms/kmeans/kmeans_lloyd_impl.i"
+ 
++#include <limits>
++
+ using namespace daal::internal;
+ using namespace daal::services::internal;
+ 
+@@ -54,7 +57,16 @@ Status KMeansDistributedStep1Kernel<method, algorithmFPType, cpu>::compute(size_
+     const size_t p         = ntData->getNumberOfColumns();
+     const size_t nClusters = par->nClusters;
+     int result             = 0;
+-    size_t blockSize       = 0;
++
++    // Cluster indices are stored as `int` (assignments, `cSources`) and reach step2
++    // as `algorithmFPType` through column 1 of `partialCandidatesDistances`, so they
++    // must survive the int -> FP -> int round trip exactly. That caps them at
++    // 2^digits, i.e. 2^24 for `float`; for `double` the `int` range is tighter.
++    constexpr int fpDigits    = std::numeric_limits<algorithmFPType>::digits;
++    const size_t maxNClusters = (fpDigits >= 31) ? static_cast<size_t>(services::internal::MaxVal<int>::get()) : (static_cast<size_t>(1) << fpDigits);
++    DAAL_CHECK(nClusters <= maxNClusters, services::ErrorKMeansNumberOfClustersIsTooLarge);
++
++    size_t blockSize = 0;
+     DAAL_SAFE_CPU_CALL((blockSize = BSHelper<method, algorithmFPType, cpu>::kmeansGetBlockSize(n, p, nClusters)), (blockSize = 512))
+ 
+     ReadRows<algorithmFPType, cpu> mtInitClusters(*const_cast<NumericTable *>(a[1]), 0, nClusters);
+@@ -71,9 +83,12 @@ Status KMeansDistributedStep1Kernel<method, algorithmFPType, cpu>::compute(size_
+     DAAL_CHECK_BLOCK_STATUS(mtTargetFunc);
+     algorithmFPType * goalFunc = mtTargetFunc.get();
+ 
++    // partialCandidatesDistances is a 2-column table: col 0 = distance,
++    // col 1 = source cluster id (encoded in algorithmFPType). See
++    // kmeans_partialresult.h for the layout rationale.
+     WriteOnlyRows<algorithmFPType, cpu> mtCValues(*const_cast<NumericTable *>(r[3]), 0, nClusters);
+     DAAL_CHECK_BLOCK_STATUS(mtCValues);
+-    algorithmFPType * cValues = mtCValues.get();
++    algorithmFPType * cValuesTbl = mtCValues.get();
+     WriteOnlyRows<algorithmFPType, cpu> mtCCentroids(*const_cast<NumericTable *>(r[4]), 0, nClusters);
+     DAAL_CHECK_BLOCK_STATUS(mtCCentroids);
+     algorithmFPType * cCentroids = mtCCentroids.get();
+@@ -111,7 +126,9 @@ Status KMeansDistributedStep1Kernel<method, algorithmFPType, cpu>::compute(size_
+     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters, sizeof(size_t));
+ 
+     TArray<size_t, cpu> cIndices(nClusters);
+-    DAAL_CHECK_MALLOC(cIndices.get());
++    TArray<algorithmFPType, cpu> cValues(nClusters);
++    TArray<int, cpu> cSources(nClusters);
++    DAAL_CHECK_MALLOC(cIndices.get() && cValues.get() && cSources.get());
+ 
+     Status s;
+     algorithmFPType oldTargetFunc = (algorithmFPType)0.0;
+@@ -145,17 +162,18 @@ Status KMeansDistributedStep1Kernel<method, algorithmFPType, cpu>::compute(size_
+         task->template kmeansComputeCentroids<method>(clusterS0, clusterS1, dS1.get());
+ 
+         size_t cNum;
+-        DAAL_CHECK_STATUS(s, task->kmeansComputeCentroidsCandidates(cValues, cIndices.get(), cNum));
++        DAAL_CHECK_STATUS(s, task->kmeansComputeCentroidsCandidates(cValues.get(), cIndices.get(), cSources.get(), cNum));
+         for (size_t i = 0; i < cNum; i++)
+         {
+             ReadRows<algorithmFPType, cpu> mtRow(ntData, cIndices.get()[i], 1);
+             const algorithmFPType * row = mtRow.get();
+             result |= daal::services::internal::daal_memcpy_s(&cCentroids[i * p], p * sizeof(algorithmFPType), row, p * sizeof(algorithmFPType));
++            cValuesTbl[i * 2 + 0] = cValues[i];
++            cValuesTbl[i * 2 + 1] = static_cast<algorithmFPType>(cSources[i]);
+         }
+-        for (size_t i = cNum; i < nClusters; i++)
+-        {
+-            cValues[i] = (algorithmFPType)-1.0;
+-        }
++        // Mark the unused slots as empty: a negative distance in column 0 is what
++        // step2 treats as "no candidate in this slot".
++        service_memset_seq<algorithmFPType, cpu>(cValuesTbl + cNum * 2, -1.0, (nClusters - cNum) * 2);
+ 
+         task->kmeansClearClusters(goalFunc);
+     }
+diff --git a/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_distr_step2_impl.i b/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_distr_step2_impl.i
+old mode 100755
+new mode 100644
+index 1a19f3ab4..6a645c1d9
+--- a/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_distr_step2_impl.i
++++ b/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_distr_step2_impl.i
+@@ -62,40 +62,42 @@ Status KMeansDistributedStep2Kernel<method, algorithmFPType, cpu>::compute(size_
+     DAAL_CHECK_BLOCK_STATUS(mtTargetFunc);
+     algorithmFPType * goalFunc = mtTargetFunc.get();
+ 
++    // partialCandidatesDistances is a 2-column table: col 0 = distance,
++    // col 1 = source cluster id on the emitting rank. See
++    // kmeans_partialresult.h for the layout rationale.
+     WriteOnlyRows<algorithmFPType, cpu> mtCValues(*const_cast<NumericTable *>(r[3]), 0, nClusters);
+     DAAL_CHECK_BLOCK_STATUS(mtCValues);
+-    algorithmFPType * cValues = mtCValues.get();
++    algorithmFPType * cValuesTbl = mtCValues.get();
+     WriteOnlyRows<algorithmFPType, cpu> mtCCentroids(*const_cast<NumericTable *>(r[4]), 0, nClusters);
+     DAAL_CHECK_BLOCK_STATUS(mtCCentroids);
+     algorithmFPType * cCentroids = mtCCentroids.get();
+ 
+     const size_t nBlocks = na / 5;
+ 
+-    /* TODO: initialization  */
+-    for (size_t j = 0; j < nClusters; j++)
+-    {
+-        clusterS0[j] = 0;
+-    }
+-
+-    for (size_t j = 0; j < nClusters * p; j++)
+-    {
+-        clusterS1[j] = 0;
+-    }
++    service_memset_seq<int, cpu>(clusterS0, 0, nClusters);
++    service_memset_seq<algorithmFPType, cpu>(clusterS1, 0.0, nClusters * p);
+ 
+     goalFunc[0] = 0;
+ 
+-    for (size_t j = 0; j < nClusters; j++)
+-    {
+-        cValues[j] = (algorithmFPType)-1.0;
+-    }
++    // Both columns of every slot are marked empty with -1: a negative distance in
++    // column 0 is what the merge below and finalizeCompute treat as "no candidate
++    // in this slot".
++    service_memset_seq<algorithmFPType, cpu>(cValuesTbl, -1.0, nClusters * 2);
+ 
+     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters, sizeof(algorithmFPType));
+     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters, sizeof(size_t));
+ 
++    // Merge state: distance, merged slot id `block * nClusters + posInBlock`, and
++    // the source cluster id on the emitting rank.
+     TArray<algorithmFPType, cpu> tmpValues(nClusters);
+     TArray<size_t, cpu> tmpIndices(nClusters);
++    TArray<int, cpu> tmpSources(nClusters);
+     TArray<size_t, cpu> cIndices(nClusters);
+-    DAAL_CHECK_MALLOC(tmpValues.get() && tmpIndices.get() && cIndices.get());
++    DAAL_CHECK_MALLOC(tmpValues.get() && tmpIndices.get() && tmpSources.get() && cIndices.get());
++
++    // Column aliases for the running merge state in cValuesTbl.
++    auto cValueAt  = [&](size_t idx) -> algorithmFPType & { return cValuesTbl[idx * 2 + 0]; };
++    auto cSourceAt = [&](size_t idx) -> algorithmFPType & { return cValuesTbl[idx * 2 + 1]; };
+ 
+     for (size_t i = 0; i < nBlocks; i++)
+     {
+@@ -128,32 +130,41 @@ Status KMeansDistributedStep2Kernel<method, algorithmFPType, cpu>::compute(size_
+         size_t cPos = 0, clPos = 0, cNum = 0;
+         while (cNum < nClusters)
+         {
+-            if (cValues[cPos] < (algorithmFPType)0.0 && inCValues[clPos] < (algorithmFPType)0.0)
++            const algorithmFPType curDist = cValueAt(cPos);
++            const algorithmFPType inDist  = inCValues[clPos * 2 + 0];
++            if (curDist < (algorithmFPType)0.0 && inDist < (algorithmFPType)0.0)
+             {
+                 break;
+             }
+-            if (cValues[cPos] > inCValues[clPos])
++            if (curDist > inDist)
+             {
+-                tmpValues[cNum]  = cValues[cPos];
++                tmpValues[cNum]  = curDist;
+                 tmpIndices[cNum] = cIndices[cPos];
++                tmpSources[cNum] = static_cast<int>(cSourceAt(cPos));
+                 cNum++;
+                 cPos++;
+             }
+             else
+             {
+-                tmpValues[cNum]  = inCValues[clPos];
++                tmpValues[cNum]  = inDist;
+                 tmpIndices[cNum] = i * nClusters + clPos;
++                tmpSources[cNum] = static_cast<int>(inCValues[clPos * 2 + 1]);
+                 cNum++;
+                 clPos++;
+             }
+         }
+-        result |= daal::services::internal::daal_memcpy_s(cValues, cNum * sizeof(algorithmFPType), tmpValues.get(), cNum * sizeof(algorithmFPType));
++        // Snapshot the merged top-K back into the running cValuesTbl / cIndices.
++        for (size_t k = 0; k < cNum; k++)
++        {
++            cValueAt(k)  = tmpValues[k];
++            cSourceAt(k) = static_cast<algorithmFPType>(tmpSources[k]);
++        }
+         result |= daal::services::internal::daal_memcpy_s(cIndices.get(), cNum * sizeof(size_t), tmpIndices.get(), cNum * sizeof(size_t));
+     }
+ 
+     for (size_t i = 0; i < nClusters; i++)
+     {
+-        if (cValues[i] < (algorithmFPType)0.0)
++        if (cValueAt(i) < (algorithmFPType)0.0)
+         {
+             break;
+         }
+@@ -181,20 +192,35 @@ Status KMeansDistributedStep2Kernel<method, algorithmFPType, cpu>::finalizeCompu
+     DAAL_CHECK_BLOCK_STATUS(mtInClusterS0);
+     ReadRows<algorithmFPType, cpu> mtInClusterS1(*const_cast<NumericTable *>(a[1]), 0, nClusters);
+     DAAL_CHECK_BLOCK_STATUS(mtInClusterS1);
++
++    // Seeding an empty cluster subtracts the seed row from the aggregates of the
++    // cluster it was assigned to, so the aggregates have to be mutable. The input
++    // tables belong to the caller's partial result and finalizeCompute has to stay
++    // repeatable, hence the private copies.
++    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters, sizeof(int));
++    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters, p);
++    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters * p, sizeof(algorithmFPType));
++
++    TArray<int, cpu> clusterS0Arr(nClusters);
++    TArray<algorithmFPType, cpu> clusterS1Arr(nClusters * p);
++    DAAL_CHECK_MALLOC(clusterS0Arr.get() && clusterS1Arr.get());
++    int * clusterS0             = clusterS0Arr.get();
++    algorithmFPType * clusterS1 = clusterS1Arr.get();
++    result |= daal::services::internal::daal_memcpy_s(clusterS0, nClusters * sizeof(int), mtInClusterS0.get(), nClusters * sizeof(int));
++    result |= daal::services::internal::daal_memcpy_s(clusterS1, nClusters * p * sizeof(algorithmFPType), mtInClusterS1.get(),
++                                                      nClusters * p * sizeof(algorithmFPType));
++    DAAL_CHECK(!result, services::ErrorMemoryCopyFailedInternal);
++
+     ReadRows<algorithmFPType, cpu> mtInTargetFunc(*const_cast<NumericTable *>(a[2]), 0, 1);
+     DAAL_CHECK_BLOCK_STATUS(mtInTargetFunc);
++    const algorithmFPType * inTarget = mtInTargetFunc.get();
+ 
+     ReadRows<algorithmFPType, cpu> mtCValues(*const_cast<NumericTable *>(a[3]), 0, nClusters);
+     DAAL_CHECK_BLOCK_STATUS(mtCValues);
+     ReadRows<algorithmFPType, cpu> mtCCentroids(*const_cast<NumericTable *>(a[4]), 0, nClusters);
+     DAAL_CHECK_BLOCK_STATUS(mtCCentroids);
+ 
+-    /* TODO: That should be size_t or double */
+-    const int * clusterS0             = mtInClusterS0.get();
+-    const algorithmFPType * clusterS1 = mtInClusterS1.get();
+-    const algorithmFPType * inTarget  = mtInTargetFunc.get();
+-
+-    const algorithmFPType * cValues    = mtCValues.get();
++    const algorithmFPType * cValuesTbl = mtCValues.get(); // 2 columns: [dist, srcCluster]
+     const algorithmFPType * cCentroids = mtCCentroids.get();
+ 
+     WriteOnlyRows<algorithmFPType, cpu> mtClusters(*const_cast<NumericTable *>(r[0]), 0, nClusters);
+@@ -207,26 +233,121 @@ Status KMeansDistributedStep2Kernel<method, algorithmFPType, cpu>::finalizeCompu
+ 
+     *outTarget = *inTarget;
+ 
+-    size_t cPos = 0;
+-
+-    for (size_t i = 0; i < nClusters; i++)
++    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters, sizeof(bool));
++    TArray<bool, cpu> clusterReplaced(nClusters);
++    DAAL_CHECK_MALLOC(clusterReplaced.get());
++    service_memset_seq<bool, cpu>(clusterReplaced.get(), false, nClusters);
++
++    // Same three passes as the batch kernel, see the helpers at the top of
++    // kmeans_lloyd_batch_impl.i for what each one is for. The candidates arrive
++    // here as rows of cCentroids instead of rows of the data table: they occupy
++    // slots [0, cAvail) of cValuesTbl / cCentroids ordered by decreasing distance,
++    // and a negative distance marks an empty slot. `cNext` is the cursor into that
++    // list.
++    size_t cAvail = 0;
++    while (cAvail < nClusters && !(cValuesTbl[cAvail * 2 + 0] < (algorithmFPType)0.0))
+     {
+-        if (clusterS0[i] > 0)
+-        {
+-            algorithmFPType coeff = 1.0 / clusterS0[i];
++        cAvail++;
++    }
+ 
++    // Seeds cluster `i` from candidate slot `c` and undoes the row's contribution
++    // to the cluster it was assigned to on its emitting rank.
++    auto seedFromCandidate = [&](size_t i, size_t c) -> void {
++        outTarget[0] -= cValuesTbl[c * 2 + 0];
++
++        const int srcCluster            = static_cast<int>(cValuesTbl[c * 2 + 1]);
++        const algorithmFPType * candRow = &cCentroids[c * p];
++        result |= daal::services::internal::daal_memcpy_s(&clusters[i * p], p * sizeof(algorithmFPType), candRow, p * sizeof(algorithmFPType));
++
++        if (srcCluster >= 0 && static_cast<size_t>(srcCluster) < nClusters && clusterS0[srcCluster] > 0)
++        {
++            clusterS0[srcCluster]--;
++            PRAGMA_OMP_SIMD
++            PRAGMA_VECTOR_ALWAYS
+             for (size_t j = 0; j < p; j++)
+             {
+-                clusters[i * p + j] = clusterS1[i * p + j] * coeff;
++                clusterS1[srcCluster * p + j] -= candRow[j];
+             }
+         }
++
++        clusterReplaced[i] = true;
++    };
++
++    size_t cNext = 0;
++
++    // Snapshotted before pass 1 starts moving rows, so a cluster that pass 1
++    // drains is not seeded again.
++    TArray<size_t, cpu> emptyClusters(nClusters);
++    DAAL_CHECK_MALLOC(emptyClusters.get());
++    size_t nEmpty = 0;
++    for (size_t i = 0; i < nClusters; i++)
++    {
++        if (clusterS0[i] == 0)
++        {
++            emptyClusters[nEmpty] = i;
++            nEmpty++;
++        }
++    }
++
++    // Pass 1: seed the empty clusters from the candidates, farthest first.
++    for (size_t e = 0; e < nEmpty; e++)
++    {
++        // Stop once the farthest remaining candidate is already on its own
++        // centroid, or the candidates run out; pass 3 fills the rest.
++        if (cNext == cAvail || !(cValuesTbl[cNext * 2 + 0] > (algorithmFPType)0.0))
++        {
++            break;
++        }
++        seedFromCandidate(emptyClusters[e], cNext);
++        cNext++;
++    }
++
++    // Pass 2: normalize the non-empty, non-replaced clusters. `largestCluster` is
++    // the index of the one holding the most observations after pass 1's thefts,
++    // or nClusters while no cluster holds any.
++    size_t largestCluster = nClusters;
++    for (size_t i = 0; i < nClusters; i++)
++    {
++        if (clusterReplaced[i] || clusterS0[i] <= 0)
++        {
++            continue;
++        }
++        if (largestCluster == nClusters || clusterS0[i] > clusterS0[largestCluster])
++        {
++            largestCluster = i;
++        }
++
++        const algorithmFPType coeff = (algorithmFPType)1.0 / clusterS0[i];
++
++        for (size_t j = 0; j < p; j++)
++        {
++            clusters[i * p + j] = clusterS1[i * p + j] * coeff;
++        }
++    }
++
++    // Pass 3: duplicate the largest cluster's centroid into whatever is still
++    // empty. Reaching it means the data holds fewer distinct rows than there are
++    // clusters, which is not an error: scikit-learn reports that as a
++    // ConvergenceWarning and returns the degenerate centroids. daal kernels have no
++    // warning channel, so returning the degenerate result is the closest match.
++    for (size_t i = 0; i < nClusters; i++)
++    {
++        if (clusterReplaced[i] || clusterS0[i] > 0)
++        {
++            continue;
++        }
++        if (largestCluster < nClusters)
++        {
++            result |= daal::services::internal::daal_memcpy_s(&clusters[i * p], p * sizeof(algorithmFPType), &clusters[largestCluster * p],
++                                                              p * sizeof(algorithmFPType));
++        }
+         else
+         {
+-            DAAL_CHECK(!(cValues[cPos] < (algorithmFPType)0.0), services::ErrorKMeansNumberOfClustersIsTooLarge);
+-            outTarget[0] -= cValues[cPos];
+-            result |= daal::services::internal::daal_memcpy_s(&clusters[i * p], p * sizeof(algorithmFPType), &cCentroids[cPos * p],
++            // No cluster holds an observation, so there is nothing to duplicate.
++            // As in scikit-learn's `_average_centers`, a zero-weight cluster keeps
++            // its accumulated sum rather than being divided by zero.
++            result |= daal::services::internal::daal_memcpy_s(&clusters[i * p], p * sizeof(algorithmFPType), &clusterS1[i * p],
+                                                               p * sizeof(algorithmFPType));
+-            cPos++;
+         }
+     }
+ 
+diff --git a/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_helper.h b/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_helper.h
+index 74b3119fc..17f4df628 100644
+--- a/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_helper.h
++++ b/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_helper.h
+@@ -60,6 +60,10 @@ struct TlsTask
+         cS0      = service_scalable_calloc<int, cpu>(clNum);
+         cValues  = service_scalable_calloc<algorithmFPType, cpu>(clNum);
+         cIndices = service_scalable_calloc<size_t, cpu>(clNum);
++        // cSources[i] is the cluster the candidate row at cIndices[i] was assigned
++        // to, so that seeding an empty cluster with that row can subtract it from
++        // the source cluster's aggregates before normalization.
++        cSources = service_scalable_calloc<int, cpu>(clNum);
+     }
+ 
+     ~TlsTask()
+@@ -84,6 +88,10 @@ struct TlsTask
+         {
+             service_scalable_free<size_t, cpu>(cIndices);
+         }
++        if (cSources)
++        {
++            service_scalable_free<int, cpu>(cSources);
++        }
+     }
+ 
+     static TlsTask<algorithmFPType, cpu> * create(const size_t dim, const size_t clNum, const size_t maxBlockSize)
+@@ -93,7 +101,7 @@ struct TlsTask
+         {
+             return nullptr;
+         }
+-        if (!result->mklBuff || !result->cS1 || !result->cS0)
++        if (!result->mklBuff || !result->cS1 || !result->cS0 || !result->cSources)
+         {
+             delete result;
+             return nullptr;
+@@ -108,6 +116,7 @@ struct TlsTask
+     size_t cNum               = 0;
+     algorithmFPType * cValues = nullptr;
+     size_t * cIndices         = nullptr;
++    int * cSources            = nullptr;
+ };
+ 
+ template <Method method, typename algorithmFPType, CpuType cpu>
+diff --git a/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_impl.i b/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_impl.i
+index f971defa5..dbdd59414 100644
+--- a/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_impl.i
++++ b/cpp/daal/src/algorithms/kmeans/kmeans_lloyd_impl.i
+@@ -102,14 +102,14 @@ struct TaskKMeansLloyd
+     }
+ 
+     Status addNTToTaskThreadedDense(const NumericTable * const ntData, const algorithmFPType * const catCoef, const size_t blockSizeDefault,
+-                                    NumericTable * ntAssign = nullptr);
++                                    NumericTable * ntAssign = nullptr, int * pointAssignments = nullptr);
+ 
+     Status addNTToTaskThreadedCSR(const NumericTable * const ntData, const algorithmFPType * const catCoef, const size_t blockSizeDefault,
+-                                  NumericTable * ntAssign = nullptr);
++                                  NumericTable * ntAssign = nullptr, int * pointAssignments = nullptr);
+ 
+     template <Method method>
+     Status addNTToTaskThreaded(const NumericTable * const ntData, const algorithmFPType * const catCoef, const size_t blockSizeDefault,
+-                               NumericTable * ntAssign = nullptr);
++                               NumericTable * ntAssign = nullptr, int * pointAssignments = nullptr);
+ 
+     template <typename centroidsFPType>
+     int kmeansUpdateCluster(int jidx, centroidsFPType * s1);
+@@ -117,9 +117,9 @@ struct TaskKMeansLloyd
+     template <Method method>
+     void kmeansComputeCentroids(int * clusterS0, algorithmFPType * clusterS1, double * auxData);
+ 
+-    void kmeansInsertCandidate(TlsTask<algorithmFPType, cpu> * tt, algorithmFPType value, size_t index);
++    void kmeansInsertCandidate(TlsTask<algorithmFPType, cpu> * tt, algorithmFPType value, size_t index, int srcCluster);
+ 
+-    Status kmeansComputeCentroidsCandidates(algorithmFPType * cValues, size_t * cIndices, size_t & cNum);
++    Status kmeansComputeCentroidsCandidates(algorithmFPType * cValues, size_t * cIndices, int * cSources, size_t & cNum);
+ 
+     void kmeansClearClusters(algorithmFPType * goalFunc);
+ 
+@@ -135,7 +135,7 @@ struct TaskKMeansLloyd
+ 
+ template <typename algorithmFPType, CpuType cpu>
+ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedDense(const NumericTable * const ntData, const algorithmFPType * const catCoef,
+-                                                                       const size_t blockSizeDefault, NumericTable * ntAssign)
++                                                                       const size_t blockSizeDefault, NumericTable * ntAssign, int * pointAssignments)
+ {
+     const size_t n = ntData->getNumberOfRows();
+ 
+@@ -228,14 +228,18 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedDense(const Num
+                 minGoalVal += data[i * p + j] * data[i * p + j];
+             }
+ 
+-            kmeansInsertCandidate(tt, minGoalVal, k * blockSizeDefault + i);
++            kmeansInsertCandidate(tt, minGoalVal, k * blockSizeDefault + i, (int)minIdx);
+             cS0[minIdx]++;
+ 
+             goal += minGoalVal;
+ 
++            if (pointAssignments)
++            {
++                pointAssignments[k * blockSizeDefault + i] = (int)minIdx;
++            }
++
+             if (ntAssign)
+             {
+-                DAAL_ASSERT(minIdx <= services::internal::MaxVal<int>::get())
+                 assignments[i] = (int)minIdx;
+             }
+         } /* for (size_t i = 0; i < blockSize; i++) */
+@@ -247,7 +251,7 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedDense(const Num
+ 
+ template <typename algorithmFPType, CpuType cpu>
+ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedCSR(const NumericTable * const ntData, const algorithmFPType * const catCoef,
+-                                                                     const size_t blockSizeDefault, NumericTable * ntAssign)
++                                                                     const size_t blockSizeDefault, NumericTable * ntAssign, int * pointAssignments)
+ {
+     CSRNumericTableIface * ntDataCsr = dynamic_cast<CSRNumericTableIface *>(const_cast<NumericTable *>(ntData));
+ 
+@@ -326,15 +330,19 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedCSR(const Numer
+                 csrCursor++;
+             }
+ 
+-            kmeansInsertCandidate(tt, minGoalVal, k * blockSizeDefault + i);
++            kmeansInsertCandidate(tt, minGoalVal, k * blockSizeDefault + i, (int)minIdx);
+ 
+             goal += minGoalVal;
+ 
+             cS0[minIdx]++;
+ 
++            if (pointAssignments)
++            {
++                pointAssignments[k * blockSizeDefault + i] = (int)minIdx;
++            }
++
+             if (ntAssign)
+             {
+-                DAAL_ASSERT(minIdx <= services::internal::MaxVal<int>::get())
+                 assignments[i] = (int)minIdx;
+             }
+         }
+@@ -346,15 +354,15 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedCSR(const Numer
+ template <typename algorithmFPType, CpuType cpu>
+ template <Method method>
+ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreaded(const NumericTable * const ntData, const algorithmFPType * const catCoef,
+-                                                                  const size_t blockSizeDefault, NumericTable * ntAssign)
++                                                                  const size_t blockSizeDefault, NumericTable * ntAssign, int * pointAssignments)
+ {
+     if (method == lloydDense)
+     {
+-        return addNTToTaskThreadedDense(ntData, catCoef, blockSizeDefault, ntAssign);
++        return addNTToTaskThreadedDense(ntData, catCoef, blockSizeDefault, ntAssign, pointAssignments);
+     }
+     else if (method == lloydCSR)
+     {
+-        return addNTToTaskThreadedCSR(ntData, catCoef, blockSizeDefault, ntAssign);
++        return addNTToTaskThreadedCSR(ntData, catCoef, blockSizeDefault, ntAssign, pointAssignments);
+     }
+     DAAL_ASSERT(false);
+     return Status();
+@@ -411,7 +419,8 @@ void TaskKMeansLloyd<algorithmFPType, cpu>::kmeansComputeCentroids(int * cluster
+ }
+ 
+ template <typename algorithmFPType, CpuType cpu>
+-void TaskKMeansLloyd<algorithmFPType, cpu>::kmeansInsertCandidate(TlsTask<algorithmFPType, cpu> * tt, algorithmFPType value, size_t index)
++void TaskKMeansLloyd<algorithmFPType, cpu>::kmeansInsertCandidate(TlsTask<algorithmFPType, cpu> * tt, algorithmFPType value, size_t index,
++                                                                  int srcCluster)
+ {
+     size_t cPos = tt->cNum;
+     while (cPos > 0 && tt->cValues[cPos - 1] < value)
+@@ -420,6 +429,7 @@ void TaskKMeansLloyd<algorithmFPType, cpu>::kmeansInsertCandidate(TlsTask<algori
+         {
+             tt->cValues[cPos]  = tt->cValues[cPos - 1];
+             tt->cIndices[cPos] = tt->cIndices[cPos - 1];
++            tt->cSources[cPos] = tt->cSources[cPos - 1];
+         }
+         cPos--;
+     }
+@@ -428,6 +438,7 @@ void TaskKMeansLloyd<algorithmFPType, cpu>::kmeansInsertCandidate(TlsTask<algori
+     {
+         tt->cValues[cPos]  = value;
+         tt->cIndices[cPos] = index;
++        tt->cSources[cPos] = srcCluster;
+         if (tt->cNum < clNum)
+         {
+             tt->cNum++;
+@@ -436,22 +447,26 @@ void TaskKMeansLloyd<algorithmFPType, cpu>::kmeansInsertCandidate(TlsTask<algori
+ }
+ 
+ template <typename algorithmFPType, CpuType cpu>
+-Status TaskKMeansLloyd<algorithmFPType, cpu>::kmeansComputeCentroidsCandidates(algorithmFPType * cValues, size_t * cIndices, size_t & cNum)
++Status TaskKMeansLloyd<algorithmFPType, cpu>::kmeansComputeCentroidsCandidates(algorithmFPType * cValues, size_t * cIndices, int * cSources,
++                                                                               size_t & cNum)
+ {
+     cNum = 0;
+ 
+     TArray<algorithmFPType, cpu> tmpValues(clNum);
+     TArray<size_t, cpu> tmpIndices(clNum);
+-    DAAL_CHECK_MALLOC(tmpValues.get() && tmpIndices.get());
++    TArray<int, cpu> tmpSources(clNum);
++    DAAL_CHECK_MALLOC(tmpValues.get() && tmpIndices.get() && tmpSources.get());
+ 
+     algorithmFPType * tmpValuesPtr = tmpValues.get();
+     size_t * tmpIndicesPtr         = tmpIndices.get();
++    int * tmpSourcesPtr            = tmpSources.get();
+     int result                     = 0;
+ 
+     tls_task->reduce([&](TlsTask<algorithmFPType, cpu> * tt) -> void {
+         size_t lcNum               = tt->cNum;
+         algorithmFPType * lcValues = tt->cValues;
+         size_t * lcIndices         = tt->cIndices;
++        int * lcSources            = tt->cSources;
+ 
+         size_t cPos  = 0;
+         size_t lcPos = 0;
+@@ -462,18 +477,21 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::kmeansComputeCentroidsCandidates(a
+             {
+                 tmpValuesPtr[cPos + lcPos]  = cValues[cPos];
+                 tmpIndicesPtr[cPos + lcPos] = cIndices[cPos];
++                tmpSourcesPtr[cPos + lcPos] = cSources[cPos];
+                 cPos++;
+             }
+             else
+             {
+                 tmpValuesPtr[cPos + lcPos]  = lcValues[lcPos];
+                 tmpIndicesPtr[cPos + lcPos] = lcIndices[lcPos];
++                tmpSourcesPtr[cPos + lcPos] = lcSources[lcPos];
+                 lcPos++;
+             }
+         }
+         cNum = cPos + lcPos;
+         result |= daal::services::internal::daal_memcpy_s(cValues, cNum * sizeof(algorithmFPType), tmpValuesPtr, cNum * sizeof(algorithmFPType));
+         result |= daal::services::internal::daal_memcpy_s(cIndices, cNum * sizeof(size_t), tmpIndicesPtr, cNum * sizeof(size_t));
++        result |= daal::services::internal::daal_memcpy_s(cSources, cNum * sizeof(int), tmpSourcesPtr, cNum * sizeof(int));
+     });
+ 
+     return (!result) ? services::Status() : services::Status(services::ErrorMemoryCopyFailedInternal);
+diff --git a/cpp/daal/src/algorithms/kmeans/kmeans_partialresult.h b/cpp/daal/src/algorithms/kmeans/kmeans_partialresult.h
+index 3e7240a62..a76dfb7a6 100644
+--- a/cpp/daal/src/algorithms/kmeans/kmeans_partialresult.h
++++ b/cpp/daal/src/algorithms/kmeans/kmeans_partialresult.h
+@@ -57,7 +57,12 @@ DAAL_EXPORT services::Status PartialResult::allocate(const daal::algorithms::Inp
+     DAAL_CHECK_STATUS_VAR(status);
+     set(partialObjectiveFunction, HomogenNumericTable<algorithmFPType>::create(1, 1, NumericTable::doAllocate, &status));
+     DAAL_CHECK_STATUS_VAR(status);
+-    set(partialCandidatesDistances, HomogenNumericTable<algorithmFPType>::create(1, nClusters, NumericTable::doAllocate, &status));
++    // partialCandidatesDistances holds 2 columns per row: col 0 is the squared distance
++    // from the candidate row to its nearest centroid, col 1 the cluster it was assigned
++    // to on this node (encoded in algorithmFPType), which step2 finalizeCompute needs to
++    // correct clusterS0/clusterS1. The column count is an internal detail, so callers of
++    // get(partialCandidatesDistances) must not assume 1 column.
++    set(partialCandidatesDistances, HomogenNumericTable<algorithmFPType>::create(2, nClusters, NumericTable::doAllocate, &status));
+     DAAL_CHECK_STATUS_VAR(status);
+     set(partialCandidatesCentroids, HomogenNumericTable<algorithmFPType>::create(nFeatures, nClusters, NumericTable::doAllocate, &status));
+     DAAL_CHECK_STATUS_VAR(status);
+diff --git a/cpp/daal/src/algorithms/kmeans/kmeans_partialresult_types.cpp b/cpp/daal/src/algorithms/kmeans/kmeans_partialresult_types.cpp
+index e709af871..53b7853a4 100644
+--- a/cpp/daal/src/algorithms/kmeans/kmeans_partialresult_types.cpp
++++ b/cpp/daal/src/algorithms/kmeans/kmeans_partialresult_types.cpp
+@@ -92,7 +92,7 @@ services::Status PartialResult::check(const daal::algorithms::Input * input, con
+     DAAL_CHECK_STATUS(s, checkNumericTable(get(partialSums).get(), partialSumsStr(), unexpectedLayouts, 0, inputFeatures, nClusters));
+     DAAL_CHECK_STATUS(s, checkNumericTable(get(partialObjectiveFunction).get(), partialObjectiveFunctionStr(), unexpectedLayouts, 0, 1, 1));
+     DAAL_CHECK_STATUS(s,
+-                      checkNumericTable(get(partialCandidatesDistances).get(), partialCandidatesDistancesStr(), unexpectedLayouts, 0, 1, nClusters));
++                      checkNumericTable(get(partialCandidatesDistances).get(), partialCandidatesDistancesStr(), unexpectedLayouts, 0, 2, nClusters));
+     DAAL_CHECK_STATUS(
+         s, checkNumericTable(get(partialCandidatesCentroids).get(), partialCandidatesCentroidsStr(), unexpectedLayouts, 0, inputFeatures, nClusters));
+     if (kmPar2)
+diff --git a/cpp/daal/src/algorithms/kmeans/kmeans_step2_distr_input_types.cpp b/cpp/daal/src/algorithms/kmeans/kmeans_step2_distr_input_types.cpp
+index 2716b14b1..b3a2a4c8a 100644
+--- a/cpp/daal/src/algorithms/kmeans/kmeans_step2_distr_input_types.cpp
++++ b/cpp/daal/src/algorithms/kmeans/kmeans_step2_distr_input_types.cpp
+@@ -115,7 +115,7 @@ services::Status DistributedStep2MasterInput::check(const daal::algorithms::Para
+     const size_t inputFeatures = firstPres->get(partialSums)->getNumberOfColumns();
+ 
+     DAAL_CHECK_STATUS(
+-        s, checkNumericTable(firstPres->get(partialCandidatesDistances).get(), partialCandidatesDistancesStr(), unexpectedLayouts, 0, 1, nClusters));
++        s, checkNumericTable(firstPres->get(partialCandidatesDistances).get(), partialCandidatesDistancesStr(), unexpectedLayouts, 0, 2, nClusters));
+     DAAL_CHECK_STATUS(s, checkNumericTable(firstPres->get(partialCandidatesCentroids).get(), partialCandidatesCentroidsStr(), unexpectedLayouts, 0,
+                                            inputFeatures, nClusters));
+ 
+@@ -136,7 +136,7 @@ services::Status DistributedStep2MasterInput::check(const daal::algorithms::Para
+         DAAL_CHECK_STATUS(s, checkNumericTable(pres->get(partialSums).get(), partialSumsStr(), unexpectedLayouts, 0, inputFeatures, nClusters));
+         DAAL_CHECK_STATUS(s, checkNumericTable(pres->get(partialObjectiveFunction).get(), partialObjectiveFunctionStr(), unexpectedLayouts, 0, 1, 1));
+         DAAL_CHECK_STATUS(s, checkNumericTable(firstPres->get(partialCandidatesDistances).get(), partialCandidatesDistancesStr(), unexpectedLayouts,
+-                                               0, 1, nClusters));
++                                               0, 2, nClusters));
+         DAAL_CHECK_STATUS(s, checkNumericTable(firstPres->get(partialCandidatesCentroids).get(), partialCandidatesCentroidsStr(), unexpectedLayouts,
+                                                0, inputFeatures, nClusters));
+ 
+diff --git a/cpp/oneapi/dal/algo/kmeans/backend/gpu/cluster_updater.hpp b/cpp/oneapi/dal/algo/kmeans/backend/gpu/cluster_updater.hpp
+index d3b994e41..ec1c4c7e2 100644
+--- a/cpp/oneapi/dal/algo/kmeans/backend/gpu/cluster_updater.hpp
++++ b/cpp/oneapi/dal/algo/kmeans/backend/gpu/cluster_updater.hpp
+@@ -166,6 +166,7 @@ public:
+                 comm_,
+                 empty_cluster_count,
+                 data_,
++                responses,
+                 closest_distances,
+                 counters_,
+                 centroids,
+diff --git a/cpp/oneapi/dal/algo/kmeans/backend/gpu/empty_cluster_handling.hpp b/cpp/oneapi/dal/algo/kmeans/backend/gpu/empty_cluster_handling.hpp
+index 89cd0424c..1825dab07 100644
+--- a/cpp/oneapi/dal/algo/kmeans/backend/gpu/empty_cluster_handling.hpp
++++ b/cpp/oneapi/dal/algo/kmeans/backend/gpu/empty_cluster_handling.hpp
+@@ -47,13 +47,20 @@ public:
+     ///                                  and the cluster centroid it belonged
+     /// @param[in] empty_cluster_indices An array of size [c] that stores the row indices of the empty
+     ///                                  cluster centers in the array of centroids
++    /// @param[in] source_clusters       An array of size [c]. Value at i-th position indicates the
++    ///                                  cluster the i-th candidate row was assigned to before it
++    ///                                  became a centroid. Filled by `find_candidates`; in the
++    ///                                  distributed path `reduce_candidates` shuffles it to match the
++    ///                                  globally winning candidates.
+     explicit centroid_candidates(const pr::ndarray<std::int32_t, 1>& indices,
+                                  const pr::ndarray<Float, 1>& distances,
+-                                 const pr::ndarray<std::int32_t, 1>& empty_cluster_indices)
++                                 const pr::ndarray<std::int32_t, 1>& empty_cluster_indices,
++                                 const pr::ndarray<std::int32_t, 1>& source_clusters = {})
+             : candidate_count_(indices.get_dimension(0)),
+               indices_(indices),
+               distances_(distances),
+-              empty_cluster_indices_(empty_cluster_indices) {
++              empty_cluster_indices_(empty_cluster_indices),
++              source_clusters_(source_clusters) {
+         ONEDAL_ASSERT(candidate_count_ > 0);
+         ONEDAL_ASSERT(empty_cluster_indices.get_dimension(0) == candidate_count_);
+         ONEDAL_ASSERT(distances.get_dimension(0) == candidate_count_);
+@@ -75,11 +82,20 @@ public:
+         return empty_cluster_indices_;
+     }
+ 
++    const pr::ndarray<std::int32_t, 1>& get_source_clusters() const {
++        return source_clusters_;
++    }
++
++    void set_source_clusters(const pr::ndarray<std::int32_t, 1>& source_clusters) {
++        source_clusters_ = source_clusters;
++    }
++
+ private:
+     std::int64_t candidate_count_;
+     pr::ndarray<std::int32_t, 1> indices_;
+     pr::ndarray<Float, 1> distances_;
+     pr::ndarray<std::int32_t, 1> empty_cluster_indices_;
++    pr::ndarray<std::int32_t, 1> source_clusters_;
+ };
+ 
+ template <typename Float>
+@@ -87,6 +103,7 @@ auto find_candidates(sycl::queue& queue,
+                      std::int64_t candidate_count,
+                      const pr::ndarray<Float, 2>& closest_distances,
+                      const pr::ndarray<std::int32_t, 1>& counters,
++                     const pr::ndview<std::int32_t, 2>& responses,
+                      const bk::event_vector& deps = {})
+     -> std::tuple<centroid_candidates<Float>, sycl::event>;
+ 
+@@ -115,14 +132,193 @@ auto copy_candidates_from_data(sycl::queue& queue,
+                                pr::ndview<Float, 2>& centroids,
+                                const bk::event_vector& deps) -> sycl::event;
+ 
++/// Writes the winning candidate row into the centroid of each empty cluster. In the distributed
++/// path the winners are agreed across ranks first (see `reduce_candidates`), purely by distance.
+ template <typename Float>
+ auto fill_empty_clusters(sycl::queue& queue,
+                          bk::communicator<spmd::device_memory_access::usm>& comm,
+                          const pr::ndview<Float, 2>& data,
+-                         const centroid_candidates<Float>& candidates,
++                         centroid_candidates<Float>& candidates,
+                          pr::ndview<Float, 2>& centroids,
+                          const bk::event_vector& deps = {}) -> sycl::event;
+ 
++/// Rewrites the centroid of every cluster a candidate row was taken from, from `sum / count` to
++/// `(sum - stolen) / (count - 1)`, and decrements its counter. Runs after the fill has written the
++/// candidate row into `centroids[dst_i]`, so the stolen row is read back from there and the dense,
++/// distributed and CSR paths all share this helper.
++///
++/// A source cluster with `count <= 1` is left untouched, since `(sum - stolen) / (count - 1)` is
++/// undefined: it keeps its point and its centroid, as the CPU kernels do. Candidates at distance
++/// zero are skipped too - the fill did not move such a row, and `duplicate_largest_centroid`
++/// handles those empty clusters.
++///
++/// Distributed: no extra communication. `counters` and `centroids` are allreduced before
++/// empty-cluster handling starts and `reduce_candidates` leaves every rank with the same winning
++/// tuples, so every rank applies the same correction and the result must not be allreduced again.
++///
++/// @tparam Float   The type of centroid elements.
++///
++/// @param[in]     queue        The DPC++ queue.
++/// @param[in]     candidates   Candidate rows and their target empty-cluster slots. Needs
++///                             `get_source_clusters()` populated; a no-op if it is empty.
++/// @param[in,out] centroids    The `[k x p]` centroids; the source-cluster rows are rewritten
++///                             in place.
++/// @param[in,out] counters     The `[k]` cluster counters; source cluster counts are decremented.
++/// @param[in]     deps         Events that must complete before the correction runs.
++template <typename Float>
++inline auto correct_source_clusters(sycl::queue& queue,
++                                    const centroid_candidates<Float>& candidates,
++                                    pr::ndview<Float, 2>& centroids,
++                                    pr::ndview<std::int32_t, 1>& counters,
++                                    const bk::event_vector& deps = {}) -> sycl::event {
++    const std::int64_t candidate_count = candidates.get_candidate_count();
++    if (candidate_count == 0) {
++        return sycl::event{};
++    }
++    const auto& source_clusters = candidates.get_source_clusters();
++    if (!source_clusters.has_data()) {
++        return sycl::event{};
++    }
++
++    const std::int64_t column_count = centroids.get_dimension(1);
++
++    const std::int32_t* empty_cluster_indices_ptr =
++        candidates.get_empty_cluster_indices().get_data();
++    const std::int32_t* source_clusters_ptr = source_clusters.get_data();
++    const Float* candidate_distances_ptr = candidates.get_distances().get_data();
++    Float* centroids_ptr = centroids.get_mutable_data();
++    std::int32_t* counters_ptr = counters.get_mutable_data();
++
++    // Deliberately a serial `single_task`: several candidates can be stolen from the same source
++    // cluster, and the running `(sum - stolen) / (count - 1)` rewrite has to compose in order.
++    // `candidate_count` is the number of empty clusters, so this loop is short by construction.
++    return queue.submit([&](sycl::handler& cgh) {
++        cgh.depends_on(deps);
++        cgh.single_task([=]() {
++            for (std::int64_t i = 0; i < candidate_count; ++i) {
++                const std::int32_t src = source_clusters_ptr[i];
++                // Defensive: responses always hold a valid cluster id, so this should not trigger.
++                if (src < 0) {
++                    continue;
++                }
++                // The row was not moved, so there is nothing to take away from its cluster.
++                if (!(candidate_distances_ptr[i] > Float(0))) {
++                    continue;
++                }
++                const std::int32_t old_count = counters_ptr[src];
++                if (old_count <= 1) {
++                    continue;
++                }
++                // Evaluated as `centroid + (centroid - stolen) / (count - 1)`: the same value
++                // without forming the `centroid * count` sum, so there is no cancellation for
++                // large sums and the count only divides the correction term. The latter keeps
++                // the result meaningful for counts past the mantissa width of `Float` (2^24 for
++                // float32), where `count` and `count - 1` round to the same value.
++                const Float inv_new_count = Float(1) / static_cast<Float>(old_count - 1);
++                const std::int64_t dst = empty_cluster_indices_ptr[i];
++                for (std::int64_t j = 0; j < column_count; ++j) {
++                    const Float stolen = centroids_ptr[dst * column_count + j];
++                    const Float centroid = centroids_ptr[src * column_count + j];
++                    centroids_ptr[src * column_count + j] =
++                        centroid + (centroid - stolen) * inv_new_count;
++                }
++                counters_ptr[src] = old_count - 1;
++            }
++        });
++    });
++}
++
++/// Fills the empty clusters the fill declined to relocate - the ones whose candidate row already
++/// sits on the centroid it is assigned to - with a duplicate of the centroid of the cluster holding
++/// the most observations.
++///
++/// Such a cluster owns no points, so the choice does not move the objective function, but it has to
++/// be a point of the data space rather than a leftover initial centroid to match what scikit-learn
++/// returns for the same input. A duplicate is also stable: the assignment step gives tied points to
++/// the lowest cluster index, so one of the pair stays empty and is refreshed to the same value on
++/// the next iteration, leaving the centroid shift at zero.
++///
++/// Runs after `correct_source_clusters`, so `counters` and the donor centroid are this iteration's
++/// final values, as in the CPU kernels. Needs no extra communication in the distributed path for
++/// the same reason `correct_source_clusters` does not.
++///
++/// @tparam Float   The type of centroid elements.
++///
++/// @param[in]     queue        The DPC++ queue.
++/// @param[in]     candidates   Candidate rows and their target empty-cluster slots.
++/// @param[in]     counters     The `[k]` cluster counters, after the source-cluster correction.
++/// @param[in,out] centroids    The `[k x p]` centroids array.
++/// @param[in]     deps         Events that must complete before the fill runs.
++template <typename Float>
++inline auto duplicate_largest_centroid(sycl::queue& queue,
++                                       const centroid_candidates<Float>& candidates,
++                                       const pr::ndview<std::int32_t, 1>& counters,
++                                       pr::ndview<Float, 2>& centroids,
++                                       const bk::event_vector& deps = {}) -> sycl::event {
++    const std::int64_t candidate_count = candidates.get_candidate_count();
++    if (candidate_count == 0) {
++        return sycl::event{};
++    }
++
++    const std::int64_t cluster_count = counters.get_dimension(0);
++    const std::int64_t column_count = centroids.get_dimension(1);
++    ONEDAL_ASSERT(centroids.get_dimension(0) == cluster_count);
++
++    // The donor index is computed on the device to keep this off the host critical path; the
++    // scan is over `cluster_count` counters, so a serial `single_task` is enough.
++    auto donor = pr::ndarray<std::int32_t, 1>::empty(queue, { 1 }, sycl::usm::alloc::device);
++
++    const std::int32_t* counters_ptr = counters.get_data();
++    std::int32_t* donor_ptr = donor.get_mutable_data();
++
++    auto donor_event = queue.submit([&](sycl::handler& cgh) {
++        cgh.depends_on(deps);
++        cgh.single_task([=]() {
++            std::int32_t best_cluster = -1;
++            std::int32_t best_count = 0;
++            for (std::int64_t i = 0; i < cluster_count; ++i) {
++                // Strict `>`, so a tie goes to the lowest index - the same choice the CPU
++                // kernels make.
++                if (counters_ptr[i] > best_count) {
++                    best_count = counters_ptr[i];
++                    best_cluster = static_cast<std::int32_t>(i);
++                }
++            }
++            donor_ptr[0] = best_cluster;
++        });
++    });
++
++    const std::int32_t* empty_cluster_indices_ptr =
++        candidates.get_empty_cluster_indices().get_data();
++    const Float* candidate_distances_ptr = candidates.get_distances().get_data();
++    Float* centroids_ptr = centroids.get_mutable_data();
++
++    auto fill_event = queue.submit([&](sycl::handler& cgh) {
++        cgh.depends_on(donor_event);
++        cgh.parallel_for(bk::make_range_2d(candidate_count, column_count), [=](sycl::id<2> id) {
++            const std::int64_t i = id[0];
++            const std::int64_t j = id[1];
++            // A relocated cluster already holds its candidate row.
++            if (candidate_distances_ptr[i] > Float(0)) {
++                return;
++            }
++            const std::int32_t src = donor_ptr[0];
++            // Not a single cluster holds an observation, so there is no centroid to duplicate.
++            // Needs strictly fewer rows than clusters, which is rejected before training starts.
++            if (src < 0) {
++                return;
++            }
++            const std::int64_t dst = empty_cluster_indices_ptr[i];
++            centroids_ptr[dst * column_count + j] = centroids_ptr[src * column_count + j];
++        });
++    });
++
++    // `donor` is deallocated as this function returns, so the kernels reading it have to finish.
++    fill_event.wait_and_throw();
++
++    return fill_event;
++}
++
+ template <typename Float>
+ inline Float correct_objective_function(sycl::queue& queue,
+                                         const centroid_candidates<Float>& candidates,
+@@ -163,8 +359,9 @@ inline auto handle_empty_clusters(sycl::queue& queue,
+                                   bk::communicator<spmd::device_memory_access::usm>& comm,
+                                   std::int64_t candidate_count,
+                                   const pr::ndview<Float, 2>& data,
++                                  const pr::ndview<std::int32_t, 2>& responses,
+                                   const pr::ndarray<Float, 2>& closest_distances,
+-                                  const pr::ndarray<std::int32_t, 1>& counters,
++                                  pr::ndarray<std::int32_t, 1>& counters,
+                                   pr::ndview<Float, 2>& centroids,
+                                   const bk::event_vector& deps = {})
+     -> std::tuple<Float, sycl::event> {
+@@ -176,15 +373,21 @@ inline auto handle_empty_clusters(sycl::queue& queue,
+     ONEDAL_ASSERT(centroids.get_dimension(1) == data.get_dimension(1));
+ 
+     auto [candidates, find_candidates_event] =
+-        find_candidates(queue, candidate_count, closest_distances, counters, deps);
++        find_candidates(queue, candidate_count, closest_distances, counters, responses, deps);
+ 
+     auto fill_event =
+         fill_empty_clusters(queue, comm, data, candidates, centroids, { find_candidates_event });
+ 
++    auto correct_event =
++        correct_source_clusters(queue, candidates, centroids, counters, { fill_event });
++
++    auto duplicate_event =
++        duplicate_largest_centroid(queue, candidates, counters, centroids, { correct_event });
++
+     const Float correction =
+         correct_objective_function(queue, candidates, { find_candidates_event });
+ 
+-    return { correction, fill_event };
++    return { correction, duplicate_event };
+ }
+ 
+ /// Fills centroids that correspond to the empty clusters using input data in CSR layout
+@@ -219,10 +422,13 @@ inline std::tuple<Float, sycl::event> handle_empty_clusters(
+     const std::int64_t candidate_count,
+     pr::ndarray<std::int32_t, 1>& cluster_counts,
+     pr::ndarray<Float, 2>& dists,
++    const pr::ndview<std::int32_t, 2>& responses,
+     const bk::event_vector& deps = {}) {
+     auto [candidates, find_candidates_event] =
+-        find_candidates(queue, candidate_count, dists, cluster_counts, deps);
++        find_candidates(queue, candidate_count, dists, cluster_counts, responses, deps);
+ 
++    // The copy expands the sparse row into a dense `centroids[dst_i]` row, which is where
++    // `correct_source_clusters` reads it back from.
+     auto copy_event = copy_candidates_from_data(queue,
+                                                 values,
+                                                 column_indices,
+@@ -231,10 +437,16 @@ inline std::tuple<Float, sycl::event> handle_empty_clusters(
+                                                 centorids,
+                                                 { find_candidates_event });
+ 
++    auto correct_event =
++        correct_source_clusters(queue, candidates, centorids, cluster_counts, { copy_event });
++
++    auto duplicate_event =
++        duplicate_largest_centroid(queue, candidates, cluster_counts, centorids, { correct_event });
++
+     const Float correction =
+         correct_objective_function(queue, candidates, { find_candidates_event });
+ 
+-    return { correction, copy_event };
++    return { correction, duplicate_event };
+ }
+ 
+ } // namespace oneapi::dal::kmeans::backend
+diff --git a/cpp/oneapi/dal/algo/kmeans/backend/gpu/empty_cluster_handling_dpc.cpp b/cpp/oneapi/dal/algo/kmeans/backend/gpu/empty_cluster_handling_dpc.cpp
+index 04bbec9e0..62b50afb8 100644
+--- a/cpp/oneapi/dal/algo/kmeans/backend/gpu/empty_cluster_handling_dpc.cpp
++++ b/cpp/oneapi/dal/algo/kmeans/backend/gpu/empty_cluster_handling_dpc.cpp
+@@ -23,6 +23,10 @@ namespace spmd = oneapi::dal::preview::spmd;
+ 
+ namespace oneapi::dal::kmeans::backend {
+ 
++/// Picks the `candidate_count` rows that are farthest from their own centroid, ordered by
++/// decreasing distance. Selection is purely by distance, matching scikit-learn's
++/// `_relocate_empty_clusters`: the empty clusters take the globally farthest-from-their-centroid
++/// points regardless of how many points their source cluster holds.
+ template <typename Float>
+ static auto fill_candidate_indices_and_distances(sycl::queue& queue,
+                                                  std::int64_t candidate_count,
+@@ -52,18 +56,23 @@ static auto fill_candidate_indices_and_distances(sycl::queue& queue,
+         cgh.depends_on(deps);
+         cgh.parallel_for(bk::make_range_1d(elem_count), [=](sycl::id<1> idx) {
+             indices_ptr[idx] = idx;
+-            values_ptr[idx] = -closest_distances_ptr[idx];
++            values_ptr[idx] = closest_distances_ptr[idx];
+         });
+     });
+ 
+-    pr::radix_sort_indices_inplace<Float, std::int32_t> radix_sort{ queue };
++    // Farthest-first: the sorter is instantiated descending rather than being fed
++    // negated keys, so the values stay the distances they are named after.
++    pr::radix_sort_indices_inplace<Float, std::int32_t, /* Ascending = */ false> radix_sort{
++        queue
++    };
+     auto sort_event = radix_sort(values, indices, { fill_event });
+ 
+     auto copy_event = queue.submit([&](sycl::handler& cgh) {
+         cgh.depends_on(sort_event);
+         cgh.parallel_for(bk::make_range_1d(candidate_count), [=](sycl::id<1> idx) {
+-            candidate_distances_ptr[idx] = -values_ptr[idx];
+-            candidate_indices_ptr[idx] = indices_ptr[idx];
++            const std::int32_t row = indices_ptr[idx];
++            candidate_indices_ptr[idx] = row;
++            candidate_distances_ptr[idx] = closest_distances_ptr[row];
+         });
+     });
+ 
+@@ -87,7 +96,9 @@ static auto fill_empty_cluster_indices(sycl::queue& queue,
+     ONEDAL_ASSERT(candidate_count <= cluster_count);
+     ONEDAL_ASSERT(empty_cluster_indices.get_dimension(0) >= candidate_count);
+ 
+-    const auto host_counters = counters.to_host(queue);
++    // This function returns an empty event, so `deps` has to be drained before returning;
++    // `to_host` waits on them before copying.
++    const auto host_counters = counters.to_host(queue, deps);
+     const auto host_empty_cluster_indices = bk::make_unique_host<std::int32_t>(candidate_count);
+ 
+     const std::int32_t* host_counters_ptr = host_counters.get_data();
+@@ -132,6 +143,7 @@ static auto copy_candidates_from_data(sycl::queue& queue,
+     const std::int32_t* candidate_indices_ptr = candidates.get_indices().get_data();
+     const std::int32_t* empty_cluster_indices_ptr =
+         candidates.get_empty_cluster_indices().get_data();
++    const Float* candidate_distances_ptr = candidates.get_distances().get_data();
+ 
+     auto event = queue.submit([&](sycl::handler& cgh) {
+         cgh.depends_on(deps);
+@@ -140,6 +152,12 @@ static auto copy_candidates_from_data(sycl::queue& queue,
+         cgh.parallel_for(range, [=](sycl::id<2> id) {
+             const std::int64_t i = id[0];
+             const std::int64_t j = id[1];
++            // A candidate already on its own centroid is left where it is: relocating it only
++            // plants a duplicate centroid, and ties between the two can flip labels forever.
++            // `duplicate_largest_centroid` fills the empty cluster instead.
++            if (!(candidate_distances_ptr[i] > Float(0))) {
++                return;
++            }
+             const std::int64_t dst_i = empty_cluster_indices_ptr[i];
+             const std::int64_t src_i = candidate_indices_ptr[i];
+             centroids_ptr[dst_i * column_count + j] = data_ptr[src_i * column_count + j];
+@@ -170,10 +188,16 @@ auto copy_candidates_from_data(sycl::queue& queue,
+     const std::int32_t* candidate_indices_ptr = candidates.get_indices().get_data();
+     const std::int32_t* empty_cluster_indices_ptr =
+         candidates.get_empty_cluster_indices().get_data();
++    const Float* candidate_distances_ptr = candidates.get_distances().get_data();
+ 
+     auto event = queue.submit([&](sycl::handler& cgh) {
+         cgh.depends_on(deps);
+         cgh.parallel_for(sycl::range(candidate_count), [=](sycl::id<1> id) {
++            // See the dense overload: a candidate at distance zero is left where it is, and
++            // `duplicate_largest_centroid` fills its empty cluster.
++            if (!(candidate_distances_ptr[id] > Float(0))) {
++                return;
++            }
+             const std::int64_t dst_i = empty_cluster_indices_ptr[id];
+             const std::int64_t src_i = candidate_indices_ptr[id];
+             const std::int64_t begin_idx = row_offsets_ptr[src_i];
+@@ -225,17 +249,20 @@ static auto gather_candidates(sycl::queue& queue,
+ template <typename Float>
+ static auto scatter_candidates(sycl::queue& queue,
+                                const pr::ndview<std::int32_t, 1>& empty_cluster_indices,
++                               const pr::ndview<Float, 1>& candidate_distances,
+                                const pr::ndview<Float, 2>& candidates,
+                                pr::ndview<Float, 2>& centroids,
+                                const bk::event_vector& deps) -> sycl::event {
+     ONEDAL_PROFILER_TASK(scatter_candidates, queue);
+     ONEDAL_ASSERT(empty_cluster_indices.get_dimension(0) == candidates.get_dimension(0));
++    ONEDAL_ASSERT(candidate_distances.get_dimension(0) == candidates.get_dimension(0));
+     ONEDAL_ASSERT(candidates.get_dimension(1) == centroids.get_dimension(1));
+ 
+     const std::int64_t candidate_count = candidates.get_dimension(0);
+     const std::int64_t column_count = candidates.get_dimension(1);
+ 
+     const std::int32_t* empty_cluster_indices_ptr = empty_cluster_indices.get_data();
++    const Float* candidate_distances_ptr = candidate_distances.get_data();
+     const Float* candidates_ptr = candidates.get_data();
+     Float* centroids_ptr = centroids.get_mutable_data();
+ 
+@@ -246,6 +273,12 @@ static auto scatter_candidates(sycl::queue& queue,
+         cgh.parallel_for(range, [=](sycl::id<2> id) {
+             const std::int64_t i = id[0];
+             const std::int64_t j = id[1];
++            // Same zero-distance rule as the single-rank path. Masked rather than truncated:
++            // `reduce_candidates` allgathers fixed-size buffers, and every rank holds the same
++            // globally-agreed distances, so every rank masks the same slots.
++            if (!(candidate_distances_ptr[i] > Float(0))) {
++                return;
++            }
+             const std::int64_t dst_i = empty_cluster_indices_ptr[i];
+             centroids_ptr[dst_i * column_count + j] = candidates_ptr[i * column_count + j];
+         });
+@@ -254,27 +287,38 @@ static auto scatter_candidates(sycl::queue& queue,
+     return event;
+ }
+ 
++/// Allgathers the local candidate lists and partial-sorts them to pick the globally farthest
++/// `candidate_count` rows, selecting purely by distance as the local search does. The
++/// source-cluster id and the owner's row index travel with each candidate so that
++/// `correct_source_clusters` can run downstream. Every rank ends up with the same tuples, except
++/// for `row_indices`, which is rank-local and masked to -1 for candidates this rank does not own.
+ template <typename Float>
+ static auto reduce_candidates(sycl::queue& queue,
+                               const bk::communicator<spmd::device_memory_access::usm>& comm,
+                               std::int64_t candidate_count,
+                               pr::ndarray<Float, 1>& distances,
+                               pr::ndarray<Float, 2>& candidates,
++                              pr::ndarray<std::int32_t, 1>& row_indices,
++                              pr::ndarray<std::int32_t, 1>& source_clusters,
+                               const bk::event_vector& deps = {}) -> sycl::event {
+     ONEDAL_PROFILER_TASK(reduce_candidates, queue);
+     const std::int64_t column_count = candidates.get_dimension(1);
++    const std::int64_t rank_count = comm.get_rank_count();
++    const std::int64_t my_rank = comm.get_rank();
+ 
+     ONEDAL_ASSERT(candidate_count > 0);
+     ONEDAL_ASSERT(column_count > 0);
+     ONEDAL_ASSERT(candidates.get_dimension(0) == candidate_count);
+     ONEDAL_ASSERT(distances.get_dimension(0) == candidate_count);
++    ONEDAL_ASSERT(row_indices.get_dimension(0) == candidate_count);
++    ONEDAL_ASSERT(source_clusters.get_dimension(0) == candidate_count);
+ 
+     const std::int64_t all_candidate_count =
+-        dal::detail::check_mul_overflow(comm.get_rank_count(), candidate_count);
++        dal::detail::check_mul_overflow(rank_count, candidate_count);
+ 
+     // Allgather candidates
+     const auto host_candidates = candidates.to_host(queue, deps);
+-    auto host_all_candidates = pr::ndarray<Float, 3>::empty({ comm.get_rank_count(), //
++    auto host_all_candidates = pr::ndarray<Float, 3>::empty({ rank_count, //
+                                                               candidate_count,
+                                                               column_count });
+ 
+@@ -287,7 +331,7 @@ static auto reduce_candidates(sycl::queue& queue,
+ 
+     // Allgather distances
+     const auto host_distances = distances.to_host(queue);
+-    auto host_all_distances = pr::ndarray<Float, 2>::empty({ comm.get_rank_count(), //
++    auto host_all_distances = pr::ndarray<Float, 2>::empty({ rank_count, //
+                                                              candidate_count });
+ 
+     dal::backend::communicator_event distances_reduce_event;
+@@ -297,6 +341,31 @@ static auto reduce_candidates(sycl::queue& queue,
+                                                 host_all_distances.flatten());
+     }
+ 
++    // Allgather source-cluster ids
++    const auto host_sources = source_clusters.to_host(queue);
++    auto host_all_sources = pr::ndarray<std::int32_t, 2>::empty({ rank_count, //
++                                                                  candidate_count });
++
++    dal::backend::communicator_event sources_reduce_event;
++    {
++        ONEDAL_PROFILER_TASK(allgather_host_sources);
++        sources_reduce_event = comm.allgather(host_sources.flatten(), //
++                                              host_all_sources.flatten());
++    }
++
++    // Allgather per-rank-local row indices - after the shuffle each rank's slot i holds the local
++    // row index only if the current rank ends up owning that winner (checked via owning_ranks).
++    const auto host_row_indices = row_indices.to_host(queue);
++    auto host_all_row_indices = pr::ndarray<std::int32_t, 2>::empty({ rank_count, //
++                                                                      candidate_count });
++
++    dal::backend::communicator_event row_indices_reduce_event;
++    {
++        ONEDAL_PROFILER_TASK(allgather_host_row_indices);
++        row_indices_reduce_event = comm.allgather(host_row_indices.flatten(), //
++                                                  host_all_row_indices.flatten());
++    }
++
+     auto host_all_indices = bk::make_unique_host<std::int32_t>(all_candidate_count);
+     {
+         std::int32_t* host_all_indices_ptr = host_all_indices.get();
+@@ -307,6 +376,8 @@ static auto reduce_candidates(sycl::queue& queue,
+ 
+     candidates_reduce_event.wait();
+     distances_reduce_event.wait();
++    sources_reduce_event.wait();
++    row_indices_reduce_event.wait();
+ 
+     {
+         ONEDAL_ASSERT(candidate_count <= all_candidate_count);
+@@ -321,24 +392,39 @@ static auto reduce_candidates(sycl::queue& queue,
+                           });
+ 
+         if (candidate_count >= 2) {
+-            ONEDAL_ASSERT(host_all_distances_ptr[host_all_indices_ptr[0]] >=
+-                          host_all_distances_ptr[host_all_indices_ptr[1]]);
++            const std::int32_t first = host_all_indices_ptr[0];
++            const std::int32_t second = host_all_indices_ptr[1];
++            ONEDAL_ASSERT(host_all_distances_ptr[first] >= host_all_distances_ptr[second]);
+         }
+     }
+ 
++    // Shuffle the winners back into the per-rank layout: each rank ends up with the same
++    // [candidate_count] tuples of (distance, row, source_cluster).
+     {
+         const Float* host_all_candidates_ptr = host_all_candidates.get_data();
+         const Float* host_all_distances_ptr = host_all_distances.get_data();
++        const std::int32_t* host_all_sources_ptr = host_all_sources.get_data();
++        const std::int32_t* host_all_row_indices_ptr = host_all_row_indices.get_data();
+         const std::int32_t* host_all_indices_ptr = host_all_indices.get();
+         Float* host_distances_ptr = host_distances.get_mutable_data();
+         Float* host_candidates_ptr = host_candidates.get_mutable_data();
++        std::int32_t* host_sources_ptr = host_sources.get_mutable_data();
++        std::int32_t* host_row_indices_ptr = host_row_indices.get_mutable_data();
+ 
++        // `row_indices` is rank-local, so it is masked to -1 where this rank is not the owner:
++        // a consumer reading `data[row_indices[i]]` would otherwise go out of bounds.
+         for (std::int64_t i = 0; i < candidate_count; i++) {
+             const std::int64_t src_i = host_all_indices_ptr[i];
+             host_distances_ptr[i] = host_all_distances_ptr[src_i];
+             bk::copy(host_candidates_ptr + i * column_count,
+                      host_all_candidates_ptr + src_i * column_count,
+                      column_count);
++            host_sources_ptr[i] = host_all_sources_ptr[src_i];
++            // src_i is a flat index into a [rank_count, candidate_count] array, so the rank that
++            // owns this winner is the integer part of src_i / candidate_count.
++            const std::int64_t owning_rank = src_i / candidate_count;
++            host_row_indices_ptr[i] =
++                (owning_rank == my_rank) ? host_all_row_indices_ptr[src_i] : -1;
+         }
+     }
+ 
+@@ -355,7 +441,22 @@ static auto reduce_candidates(sycl::queue& queue,
+             host_candidates.get_data(),
+             candidate_count * column_count);
+ 
+-        sycl::event::wait({ distances_copy_event, candidates_copy_event });
++        auto sources_copy_event = dal::backend::copy_host2usm( //
++            queue,
++            source_clusters.get_mutable_data(),
++            host_sources.get_data(),
++            candidate_count);
++
++        auto row_indices_copy_event = dal::backend::copy_host2usm( //
++            queue,
++            row_indices.get_mutable_data(),
++            host_row_indices.get_data(),
++            candidate_count);
++
++        sycl::event::wait({ distances_copy_event,
++                            candidates_copy_event,
++                            sources_copy_event,
++                            row_indices_copy_event });
+     }
+ 
+     return sycl::event{};
+@@ -365,7 +466,7 @@ template <typename Float>
+ static auto gather_scatter_candidates(sycl::queue& queue,
+                                       bk::communicator<spmd::device_memory_access::usm>& comm,
+                                       const pr::ndview<Float, 2>& data,
+-                                      const centroid_candidates<Float>& candidates,
++                                      centroid_candidates<Float>& candidates,
+                                       pr::ndview<Float, 2>& centroids,
+                                       const bk::event_vector& deps) -> sycl::event {
+     ONEDAL_PROFILER_TASK(gather_scatter_candidates, queue);
+@@ -378,16 +479,25 @@ static auto gather_scatter_candidates(sycl::queue& queue,
+         sycl::usm::alloc::device);
+ 
+     auto gather_event = gather_candidates(queue, data, candidates, gathered_candidates, deps);
++    // `candidate_distances`, `source_clusters`, `candidate_row_indices` are shuffled in-place by
++    // `reduce_candidates` so slot i holds the winner's tuple across all ranks.
+     auto candidate_distances = candidates.get_distances();
++    auto source_clusters = candidates.get_source_clusters();
++    auto candidate_row_indices = candidates.get_indices();
+     auto reduce_event = reduce_candidates(queue,
+                                           comm,
+                                           candidate_count,
+                                           candidate_distances,
+                                           gathered_candidates,
++                                          candidate_row_indices,
++                                          source_clusters,
+                                           { gather_event });
++    // Publish the shuffled source ids so `correct_source_clusters` sees the global winners.
++    candidates.set_source_clusters(source_clusters);
+ 
+     auto scatter_event = scatter_candidates(queue,
+                                             candidates.get_empty_cluster_indices(),
++                                            candidate_distances,
+                                             gathered_candidates,
+                                             centroids,
+                                             { reduce_event });
+@@ -404,18 +514,23 @@ auto find_candidates(sycl::queue& queue,
+                      std::int64_t candidate_count,
+                      const pr::ndarray<Float, 2>& closest_distances,
+                      const pr::ndarray<std::int32_t, 1>& counters,
++                     const pr::ndview<std::int32_t, 2>& responses,
+                      const bk::event_vector& deps)
+     -> std::tuple<centroid_candidates<Float>, sycl::event> {
+     ONEDAL_PROFILER_TASK(find_candidates, queue);
+     ONEDAL_ASSERT(closest_distances.get_dimension(0) >= candidate_count);
+     ONEDAL_ASSERT(closest_distances.get_dimension(1) == 1);
+     ONEDAL_ASSERT(counters.get_dimension(0) >= candidate_count);
++    // Candidate indices are row indices, so `responses` must cover every row.
++    ONEDAL_ASSERT(responses.get_dimension(0) == closest_distances.get_dimension(0));
++    ONEDAL_ASSERT(responses.get_dimension(1) == 1);
+ 
+     constexpr auto alloc = sycl::usm::alloc::device;
+     const auto shape = pr::ndshape<1>{ candidate_count };
+     auto candidate_indices = pr::ndarray<std::int32_t, 1>::empty(queue, shape, alloc);
+     auto candidate_distances = pr::ndarray<Float, 1>::empty(queue, shape, alloc);
+     auto empty_cluster_indices = pr::ndarray<std::int32_t, 1>::empty(queue, shape, alloc);
++    auto source_clusters = pr::ndarray<std::int32_t, 1>::empty(queue, shape, alloc);
+ 
+     auto fill_indices_and_distances_event =
+         fill_candidate_indices_and_distances(queue,
+@@ -425,16 +540,30 @@ auto find_candidates(sycl::queue& queue,
+                                              candidate_distances,
+                                              deps);
+ 
++    // Look up the source-cluster id of every candidate in `responses`.
++    const std::int32_t* candidate_indices_ptr = candidate_indices.get_data();
++    const std::int32_t* responses_ptr = responses.get_data();
++    std::int32_t* source_clusters_ptr = source_clusters.get_mutable_data();
++    auto fill_sources_event = queue.submit([&](sycl::handler& cgh) {
++        cgh.depends_on(fill_indices_and_distances_event);
++        cgh.parallel_for(bk::make_range_1d(candidate_count), [=](sycl::id<1> idx) {
++            source_clusters_ptr[idx] = responses_ptr[candidate_indices_ptr[idx]];
++        });
++    });
++
++    // Folded into `fill_empty_cluster_indices`' deps rather than waited on separately: that
++    // function drains its deps on the host anyway, since it returns an empty event.
+     auto fill_empty_cluster_indices_event =
+         fill_empty_cluster_indices(queue,
+                                    candidate_count,
+                                    counters,
+                                    empty_cluster_indices,
+-                                   { fill_indices_and_distances_event });
++                                   { fill_indices_and_distances_event, fill_sources_event });
+ 
+     centroid_candidates<Float> candidates{ candidate_indices,
+                                            candidate_distances,
+-                                           empty_cluster_indices };
++                                           empty_cluster_indices,
++                                           source_clusters };
+ 
+     return { candidates, fill_empty_cluster_indices_event };
+ }
+@@ -443,7 +572,7 @@ template <typename Float>
+ auto fill_empty_clusters(sycl::queue& queue,
+                          bk::communicator<spmd::device_memory_access::usm>& comm,
+                          const pr::ndview<Float, 2>& data,
+-                         const centroid_candidates<Float>& candidates,
++                         centroid_candidates<Float>& candidates,
+                          pr::ndview<Float, 2>& centroids,
+                          const bk::event_vector& deps) -> sycl::event {
+     if (comm.is_distributed()) {
+@@ -459,13 +588,14 @@ auto fill_empty_clusters(sycl::queue& queue,
+                                   std::int64_t candidate_count,                                \
+                                   const pr::ndarray<Float, 2>& closest_distances,              \
+                                   const pr::ndarray<std::int32_t, 1>& counters,                \
++                                  const pr::ndview<std::int32_t, 2>& responses,                \
+                                   const bk::event_vector& deps)                                \
+         -> std::tuple<centroid_candidates<Float>, sycl::event>;                                \
+                                                                                                \
+     template auto fill_empty_clusters(sycl::queue& queue,                                      \
+                                       bk::communicator<spmd::device_memory_access::usm>& comm, \
+                                       const pr::ndview<Float, 2>& data,                        \
+-                                      const centroid_candidates<Float>& candidates,            \
++                                      centroid_candidates<Float>& candidates,                  \
+                                       pr::ndview<Float, 2>& centroids,                         \
+                                       const bk::event_vector& deps) -> sycl::event;            \
+     template auto copy_candidates_from_data(sycl::queue& queue,                                \
+diff --git a/cpp/oneapi/dal/algo/kmeans/backend/gpu/kernels_csr_impl.hpp b/cpp/oneapi/dal/algo/kmeans/backend/gpu/kernels_csr_impl.hpp
+index 166fb7dd2..84ee2cab6 100644
+--- a/cpp/oneapi/dal/algo/kmeans/backend/gpu/kernels_csr_impl.hpp
++++ b/cpp/oneapi/dal/algo/kmeans/backend/gpu/kernels_csr_impl.hpp
+@@ -240,11 +240,20 @@ sycl::event update_centroids(sycl::queue& q,
+     const auto num_clusters = centroids.get_dimension(0);
+ 
+     ONEDAL_ASSERT_MUL_OVERFLOW(std::int64_t, num_clusters, column_count);
+-    const auto centroids_elem_count = num_clusters * column_count;
+-    ONEDAL_ASSERT_MUL_OVERFLOW(std::int64_t, centroids_elem_count, sizeof(Float));
+-    const auto centroids_num_bytes = centroids_elem_count * sizeof(Float);
+ 
+-    auto clean_event = q.memset(centroids_ptr, 0, centroids_num_bytes, deps);
++    // Only the rows that are recomputed below are zeroed: an empty cluster keeps the centroid it
++    // had on entry, which is what the empty-cluster handling downstream falls back to when it
++    // declines to relocate the cluster (see `fill_empty_clusters`). A blanket memset of the whole
++    // buffer would leave such a cluster sitting at the origin instead.
++    auto clean_event = q.submit([&](sycl::handler& cgh) {
++        cgh.depends_on(deps);
++        cgh.parallel_for(bk::make_range_2d(num_clusters, column_count), [=](sycl::id<2> id) {
++            if (counts_ptr[id[0]] == 0) {
++                return;
++            }
++            centroids_ptr[id[0] * column_count + id[1]] = Float(0);
++        });
++    });
+ 
+     const auto row_block =
+         std::min<std::int32_t>(bk::device_max_wg_size(q) * 8, bk::down_pow2(row_count));
+diff --git a/cpp/oneapi/dal/algo/kmeans/backend/gpu/test/empty_cluster_handling_dpc.cpp b/cpp/oneapi/dal/algo/kmeans/backend/gpu/test/empty_cluster_handling_dpc.cpp
+index 646629196..8dad29a1a 100644
+--- a/cpp/oneapi/dal/algo/kmeans/backend/gpu/test/empty_cluster_handling_dpc.cpp
++++ b/cpp/oneapi/dal/algo/kmeans/backend/gpu/test/empty_cluster_handling_dpc.cpp
+@@ -213,10 +213,31 @@ public:
+                       std::greater<float_t>{});
+         }
+ 
++        // Source cluster of each candidate row: `reduce_candidates` shuffles it alongside the
++        // winning rows, so the distributed path needs it populated.
++        auto host_source_clusters = this->template generate_uniform_int_host<std::int32_t>( //
++            candidate_count,
++            0,
++            std::int32_t(cluster_count - 1),
++            seed);
++
+         return centroid_candidates<float_t>{ host_indices.to_device(this->get_queue()),
+                                              host_distances.to_device(this->get_queue()),
+                                              host_empty_cluster_indices.to_device(
+-                                                 this->get_queue()) };
++                                                 this->get_queue()),
++                                             host_source_clusters.to_device(this->get_queue()) };
++    }
++
++    pr::ndarray<std::int32_t, 2> generate_responses(std::int64_t row_count,
++                                                    std::int64_t cluster_count,
++                                                    int seed = 7777) {
++        return this
++            ->template generate_uniform_int_host<std::int32_t>(row_count,
++                                                               0,
++                                                               std::int32_t(cluster_count - 1),
++                                                               seed)
++            .reshape(pr::ndshape<2>{ row_count, 1 })
++            .to_device(this->get_queue());
+     }
+ 
+     template <typename T, std::int64_t dim>
+@@ -240,39 +261,47 @@ public:
+     std::vector<centroid_candidates<float_t>> make_candidate_partitions(
+         const std::vector<pr::ndarray<std::int32_t, 1>>& indices,
+         const std::vector<pr::ndarray<float_t, 1>>& distances,
+-        const std::vector<pr::ndarray<std::int32_t, 1>>& empty_centroid_indices) {
++        const std::vector<pr::ndarray<std::int32_t, 1>>& empty_centroid_indices,
++        const std::vector<pr::ndarray<std::int32_t, 1>>& source_clusters) {
+         ONEDAL_ASSERT(indices.size() == distances.size());
+         ONEDAL_ASSERT(indices.size() == empty_centroid_indices.size());
++        ONEDAL_ASSERT(indices.size() == source_clusters.size());
+ 
+         std::vector<centroid_candidates<float_t>> candidate_partitions;
+         candidate_partitions.reserve(indices.size());
+ 
+         for (std::size_t i = 0; i < indices.size(); i++) {
+-            candidate_partitions.push_back(
+-                centroid_candidates<float_t>{ indices[i],
+-                                              distances[i],
+-                                              empty_centroid_indices[i] });
++            candidate_partitions.push_back(centroid_candidates<float_t>{ indices[i],
++                                                                         distances[i],
++                                                                         empty_centroid_indices[i],
++                                                                         source_clusters[i] });
+         }
+ 
+         return candidate_partitions;
+     }
+ 
+-    void run_find_candidates(const pr::ndarray<float_t, 2>& closest_distances,
+-                             const pr::ndarray<std::int32_t, 1>& counters,
+-                             std::int64_t candidate_count) {
++    centroid_candidates<float_t> run_find_candidates(
++        const pr::ndarray<float_t, 2>& closest_distances,
++        const pr::ndarray<std::int32_t, 1>& counters,
++        const pr::ndarray<std::int32_t, 2>& responses,
++        std::int64_t candidate_count) {
+         auto [candidates, find_candidates_event] = find_candidates( //
+             this->get_queue(),
+             candidate_count,
+             closest_distances,
+-            counters);
++            counters,
++            responses);
+         find_candidates_event.wait_and_throw();
+ 
+         check_candidates(closest_distances, candidates);
++        check_source_clusters(responses, candidates);
++
++        return candidates;
+     }
+ 
+     void run_fill_empty_clusters(std::int64_t cluster_count,
+                                  const pr::ndarray<float_t, 2>& data,
+-                                 const centroid_candidates<float_t>& candidates) {
++                                 centroid_candidates<float_t>& candidates) {
+         ONEDAL_ASSERT(cluster_count > 0);
+         const std::int64_t column_count = data.get_dimension(1);
+ 
+@@ -291,7 +320,7 @@ public:
+     void run_fill_empty_clusters_distr(
+         std::int64_t thread_count,
+         const std::vector<pr::ndarray<float_t, 2>>& data_per_rank,
+-        const std::vector<centroid_candidates<float_t>>& candidates_per_rank,
++        std::vector<centroid_candidates<float_t>>& candidates_per_rank,
+         const pr::ndarray<float_t, 2>& expected_centroids) {
+         te::thread_communicator<spmd::device_memory_access::usm> thread_comm{ this->get_queue(),
+                                                                               thread_count };
+@@ -320,6 +349,27 @@ public:
+         }
+     }
+ 
++    void check_source_clusters(const pr::ndarray<std::int32_t, 2>& responses,
++                               const centroid_candidates<float_t>& candidates) {
++        const std::int64_t candidate_count = candidates.get_candidate_count();
++
++        const auto host_responses = responses.to_host(this->get_queue());
++        const auto host_indices = candidates.get_indices().to_host(this->get_queue());
++        const auto host_sources = candidates.get_source_clusters().to_host(this->get_queue());
++
++        const std::int32_t* host_responses_ptr = host_responses.get_data();
++        const std::int32_t* host_indices_ptr = host_indices.get_data();
++        const std::int32_t* host_sources_ptr = host_sources.get_data();
++
++        for (std::int64_t i = 0; i < candidate_count; i++) {
++            CAPTURE(i, host_indices_ptr[i], host_sources_ptr[i]);
++            REQUIRE(host_sources_ptr[i] == host_responses_ptr[host_indices_ptr[i]]);
++        }
++    }
++
++    /// Candidates are selected purely by distance to the assigned centroid, farthest first, as in
++    /// scikit-learn's `_relocate_empty_clusters`: no unselected row may have a larger distance
++    /// than a selected one.
+     void check_candidates(const pr::ndarray<float_t, 2>& closest_distances,
+                           const centroid_candidates<float_t>& candidates) {
+         const std::int64_t candidate_count = candidates.get_candidate_count();
+@@ -333,19 +383,26 @@ public:
+         auto candidate_indices_ptr = host_candidate_indices.get_data();
+         auto candidate_distances_ptr = host_candidate_distances.get_data();
+ 
++        std::vector<bool> selected(elem_count, false);
+         for (std::int64_t i = 0; i < candidate_count; i++) {
+-            auto distance = candidate_distances_ptr[i];
+-            auto index = candidate_indices_ptr[i];
+-            std::int64_t count = 0;
+-            for (std::int64_t j = 0; j < elem_count; j++) {
+-                auto cur_val = -1.0 * closest_distances_ptr[j];
+-                if (cur_val >= distance)
+-                    count++;
+-            }
+-            CAPTURE(i, count);
+-            REQUIRE(count <= candidate_count);
++            const std::int64_t index = candidate_indices_ptr[i];
++            CAPTURE(i, index);
+             REQUIRE(index >= 0);
+             REQUIRE(index < elem_count);
++            REQUIRE(!selected[index]);
++            REQUIRE(candidate_distances_ptr[i] == closest_distances_ptr[index]);
++            selected[index] = true;
++        }
++
++        for (std::int64_t i = 0; i < candidate_count; i++) {
++            const std::int64_t index = candidate_indices_ptr[i];
++            for (std::int64_t j = 0; j < elem_count; j++) {
++                if (selected[j]) {
++                    continue;
++                }
++                CAPTURE(i, index, j);
++                REQUIRE(closest_distances_ptr[index] >= closest_distances_ptr[j]);
++            }
+         }
+     }
+ 
+@@ -425,8 +482,11 @@ TEMPLATE_LIST_TEST_M(empty_cluster_handling_test, "find candidates", "[candidate
+ 
+     const auto closest_distances = this->generate_closests_distances(cluster_count);
+     const auto counters = this->generate_counters(cluster_count, candidate_count, 10, 100);
++    // `find_candidates` reads each candidate's source cluster from the responses, so they have
++    // to be as long as `closest_distances`.
++    const auto responses = this->generate_responses(cluster_count, cluster_count);
+ 
+-    this->run_find_candidates(closest_distances, counters, candidate_count);
++    this->run_find_candidates(closest_distances, counters, responses, candidate_count);
+ }
+ 
+ TEMPLATE_LIST_TEST_M(empty_cluster_handling_test,
+@@ -442,11 +502,147 @@ TEMPLATE_LIST_TEST_M(empty_cluster_handling_test,
+     const std::int64_t candidate_count = 5;
+ 
+     const auto data = this->generate_data(row_count, column_count);
+-    const auto candidates = this->generate_candidates(row_count, cluster_count, candidate_count);
++    auto candidates = this->generate_candidates(row_count, cluster_count, candidate_count);
+ 
+     this->run_fill_empty_clusters(cluster_count, data, candidates);
+ }
+ 
++TEMPLATE_LIST_TEST_M(empty_cluster_handling_test,
++                     "fill empty clusters skips candidates at distance zero",
++                     "[fill]",
++                     kmeans_types) {
++    using float_t = TestType;
++    SKIP_IF(this->not_float64_friendly());
++    SKIP_IF(this->get_policy().is_cpu());
++
++    const auto data = make_device_ndarray<float_t, 2>( //
++        this->get_queue(),
++        { { 1.0, 2.0 }, { 3.0, 4.0 } });
++
++    const auto candidate_indices = make_device_ndarray<std::int32_t, 1>( //
++        this->get_queue(),
++        { 0, 1 });
++
++    // The second candidate already sits on its own centroid, so the fill leaves its empty cluster
++    // untouched and `duplicate_largest_centroid` writes into it afterwards.
++    const auto candidate_distances = make_device_ndarray<float_t, 1>( //
++        this->get_queue(),
++        { 7.0, 0.0 });
++
++    const auto empty_cluster_indices = make_device_ndarray<std::int32_t, 1>( //
++        this->get_queue(),
++        { 1, 2 });
++
++    const auto source_clusters = make_device_ndarray<std::int32_t, 1>( //
++        this->get_queue(),
++        { 0, 0 });
++
++    centroid_candidates<float_t> candidates{ candidate_indices,
++                                             candidate_distances,
++                                             empty_cluster_indices,
++                                             source_clusters };
++
++    auto [centroids, centroids_event] = pr::ndarray<float_t, 2>::zeros( //
++        this->get_queue(),
++        { 3, 2 },
++        sycl::usm::alloc::device);
++
++    bk::communicator<spmd::device_memory_access::usm> fake_comm;
++    fill_empty_clusters(this->get_queue(),
++                        fake_comm,
++                        data,
++                        candidates,
++                        centroids,
++                        { centroids_event })
++        .wait_and_throw();
++
++    const auto expected_centroids = make_device_ndarray<float_t, 2>( //
++        this->get_queue(),
++        { { 0.0, 0.0 }, { 1.0, 2.0 }, { 0.0, 0.0 } });
++
++    this->check_if_centroids_expected(expected_centroids, centroids);
++}
++
++TEMPLATE_LIST_TEST_M(empty_cluster_handling_test,
++                     "declined empty clusters duplicate the largest cluster centroid",
++                     "[fill]",
++                     kmeans_types) {
++    using float_t = TestType;
++    SKIP_IF(this->not_float64_friendly());
++    SKIP_IF(this->get_policy().is_cpu());
++
++    // Slot 0 was relocated (distance 7) and keeps the row the fill wrote into it; slot 1 was
++    // declined (distance 0) and has to end up on cluster 2's centroid, the largest cluster.
++    const auto candidate_indices = make_device_ndarray<std::int32_t, 1>( //
++        this->get_queue(),
++        { 0, 1 });
++
++    const auto candidate_distances = make_device_ndarray<float_t, 1>( //
++        this->get_queue(),
++        { 7.0, 0.0 });
++
++    const auto empty_cluster_indices = make_device_ndarray<std::int32_t, 1>( //
++        this->get_queue(),
++        { 1, 3 });
++
++    const auto source_clusters = make_device_ndarray<std::int32_t, 1>( //
++        this->get_queue(),
++        { 0, 2 });
++
++    centroid_candidates<float_t> candidates{ candidate_indices,
++                                             candidate_distances,
++                                             empty_cluster_indices,
++                                             source_clusters };
++
++    const auto counters = make_device_ndarray<std::int32_t, 1>( //
++        this->get_queue(),
++        { 3, 0, 5, 0 });
++
++    auto centroids = make_device_ndarray<float_t, 2>( //
++        this->get_queue(),
++        { { 1.0, 1.0 }, { 7.0, 7.0 }, { 2.0, 3.0 }, { 9.0, 9.0 } });
++
++    duplicate_largest_centroid(this->get_queue(), candidates, counters, centroids).wait_and_throw();
++
++    const auto expected_centroids = make_device_ndarray<float_t, 2>( //
++        this->get_queue(),
++        { { 1.0, 1.0 }, { 7.0, 7.0 }, { 2.0, 3.0 }, { 2.0, 3.0 } });
++
++    this->check_if_centroids_expected(expected_centroids, centroids);
++}
++
++TEMPLATE_LIST_TEST_M(empty_cluster_handling_test,
++                     "find candidates picks the farthest row regardless of source cluster size",
++                     "[candidates]",
++                     kmeans_types) {
++    using float_t = TestType;
++    SKIP_IF(this->not_float64_friendly());
++    SKIP_IF(this->get_policy().is_cpu());
++
++    // Cluster 0 holds only row 0, cluster 1 the four others, cluster 2 is empty. Row 0 is the
++    // farthest from its centroid, so it wins on distance alone even though that leaves cluster 0
++    // a singleton; `correct_source_clusters` leaves such a source untouched.
++    const auto closest_distances = make_device_ndarray<float_t, 2>( //
++        this->get_queue(),
++        { { 100.0 }, { 1.0 }, { 2.0 }, { 3.0 }, { 4.0 } });
++
++    const auto counters = make_device_ndarray<std::int32_t, 1>( //
++        this->get_queue(),
++        { 1, 4, 0 });
++
++    const auto responses = make_device_ndarray<std::int32_t, 2>( //
++        this->get_queue(),
++        { { 0 }, { 1 }, { 1 }, { 1 }, { 1 } });
++
++    const auto candidates = this->run_find_candidates(closest_distances, counters, responses, 1);
++
++    const auto host_indices = candidates.get_indices().to_host(this->get_queue());
++    const auto host_sources = candidates.get_source_clusters().to_host(this->get_queue());
++
++    REQUIRE(host_indices.get_data()[0] == 0);
++    REQUIRE(host_sources.get_data()[0] == 0);
++}
++
+ TEMPLATE_LIST_TEST_M(empty_cluster_handling_test,
+                      "fill empty clusters distributed",
+                      "[fill][distr]",
+@@ -487,9 +683,18 @@ TEMPLATE_LIST_TEST_M(empty_cluster_handling_test,
+             { 0, 2, 0, 2 })
+             .split(thread_count);
+ 
+-    const auto candidates = this->make_candidate_partitions(candidate_indices,
+-                                                            candidate_distances,
+-                                                            candidate_empty_cluster_indices);
++    // Source cluster of every candidate row on the emitting rank, provided per rank because
++    // `reduce_candidates` shuffles it alongside the winning rows.
++    const auto candidate_source_clusters = //
++        make_device_ndarray<std::int32_t, 1>( //
++            this->get_queue(), //
++            { 1, 1, 1, 1 })
++            .split(thread_count);
++
++    auto candidates = this->make_candidate_partitions(candidate_indices,
++                                                      candidate_distances,
++                                                      candidate_empty_cluster_indices,
++                                                      candidate_source_clusters);
+ 
+     const auto expected_centroids = //
+         make_device_ndarray<float_t, 2>( //
+@@ -501,4 +706,66 @@ TEMPLATE_LIST_TEST_M(empty_cluster_handling_test,
+     this->run_fill_empty_clusters_distr(thread_count, data, candidates, expected_centroids);
+ }
+ 
++TEMPLATE_LIST_TEST_M(empty_cluster_handling_test,
++                     "fill empty clusters distributed picks the globally farthest row",
++                     "[fill][distr]",
++                     kmeans_types) {
++    using float_t = TestType;
++    SKIP_IF(this->not_float64_friendly());
++    SKIP_IF(this->get_policy().is_cpu());
++
++    const std::int64_t thread_count = 2;
++
++    const auto data = //
++        make_device_ndarray<float_t, 2>( //
++            this->get_queue(),
++            { { 11.1, 11.2, 11.3 },
++              { 12.1, 12.2, 12.3 },
++              { 13.1, 13.2, 13.3 },
++              { 21.1, 21.2, 21.3 },
++              { 22.1, 22.2, 22.3 },
++              { 23.1, 23.2, 23.3 } })
++            .split(thread_count);
++
++    const auto candidate_indices = //
++        make_device_ndarray<std::int32_t, 1>( //
++            this->get_queue(), //
++            { 0, 1 })
++            .split(thread_count);
++
++    // Rank 0 nominates the globally farthest row, which the cross-rank reduction picks on
++    // distance alone, regardless of its source cluster's size.
++    const auto candidate_distances = //
++        make_device_ndarray<float_t, 1>( //
++            this->get_queue(), //
++            { 10.3, 7.3 })
++            .split(thread_count);
++
++    const auto candidate_empty_cluster_indices = //
++        make_device_ndarray<std::int32_t, 1>( //
++            this->get_queue(), //
++            { 0, 0 })
++            .split(thread_count);
++
++    const auto candidate_source_clusters = //
++        make_device_ndarray<std::int32_t, 1>( //
++            this->get_queue(), //
++            { 1, 2 })
++            .split(thread_count);
++
++    auto candidates = this->make_candidate_partitions(candidate_indices,
++                                                      candidate_distances,
++                                                      candidate_empty_cluster_indices,
++                                                      candidate_source_clusters);
++
++    const auto expected_centroids = //
++        make_device_ndarray<float_t, 2>( //
++            this->get_queue(),
++            { { 11.1, 11.2, 11.3 }, //
++              { 0.00, 0.00, 0.00 }, //
++              { 0.00, 0.00, 0.00 } });
++
++    this->run_fill_empty_clusters_distr(thread_count, data, candidates, expected_centroids);
++}
++
+ } // namespace oneapi::dal::kmeans::backend::test
+diff --git a/cpp/oneapi/dal/algo/kmeans/backend/gpu/train_kernel_lloyd_csr_dpc.cpp b/cpp/oneapi/dal/algo/kmeans/backend/gpu/train_kernel_lloyd_csr_dpc.cpp
+index 212fd3d3f..84d686263 100644
+--- a/cpp/oneapi/dal/algo/kmeans/backend/gpu/train_kernel_lloyd_csr_dpc.cpp
++++ b/cpp/oneapi/dal/algo/kmeans/backend/gpu/train_kernel_lloyd_csr_dpc.cpp
+@@ -137,6 +137,11 @@ struct train_kernel_gpu<Float, method::lloyd_csr, task::clustering> {
+ 
+         Float prev_objective_function = de::limits<Float>::max();
+         std::int64_t iter;
++        // Seed `arr_centroids` with the initial centroids, for the reason given in
++        // train_kernel_lloyd_dense_dpc.cpp. Drained here because every later read of
++        // `arr_centroids` has to be ordered after the copy, including the
++        // `max_iteration_count == 0` path where the copy is the whole model.
++        arr_centroids.assign(queue, arr_initial).wait_and_throw();
+         sycl::event last_event = data_squares_event;
+ 
+         for (iter = 0; iter < max_iteration_count; iter++) {
+@@ -166,6 +171,10 @@ struct train_kernel_gpu<Float, method::lloyd_csr, task::clustering> {
+             auto objective_function =
+                 calc_objective_function(queue, arr_closest_distances, { count_event });
+ 
++            // `update_centroids` reads `arr_responses` (produced by `assign_event`) and, to decide
++            // which rows to zero, `cluster_counts` (produced by `count_event`, which already
++            // depends on `assign_event`). The queue is out-of-order, so that has to be an explicit
++            // dependency.
+             auto update_event = update_centroids(queue,
+                                                  values,
+                                                  column_indices,
+@@ -173,7 +182,8 @@ struct train_kernel_gpu<Float, method::lloyd_csr, task::clustering> {
+                                                  column_count,
+                                                  arr_responses,
+                                                  arr_centroids,
+-                                                 cluster_counts);
++                                                 cluster_counts,
++                                                 { count_event });
+ 
+             const std::int64_t empty_cluster_count =
+                 count_empty_clusters(queue, cluster_count, cluster_counts, { count_event });
+@@ -193,14 +203,18 @@ struct train_kernel_gpu<Float, method::lloyd_csr, task::clustering> {
+                                           empty_cluster_count,
+                                           cluster_counts,
+                                           arr_closest_distances,
++                                          arr_responses,
+                                           { update_event });
+                 last_event = empty_cluster_event;
+             }
+ 
+             objective_function += correction;
+ 
+-            if (accuracy_threshold > 0 &&
+-                objective_function + accuracy_threshold > prev_objective_function) {
++            // Both comparisons are inclusive: see the same check in
++            // train_kernel_lloyd_dense_dpc.cpp - a zero threshold means "stop when the
++            // objective function stops improving", matching the CPU kernel.
++            if (accuracy_threshold >= 0 &&
++                objective_function + accuracy_threshold >= prev_objective_function) {
+                 iter++;
+                 break;
+             }
+diff --git a/cpp/oneapi/dal/algo/kmeans/backend/gpu/train_kernel_lloyd_dense_dpc.cpp b/cpp/oneapi/dal/algo/kmeans/backend/gpu/train_kernel_lloyd_dense_dpc.cpp
+index a51de745f..755b00447 100644
+--- a/cpp/oneapi/dal/algo/kmeans/backend/gpu/train_kernel_lloyd_dense_dpc.cpp
++++ b/cpp/oneapi/dal/algo/kmeans/backend/gpu/train_kernel_lloyd_dense_dpc.cpp
+@@ -135,7 +135,11 @@ struct train_kernel_gpu<Float, method::lloyd_dense, task::clustering> {
+ 
+         Float prev_objective_function = de::limits<Float>::max();
+         std::int64_t iter;
+-        sycl::event centroids_event;
++        // Seed `arr_centroids` with the initial centroids: `update_centroids` only overwrites the
++        // rows it recomputes, and an empty cluster whose candidate row already sits on its own
++        // centroid keeps the previous one (see `fill_empty_clusters`) - the initial one on
++        // iteration 0.
++        sycl::event centroids_event = arr_centroids.assign(queue, arr_initial);
+ 
+         auto updater = cluster_updater<Float>{ queue, comm }
+                            .set_cluster_count(cluster_count)
+@@ -159,8 +163,12 @@ struct train_kernel_gpu<Float, method::lloyd_dense, task::clustering> {
+                                arr_responses,
+                                { centroids_event, data_squares_event, centroid_squares_event });
+             centroids_event = update_clusters_event;
+-            if (accuracy_threshold > 0 &&
+-                objective_function + accuracy_threshold > prev_objective_function) {
++            // Both comparisons are inclusive, as in the CPU kernel. A threshold of exactly
++            // zero asks to stop as soon as the objective function stops improving; with a
++            // strict `>` it meant "run all `max_iteration_count` iterations", since a
++            // converged iteration leaves the objective function unchanged rather than larger.
++            if (accuracy_threshold >= 0 &&
++                objective_function + accuracy_threshold >= prev_objective_function) {
+                 iter++;
+                 break;
+             }
+diff --git a/cpp/oneapi/dal/algo/kmeans/test/spmd_backend_fixture.hpp b/cpp/oneapi/dal/algo/kmeans/test/spmd_backend_fixture.hpp
+index 0e1887775..ed3e5305d 100644
+--- a/cpp/oneapi/dal/algo/kmeans/test/spmd_backend_fixture.hpp
++++ b/cpp/oneapi/dal/algo/kmeans/test/spmd_backend_fixture.hpp
+@@ -195,7 +195,10 @@ public:
+         float_t initial_centroids[] = { -10, -10, -10 };
+         const auto c_init = homogen_table::wrap(initial_centroids, 3, 1);
+ 
+-        float_t final_centroids[] = { -1.65, 10, 9.5 };
++        // With the source-cluster correction applied by every rank after the allgather (see
++        // `correct_source_clusters` in empty_cluster_handling.hpp), the distributed path now
++        // converges to the same centroids as the single-rank batch fixture.
++        float_t final_centroids[] = { -4.5, 10, 9.5 };
+         const auto c_final = homogen_table::wrap(final_centroids, 3, 1);
+ 
+         float_t responses[] = { 0, 0, 0, 0, 0, 0, 0, 2, 2, 1 };
+diff --git a/cpp/oneapi/dal/backend/primitives/sort/sort.hpp b/cpp/oneapi/dal/backend/primitives/sort/sort.hpp
+index e5e27c7ed..85c8e91b2 100644
+--- a/cpp/oneapi/dal/backend/primitives/sort/sort.hpp
++++ b/cpp/oneapi/dal/backend/primitives/sort/sort.hpp
+@@ -38,7 +38,9 @@ struct float2uint_map<double> {
+ 
+ /// @tparam Float Floating-point type used for storing input values
+ /// @tparam Index Integer type used for storing input indices
+-template <typename Float, typename Index = std::uint32_t>
++/// @tparam Ascending Sort direction. It only selects the mask that maps float bits onto
++///                   the unsigned radix key, so descending costs the same as ascending.
++template <typename Float, typename Index = std::uint32_t, bool Ascending = true>
+ class radix_sort_indices_inplace {
+     static_assert(std::is_same_v<float, Float> || std::is_same_v<double, Float>);
+     using radix_integer_t = typename float2uint_map<Float>::integer_t;
+@@ -161,7 +163,9 @@ private:
+     static constexpr inline std::uint32_t radix_count_ = sizeof(Integer);
+ };
+ 
+-template <typename Float, typename Index = std::uint32_t>
++/// @tparam Ascending Sort direction, forwarded to the oneDPL `radix_sort_by_key`
++///                   flag of the same name and to the in-house fallback.
++template <typename Float, typename Index = std::uint32_t, bool Ascending = true>
+ sycl::event radix_sort_indices_inplace_dpl(sycl::queue& queue,
+                                            ndview<Float, 1>& val,
+                                            ndview<Index, 1>& ind,
+diff --git a/cpp/oneapi/dal/backend/primitives/sort/sort_dpc.cpp b/cpp/oneapi/dal/backend/primitives/sort/sort_dpc.cpp
+index 8789df14b..51915d568 100644
+--- a/cpp/oneapi/dal/backend/primitives/sort/sort_dpc.cpp
++++ b/cpp/oneapi/dal/backend/primitives/sort/sort_dpc.cpp
+@@ -57,17 +57,32 @@ inline std::uint64_t inv_bits(std::uint64_t x) {
+     return x ^ (-(x >> 63) | 0x8000000000000000ul);
+ }
+ 
++/// Maps the raw bits of a float onto the unsigned key the radix passes sort by.
++/// `inv_bits` is the order-preserving map; complementing it reverses the order, so
++/// descending is the same single XOR against a compile-time complemented mask. Doing it
++/// here rather than negating the input values also keeps `-0.0` and `+0.0` on one key.
++template <bool Ascending, typename Uint>
++inline Uint radix_key(Uint x) {
++    if constexpr (Ascending) {
++        return inv_bits(x);
++    }
++    else {
++        return ~inv_bits(x);
++    }
++}
++
+ using sycl::plus;
+ 
+-template <typename Float, typename Index>
+-sycl::event radix_sort_indices_inplace<Float, Index>::radix_scan(sycl::queue& queue,
+-                                                                 const ndview<Float, 1>& val,
+-                                                                 ndarray<Index, 1>& part_hist,
+-                                                                 Index elem_count,
+-                                                                 std::uint32_t bit_offset,
+-                                                                 std::int64_t local_size,
+-                                                                 std::int64_t local_hist_count,
+-                                                                 sycl::event& deps) {
++template <typename Float, typename Index, bool Ascending>
++sycl::event radix_sort_indices_inplace<Float, Index, Ascending>::radix_scan(
++    sycl::queue& queue,
++    const ndview<Float, 1>& val,
++    ndarray<Index, 1>& part_hist,
++    Index elem_count,
++    std::uint32_t bit_offset,
++    std::int64_t local_size,
++    std::int64_t local_hist_count,
++    sycl::event& deps) {
+     ONEDAL_ASSERT(part_hist.get_count() == hist_buff_size_);
+ 
+     const sycl::nd_range<1> nd_range =
+@@ -104,7 +119,8 @@ sycl::event radix_sort_indices_inplace<Float, Index>::radix_scan(sycl::queue& qu
+             }
+ 
+             for (Index i = ind_start + local_id; i < ind_end; i += local_size) {
+-                radix_integer_t data_bits = ((inv_bits(val_ptr[i]) >> bit_offset) & radix_range_1_);
++                radix_integer_t data_bits =
++                    ((radix_key<Ascending>(val_ptr[i]) >> bit_offset) & radix_range_1_);
+                 for (std::uint32_t j = 0; j < radix_range_; j++) {
+                     Index value = static_cast<Index>(data_bits == j);
+                     Index partial_offset = sycl::reduce_over_group(sbg, value, plus<Index>());
+@@ -123,8 +139,8 @@ sycl::event radix_sort_indices_inplace<Float, Index>::radix_scan(sycl::queue& qu
+     return event;
+ }
+ 
+-template <typename Float, typename Index>
+-sycl::event radix_sort_indices_inplace<Float, Index>::radix_hist_scan(
++template <typename Float, typename Index, bool Ascending>
++sycl::event radix_sort_indices_inplace<Float, Index, Ascending>::radix_hist_scan(
+     sycl::queue& queue,
+     const ndarray<Index, 1>& part_hist,
+     ndarray<Index, 1>& part_prefix_hist,
+@@ -178,8 +194,8 @@ sycl::event radix_sort_indices_inplace<Float, Index>::radix_hist_scan(
+     return event;
+ }
+ 
+-template <typename Float, typename Index>
+-sycl::event radix_sort_indices_inplace<Float, Index>::radix_reorder(
++template <typename Float, typename Index, bool Ascending>
++sycl::event radix_sort_indices_inplace<Float, Index, Ascending>::radix_reorder(
+     sycl::queue& queue,
+     const ndview<Float, 1>& val_in,
+     const ndview<Index, 1>& ind_in,
+@@ -237,7 +253,8 @@ sycl::event radix_sort_indices_inplace<Float, Index>::radix_reorder(
+ 
+             for (Index i = ind_start + local_id; i < ind_end; i += local_size) {
+                 radix_integer_t data_value = val_in_ptr[i];
+-                radix_integer_t data_bits = ((inv_bits(data_value) >> bit_offset) & radix_range_1_);
++                radix_integer_t data_bits =
++                    ((radix_key<Ascending>(data_value) >> bit_offset) & radix_range_1_);
+                 Index pos_new = 0;
+                 for (std::uint32_t j = 0; j < radix_range_; j++) {
+                     Index value = static_cast<Index>(data_bits == j);
+@@ -255,18 +272,20 @@ sycl::event radix_sort_indices_inplace<Float, Index>::radix_reorder(
+     return event;
+ }
+ 
+-template <typename Float, typename Index>
+-radix_sort_indices_inplace<Float, Index>::radix_sort_indices_inplace(const sycl::queue& queue)
++template <typename Float, typename Index, bool Ascending>
++radix_sort_indices_inplace<Float, Index, Ascending>::radix_sort_indices_inplace(
++    const sycl::queue& queue)
+         : queue_(queue),
+           elem_count_(0) {}
+ 
+-template <typename Float, typename Index>
+-radix_sort_indices_inplace<Float, Index>::~radix_sort_indices_inplace() {
++template <typename Float, typename Index, bool Ascending>
++radix_sort_indices_inplace<Float, Index, Ascending>::~radix_sort_indices_inplace() {
+     sort_event_.wait_and_throw();
+ }
+ 
+-template <typename Float, typename Index>
+-void radix_sort_indices_inplace<Float, Index>::init(sycl::queue& queue, std::int64_t elem_count) {
++template <typename Float, typename Index, bool Ascending>
++void radix_sort_indices_inplace<Float, Index, Ascending>::init(sycl::queue& queue,
++                                                               std::int64_t elem_count) {
+     ONEDAL_ASSERT(elem_count > 0);
+     ONEDAL_ASSERT(elem_count <= de::limits<std::uint32_t>::max());
+ 
+@@ -289,10 +308,11 @@ void radix_sort_indices_inplace<Float, Index>::init(sycl::queue& queue, std::int
+     }
+ }
+ 
+-template <typename Float, typename Index>
+-sycl::event radix_sort_indices_inplace<Float, Index>::operator()(ndview<Float, 1>& val_in,
+-                                                                 ndview<Index, 1>& ind_in,
+-                                                                 const event_vector& deps) {
++template <typename Float, typename Index, bool Ascending>
++sycl::event radix_sort_indices_inplace<Float, Index, Ascending>::operator()(
++    ndview<Float, 1>& val_in,
++    ndview<Index, 1>& ind_in,
++    const event_vector& deps) {
+     ONEDAL_PROFILER_TASK(sort.radix_sort_indices_inplace, queue_);
+     ONEDAL_ASSERT(val_in.has_mutable_data());
+     ONEDAL_ASSERT(ind_in.has_mutable_data());
+@@ -549,7 +569,7 @@ sycl::event radix_sort<Integer>::operator()(ndview<Integer, 2>& val_in,
+     return sort_event_;
+ }
+ 
+-template <typename Float, typename Index>
++template <typename Float, typename Index, bool Ascending>
+ sycl::event radix_sort_indices_inplace_dpl(sycl::queue& queue,
+                                            ndview<Float, 1>& val_in,
+                                            ndview<Index, 1>& ind_in,
+@@ -573,10 +593,10 @@ sycl::event radix_sort_indices_inplace_dpl(sycl::queue& queue,
+     // faster oneDPL path.
+     // Reference: https://github.com/uxlfoundation/oneDPL/blob/main/documentation/library_guide/kernel_templates/sycl/radix_sort_by_key.rst
+     if (device_max_wg_size(queue) < 1024) {
+-        radix_sort_indices_inplace<Float, Index> sorter(queue);
++        radix_sort_indices_inplace<Float, Index, Ascending> sorter(queue);
+         return sorter(val_in, ind_in, deps);
+     }
+-    return oneapi::dpl::experimental::kt::gpu::radix_sort_by_key<true, 8>(
++    return oneapi::dpl::experimental::kt::gpu::radix_sort_by_key<Ascending, 8>(
+         queue,
+         val_in.get_mutable_data(),
+         val_in.get_mutable_data() + val_in.get_count(),
+@@ -643,8 +663,9 @@ sycl::event radix_sort<Integer>::operator()(ndview<Integer, 2>& val_in,
+     return this->operator()(val_in, val_out, val_in.get_dimension(1), deps);
+ }
+ 
+-#define INSTANTIATE_SORT_INDICES(F, I) \
+-    template class ONEDAL_EXPORT radix_sort_indices_inplace<F, I>;
++#define INSTANTIATE_SORT_INDICES(F, I)                                   \
++    template class ONEDAL_EXPORT radix_sort_indices_inplace<F, I, true>; \
++    template class ONEDAL_EXPORT radix_sort_indices_inplace<F, I, false>;
+ 
+ #define INSTANTIATE_SORT(I) template class ONEDAL_EXPORT radix_sort<I>;
+ 
+@@ -658,13 +679,17 @@ INSTANTIATE_SORT(std::uint32_t)
+ INSTANTIATE_SORT(std::int64_t)
+ INSTANTIATE_SORT(std::uint64_t)
+ 
+-#define INSTANTIATE_SORT_INDICES_DPL(Float, Index)                                   \
+-    template ONEDAL_EXPORT sycl::event radix_sort_indices_inplace_dpl<Float, Index>( \
+-        sycl::queue&,                                                                \
+-        ndview<Float, 1>&,                                                           \
+-        ndview<Index, 1>&,                                                           \
++#define INSTANTIATE_SORT_INDICES_DPL_DIR(Float, Index, Ascending)                               \
++    template ONEDAL_EXPORT sycl::event radix_sort_indices_inplace_dpl<Float, Index, Ascending>( \
++        sycl::queue&,                                                                           \
++        ndview<Float, 1>&,                                                                      \
++        ndview<Index, 1>&,                                                                      \
+         const event_vector&);
+ 
++#define INSTANTIATE_SORT_INDICES_DPL(Float, Index)       \
++    INSTANTIATE_SORT_INDICES_DPL_DIR(Float, Index, true) \
++    INSTANTIATE_SORT_INDICES_DPL_DIR(Float, Index, false)
++
+ #define INSTANTIATE_FLOAT(Index)               \
+     INSTANTIATE_SORT_INDICES_DPL(float, Index) \
+     INSTANTIATE_SORT_INDICES_DPL(double, Index)
+diff --git a/cpp/oneapi/dal/backend/primitives/sort/test/sort_dpc.cpp b/cpp/oneapi/dal/backend/primitives/sort/test/sort_dpc.cpp
+index 8875f8289..bfa943081 100644
+--- a/cpp/oneapi/dal/backend/primitives/sort/test/sort_dpc.cpp
++++ b/cpp/oneapi/dal/backend/primitives/sort/test/sort_dpc.cpp
+@@ -69,20 +69,23 @@ public:
+         return val.to_host(this->get_queue());
+     }
+ 
++    template <bool Ascending = true>
+     void check_sort(ndarray<Float, 1>& val, ndarray<Index, 1>& ind) {
+         INFO("create reference");
+         auto ref = create_reference_on_host(val);
+ 
+         INFO("run sort with indices");
+-        auto event = radix_sort_indices_inplace<Float, Index>{ this->get_queue() }(val, ind);
++        auto event =
++            radix_sort_indices_inplace<Float, Index, Ascending>{ this->get_queue() }(val, ind);
+         event.wait_and_throw();
+ 
+-        check_results(val, ind, ref);
++        check_results(val, ind, ref, Ascending);
+     }
+ 
+     void check_results(const ndarray<Float, 1>& val,
+                        const ndarray<Index, 1> ind,
+-                       const ndarray<Float, 1>& ref) {
++                       const ndarray<Float, 1>& ref,
++                       bool ascending) {
+         const Float* ref_ptr = ref.get_data();
+ 
+         const auto val_host = val.to_host(this->get_queue());
+@@ -92,8 +95,11 @@ public:
+         const Index* ind_ptr = ind_host.get_data();
+ 
+         for (Index el = 0; el < val.get_count(); el++) {
+-            if (el < val.get_count() - 1 && val_ptr[el] > val_ptr[el + 1]) {
+-                CAPTURE(el, val_ptr[el], el + 1, val_ptr[el + 1]);
++            const bool out_of_order =
++                el < val.get_count() - 1 &&
++                (ascending ? val_ptr[el] > val_ptr[el + 1] : val_ptr[el] < val_ptr[el + 1]);
++            if (out_of_order) {
++                CAPTURE(el, val_ptr[el], el + 1, val_ptr[el + 1], ascending);
+                 FAIL("elements are placed in inapropriate order");
+             }
+ 
+@@ -102,6 +108,13 @@ public:
+                 FAIL("result elements indices are incorrect");
+             }
+         }
++
++        // The loop above only reports on failure, so add a counted assertion on the
++        // endpoints that fails if the two directions were swapped.
++        const Float first = val_ptr[0];
++        const Float last = val_ptr[val.get_count() - 1];
++        CAPTURE(first, last, ascending);
++        REQUIRE((ascending ? first <= last : first >= last));
+     }
+ };
+ 
+@@ -209,6 +222,20 @@ TEMPLATE_LIST_TEST_M(sort_with_indices_test,
+     this->check_sort(val, ind);
+ }
+ 
++TEMPLATE_LIST_TEST_M(sort_with_indices_test,
++                     "descending sort with indices",
++                     "[sort]",
++                     sort_indices_types) {
++    SKIP_IF(this->get_policy().is_cpu());
++
++    std::int64_t elem_count = GENERATE_COPY(2, 10000);
++
++    auto [val, ind] = this->allocate_arrays(elem_count);
++    this->fill_uniform(val, -25., 25.);
++
++    this->template check_sort<false>(val, ind);
++}
++
+ using sort_indices_types_int = COMBINE_TYPES((std::int32_t, std::uint32_t));
+ 
+ TEMPLATE_LIST_TEST_M(sort_test, "basic sort", "[sort]", sort_indices_types_int) {
+diff --git a/docs/source/daal/algorithms/kmeans/computation-distributed.rst b/docs/source/daal/algorithms/kmeans/computation-distributed.rst
+index 8b5e0b147..4b128c926 100644
+--- a/docs/source/daal/algorithms/kmeans/computation-distributed.rst
++++ b/docs/source/daal/algorithms/kmeans/computation-distributed.rst
+@@ -134,15 +134,19 @@ For more details, see :ref:`algorithms`.
+             By default, this result is an object of the ``HomogenNumericTable`` class,
+             but you can define this result as an object of any class derived from ``NumericTable`` except ``CSRNumericTable``.
+    * - ``partialCandidatesDistances``
+-     - Pointer to the :math:`\mathrm{nClusters} \times 1` numeric table that contains the value of the ``nClusters``
+-       largest objective function for the observations processed on the local node and stored in descending order.
++     - Pointer to the :math:`\mathrm{nClusters} \times 2` numeric table that describes the ``nClusters``
++       candidate observations with the largest contribution to the objective function among those processed
++       on the local node, stored in descending order of that contribution. Column 0 holds the contribution
++       itself and column 1 holds the index of the cluster the candidate is currently assigned to on this
++       node, so that step 2 can remove the candidate from that cluster's partial sums when it relocates it
++       into an empty cluster. Rows that hold no candidate are filled with :math:`-1` in both columns.
+ 
+        .. note::
+            By default, this result if an object of the ``HomogenNumericTable`` class,
+            but you can define this result as an object of any class derived from ``NumericTable``
+            except ``CSRNumericTable``.
+    * - ``partialCandidatesCentroids``
+-     - Pointer to the :math:`\mathrm{nClusters} \times 1` numeric table that contains the observations of the ``nClusters``
++     - Pointer to the :math:`\mathrm{nClusters} \times p` numeric table that contains the observations of the ``nClusters``
+        largest objective function value processed on the local node and stored in descending order of the objective function.
+ 
+        .. note::
