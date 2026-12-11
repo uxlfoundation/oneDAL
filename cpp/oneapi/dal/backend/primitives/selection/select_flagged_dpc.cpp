@@ -16,8 +16,6 @@
 
 #include "oneapi/dal/backend/primitives/selection/select_flagged.hpp"
 
-#include <sycl/ext/oneapi/experimental/builtins.hpp>
-
 namespace oneapi::dal::backend::primitives {
 
 namespace de = dal::detail;
