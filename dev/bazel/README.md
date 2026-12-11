@@ -578,6 +578,12 @@ is listed here with its cause.
   the correct ones, so the difference is kept; fixing Make's is left to a
   separate decision.
 
+Not a difference: both releases set the same RUNPATH on the two DPC libraries,
+`$ORIGIN/../../..:$ORIGIN/../../../` (`makefile:840, 870`; `dynamic` and
+`dynamic_parameters` in `cpp/oneapi/dal/BUILD` pass it through
+`dpc_linkopts`), and none on the host libraries. Make does not set it on
+Windows, where RUNPATH does not exist.
+
 ### Run oneAPI examples
 - To run all oneAPI C++ example use the following commands:
   ```sh
