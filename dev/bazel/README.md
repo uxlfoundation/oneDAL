@@ -682,7 +682,7 @@ TEST("my test that uses external dataset", "[external-dataset]") {
 `isa_flags_*_test` in `dev/bazel/tests/analysis.bzl` check the compile actions of each CPU variant
 (sse2, avx2, avx512) against Make's `-march` and CPU define, with the table's source lines cited.
 Negative switches such as `-mno-avx2` fail too. They run with `bazel test //dev/bazel/tests:all`,
-on the host compiler (gcc or icx; `CC` picks it when the toolchain is set up).
+on the host compiler, which must be gcc or icx (`CC` picks it); other compilers have no table and fail.
 
 ### Nightly tests
 Nightly tests are disabled by default. `--test_tier=nightly` enables tests

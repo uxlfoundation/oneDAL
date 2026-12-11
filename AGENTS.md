@@ -45,6 +45,8 @@ bazel test --config=dpc --device=gpu //cpp/oneapi/dal:tests   # DPC++ on GPU
 
 Without `--config`, Bazel builds and runs all tests, including DPC++ ones that need the Intel DPC++ compiler; without `icpx` in `PATH` they are skipped. See `dev/bazel/README.md`.
 
+Build-graph checks are analysis tests in `dev/bazel/tests/analysis.bzl`, run by `bazel test //dev/bazel/tests:all`. Don't add scripts that parse `bazel aquery`/`cquery` output (see `dev/bazel/AGENTS.md`).
+
 ### Full build (Make)
 
 ```bash
