@@ -115,7 +115,7 @@ dal_dynamic_lib(
     name = "dynamic",
     lib_name = "onedal",
     # Make passes --offload-compress and the $ORIGIN RUNPATH to the DPC link of this library
-    # (makefile:821, 840, LOPT). Host links get neither.
+    # (makefile:831, 840, LOPT). Host links get neither.
     dpc_linkopts = [
         "--offload-compress",
         "-Wl,-rpath,$ORIGIN/../../..:$ORIGIN/../../../",
@@ -211,7 +211,7 @@ dal_dynamic_lib(
     name = "dynamic_parameters",
     lib_name = "onedal_parameters",
     # Make passes --offload-compress and the $ORIGIN RUNPATH to the DPC link of this library
-    # (makefile:821, 870, LOPT). Host links get neither.
+    # (makefile:861, 870, LOPT). Host links get neither.
     dpc_linkopts = [
         "--offload-compress",
         "-Wl,-rpath,$ORIGIN/../../..:$ORIGIN/../../../",
