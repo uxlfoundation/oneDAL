@@ -344,3 +344,134 @@ build_date_invalid_test = _make_build_date_failure_test(
     "must be a YYYYMMDD calendar date",
     {_BUILD_DATE: "20261313"},
 )
+
+# --- CPU variant ISA flags, against Make's tables ---
+
+# -march per CPU variant: gnu.32e.mk:39-42 for gcc, icx.mkl.32e.mk:95-98 for icx.
+_MAKE_ISA_FLAGS = {
+    "gcc": {
+        "sse2": ["-march=nocona"],
+        "avx2": ["-march=haswell"],
+        "avx512": ["-march=skylake-avx512"],
+    },
+    "icx": {
+        "sse2": ["-march=nocona"],
+        "avx2": ["-march=haswell"],
+        "avx512": ["-march=skx"],
+    },
+}
+
+# The CPU define per family: DAAL_CPU (32e.mk:63-65), __CPU_TAG__ (32e.mk:29-31).
+_CPU_DEFINES = {
+    "daal": {cpu: "-DDAAL_CPU=" + cpu for cpu in ["sse2", "avx2", "avx512"]},
+    "oneapi": {cpu: "-D__CPU_TAG__=__CPU_TAG_{}__".format(cpu.upper()) for cpu in ["sse2", "avx2", "avx512"]},
+}
+
+# Make's file suffix per CPU (32e.mk:63-65: _nrh, _hsw, _skx).
+_CPU_SUFFIX = {"_nrh": "sse2", "_hsw": "avx2", "_skx": "avx512"}
+
+_SOURCE_EXTENSIONS = ["cpp", "cc", "c"]
+_ISA_FLAG_PREFIXES = ["-march=", "-mtune=", "-mcpu=", "-xSSE", "-xAVX", "-xCORE-AVX", "-xCOMMON-AVX", "-xSKYLAKE", "-xHASWELL"]
+_ISA_FEATURES = ["avx", "sse", "fma", "f16c", "bmi", "popcnt", "xsave"]
+
+def _is_isa_flag(arg):
+    # Negative switches count too: -mno-avx2 must not pass.
+    if any([arg.startswith(p) for p in _ISA_FLAG_PREFIXES]):
+        return True
+    if not arg.startswith("-m"):
+        return False
+    feature = arg[2:]
+    if feature.startswith("no-"):
+        feature = feature[3:]
+    return any([feature.startswith(f) for f in _ISA_FEATURES])
+
+def _is_variant_define(arg):
+    return arg.startswith("-DDAAL_CPU=") or arg.startswith("-D__CPU_TAG__=")
+
+def _compiler_of(driver):
+    name = driver.split("/")[-1]
+    if "icx" in name:
+        return "icx"
+    if "gcc" in name or "g++" in name:
+        return "gcc"
+    return None
+
+def _expected_variants(name, declared, cpus):
+    """Make's CPU variants of one declared source, or ["plain"] for an object without one."""
+    stem, ext = name.rsplit(".", 1)
+    for suffix, cpu in _CPU_SUFFIX.items():
+        if stem.endswith(suffix):
+            return [cpu] if cpu in cpus else []
+    if not stem.endswith("_cpu"):
+        return ["plain"]
+
+    # X_cpu.<ext> is built for each CPU, except those with their own X_<suffix>.<ext>.
+    base = stem[:-len("_cpu")]
+    own = [cpu for suffix, cpu in _CPU_SUFFIX.items() if base + suffix + "." + ext in declared]
+    return [cpu for cpu in cpus if cpu not in own]
+
+# The declared sources are the expected set; the compile actions are only what gets checked.
+_SourcesInfo = provider(fields = ["srcs"])
+
+def _sources_aspect_impl(target, ctx):
+    return [_SourcesInfo(srcs = [f.basename for f in ctx.rule.files.srcs if f.extension in _SOURCE_EXTENSIONS])]
+
+_sources_aspect = aspect(implementation = _sources_aspect_impl)
+
+def _isa_flags_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    declared = analysistest.target_under_test(env)[_SourcesInfo].srcs
+    compiles = [a for a in analysistest.target_actions(env) if a.mnemonic == "CppCompile"]
+    asserts.true(env, compiles, "no compile action found")
+
+    built = {}  # source -> {variant: True}
+    for action in compiles:
+        argv = action.argv
+        if "-c" not in argv:
+            asserts.true(env, False, "compile action without -c: {}".format(argv))
+            continue
+        name = argv[argv.index("-c") + 1].split("/")[-1]
+        compiler = _compiler_of(argv[0])
+        if compiler == None:
+            asserts.true(env, False, "no Make ISA table for the compiler {}".format(argv[0]))
+            continue
+
+        defines = [a for a in argv if _is_variant_define(a)]
+        here = [cpu for cpu, define in _CPU_DEFINES[ctx.attr.family].items() if define in argv]
+        if not defines:
+            variant, want = "plain", []
+        elif len(defines) == 1 and len(here) == 1:
+            variant = here[0]
+            want = sorted(_MAKE_ISA_FLAGS[compiler][variant])
+        else:
+            asserts.true(env, False, "{}: CPU defines {} are not one {} variant".format(name, defines, ctx.attr.family))
+            continue
+        asserts.equals(
+            env,
+            want,
+            sorted([a for a in argv if _is_isa_flag(a)]),
+            "{} ({}): ISA flags as Make's {}".format(name, variant, compiler),
+        )
+        built.setdefault(name, {})[variant] = True
+
+    names = {n: True for n in declared}
+    for n in built:
+        names[n] = True
+    for name in sorted(names.keys()):
+        want = sorted(_expected_variants(name, declared, ctx.attr.expected_cpus)) if name in declared else []
+        asserts.equals(env, want, sorted(built.get(name, {}).keys()), "{}: CPU variants built".format(name))
+    return analysistest.end(env)
+
+def _make_isa_flags_test(cpu):
+    return analysistest.make(
+        _isa_flags_test_impl,
+        attrs = {
+            "expected_cpus": attr.string_list(mandatory = True),
+            "family": attr.string(mandatory = True, values = ["daal", "oneapi"]),
+        },
+        config_settings = {_CPU: cpu},
+        extra_target_under_test_aspects = [_sources_aspect],
+    )
+
+isa_flags_avx2_test = _make_isa_flags_test("avx2")
+isa_flags_all_test = _make_isa_flags_test("all")
