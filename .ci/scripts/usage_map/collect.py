@@ -62,6 +62,11 @@ def gcov_one(gcno, gcda_root):
             os.symlink(gcda, base + ".gcda")
         r = subprocess.run(GCOV + ["--json-format", "--stdout", "--demangled-names", "-o", td, base],
                            cwd=SRC, capture_output=True, text=True)
+    if r.returncode != 0 or "prefer version" in r.stderr:
+        # a corrupt .gcda (a unit killed mid-write) or a version mismatch gives empty output: count it, so
+        # report2.py flags the unit instead of reading it as "ran nothing" (its code would drift to B/E)
+        print(f"warning: gcov failed on {gcno} (rc={r.returncode}): {r.stderr.strip()[:200]}", file=sys.stderr)
+        return "error"
     return [json.loads(ln) for ln in r.stdout.splitlines() if ln.strip().startswith("{")]
 
 
@@ -70,9 +75,13 @@ def collect(name, gcnos):
     funcs = {}                   # mangled -> [file, line, demangled, count]
     lines = defaultdict(dict)    # file -> {line: count}
     loaded = 0
+    errors = 0                   # .gcno/.gcda pairs gcov could not read
     with cf.ThreadPoolExecutor(32) as ex:
         for docs in ex.map(lambda g: gcov_one(g, gcda_root), gcnos):
             if docs is None:
+                continue
+            if docs == "error":
+                errors += 1
                 continue
             loaded += 1
             for doc in docs:
@@ -95,11 +104,21 @@ def collect(name, gcnos):
         ll = {f: sorted(n for n, c in m.items() if c) for f, m in lines.items()}
         ll = {f: v for f, v in ll.items() if v}
     with gzip.open(f"{U}/data/{B}/{name}.json.gz", "wt") as fh:
-        json.dump({"name": name, "loaded": loaded, "functions": fl, "lines": ll}, fh)
-    print(f"{B}/{name}: loaded={loaded} funcs={len(fl)} files={len(ll)}", flush=True)
+        json.dump({"name": name, "loaded": loaded, "gcov_errors": errors, "functions": fl, "lines": ll}, fh)
+    print(f"{B}/{name}: loaded={loaded} gcov_errors={errors} funcs={len(fl)} files={len(ll)}", flush=True)
+
+
+def check_gcov_version():
+    """.gcno files record the gcc version; a different gcov reads them as empty, so compare up front."""
+    want = os.environ.get("USAGE_MAP_GXX", "g++")     # tcxx compiles with g++
+    g = subprocess.run(GCOV + ["--version"], capture_output=True, text=True).stdout.splitlines()[:1]
+    c = subprocess.run([want, "-dumpfullversion"], capture_output=True, text=True).stdout.strip()
+    if c and g and c not in g[0]:
+        sys.exit(f"gcov ({g[0]}) does not match {want} {c}: set GCOV to the matching gcov-N")
 
 
 def main():
+    check_gcov_version()
     os.makedirs(f"{U}/gcov-work", exist_ok=True)
     gcnos = []
     for w in WORKS:

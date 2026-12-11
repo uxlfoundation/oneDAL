@@ -63,6 +63,12 @@ This is a measurement tool for maintainers. It runs on a dev box, not in CI.
 - `JOBS`: parallel jobs. `run_units.py` defaults to 24, `build_cpu.sh` and `bazel_tests.sh` to 32;
   all are capped at 32 on this shared box.
 - `CAP`: per-file time cap in `run_gpu_spmd.sh` (default 600 s).
+- `GCOV`, `USAGE_MAP_GXX`: gcov command and the compiler it must match (defaults `gcov`, `g++`);
+  `collect.py` and `collect_bazel.py` stop when their versions differ; a .gcda gcov cannot read is
+  counted per unit (`gcov_errors`).
+- `USAGE_MAP_MAX_BAD`: share of units with broken coverage (timeout, signal, pytest rc 2-4, gcov
+  errors) before `report2.py` refuses to write a report (default 0.05). These units, and units
+  with no .gcda at all, are listed in `REPORT.md` and in `data.json` provenance.
 
 ## Work directory
 

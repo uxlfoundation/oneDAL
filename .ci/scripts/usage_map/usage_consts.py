@@ -27,6 +27,8 @@ Consumer groups (the `consumer` field of units-<build>.json):
 import json
 import os
 import re
+import signal
+import subprocess
 
 U = os.environ.get("USAGE_MAP_WORK", os.getcwd())
 SRC_ROOT = os.environ.get("USAGE_MAP_SRC", f"{U}/oneDAL-rel")   # oneDAL source tree of the release build
@@ -83,3 +85,31 @@ def load_units(build):
     if os.path.exists(bench):
         us += json.load(open(bench))
     return us
+
+
+def run_capped(cmd, timeout, grace=120, **kw):
+    """subprocess.run with a cap. On timeout SIGINT goes to the whole process group (pytest-xdist workers,
+    MPI ranks), so each process exits through atexit and gcov still writes its .gcda files; SIGKILL to the
+    group after `grace` s. rc=-9 marks a capped unit either way, so one slow unit does not stop the run
+    and report2.py flags its coverage as partial."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         start_new_session=True, **kw)
+    try:
+        out, err = p.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+    except subprocess.TimeoutExpired:
+        pass
+    out = err = ""
+    for sig, wait in ((signal.SIGINT, grace), (signal.SIGKILL, 30)):
+        try:
+            os.killpg(p.pid, sig)
+        except ProcessLookupError:
+            pass
+        try:
+            out, err = p.communicate(timeout=wait)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    else:
+        p.wait()      # a process outside the group still holds the pipes: give up on the output
+    return subprocess.CompletedProcess(cmd, -9, out or "", (err or "") + f"\ntimeout after {timeout} s")

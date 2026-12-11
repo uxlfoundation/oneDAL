@@ -86,12 +86,16 @@ def load_cpu_coverage(units):
     uline = {}                                 # uid -> {file: set(lines)}
     gline = {g: defaultdict(set) for g in GROUPS}
     skipped = []                               # listed in units-<build>.json, no coverage file
+    bad = []                                   # (uid, reason): coverage present but likely incomplete
     for uid, u in units.items():
         p = f"{U}/data/{B}/{uid}.json.gz"
         if not os.path.exists(p):
             skipped.append(uid)
             continue
         d = load(p)
+        why = suspect(u, d)
+        if why:
+            bad.append((uid, why))
         hit[u["consumer"]].update(d["functions"])
         uline[uid] = {f: set(v) for f, v in d["lines"].items()}
         for f, v in uline[uid].items():
@@ -100,7 +104,36 @@ def load_cpu_coverage(units):
     if skipped:
         print(f"warning: {len(skipped)} unit(s) without coverage data, left out: {', '.join(skipped[:5])}"
               + (" ..." if len(skipped) > 5 else ""), file=sys.stderr)
-    return hit, uline, gline, skipped
+    if bad:
+        print(f"warning: {len(bad)} unit(s) with suspect coverage: "
+              + ", ".join(f"{u} ({w})" for u, w in bad[:5]) + (" ..." if len(bad) > 5 else ""), file=sys.stderr)
+    # "no .gcda" is listed but not counted: a test file that never calls into the library has none either
+    hard = [u for u, w in bad if w != "no .gcda"]
+    limit = float(os.environ.get("USAGE_MAP_MAX_BAD", "0.05"))
+    if units and len(hard) > limit * len(units):
+        sys.exit(f"{len(hard)} of {len(units)} units have broken coverage (timeout, signal, pytest rc 2-4, "
+                 f"gcov errors; limit {limit:.0%}, USAGE_MAP_MAX_BAD): fix the runs first, "
+                 "the A/P/C/B/E classes would be skewed")
+    return hit, uline, gline, skipped, bad
+
+
+def suspect(u, d):
+    """Why a unit's coverage may be incomplete, or None. A timeout (-9) or a crash loses the .gcda of the
+    killed process; gcov_errors counts .gcda files gcov could not read; pytest rc 2-4 means it stopped before or during collection; loaded=0 means no .gcda
+    was found under its GCOV_PREFIX. rc 1 (some tests failed) and 5 (all skipped) are kept: the code
+    that ran is real."""
+    rc = u.get("rc", 0)
+    if rc == -9:
+        return "timeout"
+    if rc < 0:
+        return f"signal {-rc}"
+    if u.get("kind") in ("pytest", "mpi") and rc in (2, 3, 4):
+        return f"pytest rc={rc}"
+    if d.get("gcov_errors"):
+        return f"gcov errors: {d['gcov_errors']}"
+    if d.get("loaded", 1) == 0 and rc != 5:
+        return "no .gcda"
+    return None
 
 
 def add_gpu_coverage(ulines, units, uline, gline):
@@ -312,7 +345,7 @@ def write_data(grp, comps, files, units, provenance):
         json.dump(data, fh)
 
 
-def write_report(comps, grp, symbol_count):
+def write_report(comps, grp, symbol_count, bad=()):
     T = defaultdict(float)
     for c in comps.values():
         for kk in ("lines", "A", "P", "C", "B", "E", "sec", "sec_static", "bytes", "bytes_static"):
@@ -333,6 +366,10 @@ def write_report(comps, grp, symbol_count):
     for k, c in sorted(comps.items(), key=lambda kv: -(kv[1]["E"] + kv[1]["B"] + kv[1]["C"])):
         md.append(f"| {c['comp']} | {c['api']} | {c['static']} | {c['lines']} | {c['A']} | {c['P']} | {c['C']} | "
                   f"{c['B']} | {c['E']} | {c['sec']:.0f} | {c['bytes'] / 1e3:.0f} | {c['test_sec_attr']:.0f} | {c['focused']} | {c['test_sec_real']:.0f} |")
+    if bad:
+        md += ["\n## Units with suspect coverage\n",
+               "Counted as they are; their code may be under-reported (shifted towards B/E).\n",
+               "| unit | reason |", "|---|---|"] + [f"| {u} | {w} |" for u, w in bad]
     with open(f"{OUT}/REPORT.md", "w") as fh:
         fh.write("\n".join(md) + "\n")
     print("\n".join(md[:4]))
@@ -343,7 +380,7 @@ def main():
     funcs = uni["functions"]                   # mangled -> [file, line, demangled]
     ulines = {f: set(v) for f, v in uni["lines"].items()}
     units = {u["uid"]: u for u in load_units(B)}
-    hit, uline, gline, skipped = load_cpu_coverage(units)
+    hit, uline, gline, skipped, bad = load_cpu_coverage(units)
     gpu_fn = add_gpu_coverage(ulines, units, uline, gline)
     reach, has_callgraph = load_reachability(hit)
     grp = group_functions(funcs, hit, reach, exported(), gpu_fn)
@@ -355,10 +392,11 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     write_functions(grp)
     provenance = dict(build=B, generated=time.strftime("%Y-%m-%dT%H:%M:%S%z"), units=len(uline),
-                      skipped_units=skipped, callgraph=has_callgraph, build_cost=has_cost,
+                      skipped_units=skipped, suspect_units=[dict(uid=u, reason=w) for u, w in bad],
+                      callgraph=has_callgraph, build_cost=has_cost,
                       gpu_units=sum(1 for u in units if u.startswith("gpu_")))
     write_data(grp, comps, files, units, provenance)
-    write_report(comps, grp, len(funcs))
+    write_report(comps, grp, len(funcs), bad)
 
 
 if __name__ == "__main__":

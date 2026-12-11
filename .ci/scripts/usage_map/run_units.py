@@ -27,9 +27,10 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import time
+
+from usage_consts import run_capped
 
 U = os.environ.get("USAGE_MAP_WORK", os.getcwd())
 B = sys.argv[1]
@@ -42,15 +43,6 @@ LIB = f"{REL}/lib/intel64"
 TBB = f"{U}/oneDAL-{B}/__deps/tbb/lnx/lib"
 PRELOAD = ":".join([f"{TBB}/libtbb.so.12", f"{TBB}/libtbbmalloc.so.2"] +
                    [f"{LIB}/libonedal{x}.so.4" for x in ("_core", "_thread", "", "_parameters")])
-
-
-def run_capped(cmd, timeout, **kw):
-    """subprocess.run that turns a timeout into rc=-9, so one slow unit does not stop the run."""
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
-    except subprocess.TimeoutExpired as e:
-        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        return subprocess.CompletedProcess(cmd, -9, out, f"timeout after {timeout} s")
 
 
 def units():

@@ -41,6 +41,7 @@ LOG = f"{collect.U}/bazel-tests.log"        # bazel output of the same run
 
 
 def main():
+    collect.check_gcov_version()
     os.makedirs(f"{collect.U}/gcov-work", exist_ok=True)
     gcnos = []
     for d, _, fs in os.walk(f"{EXEC}/bazel-out/k8-opt/bin/cpp"):
