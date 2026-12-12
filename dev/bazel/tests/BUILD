@@ -175,28 +175,42 @@ build_date_invalid_test(
 isa_flags_avx2_test(
     name = "daal_kernel_isa_avx2_test",
     target_under_test = "@onedal//cpp/daal/src/algorithms/hdbscan:kernel",
-    expected_cpus = ["sse2", "avx2"],
+    expected_cpus = [
+        "sse2",
+        "avx2",
+    ],
     family = "daal",
 )
 
 isa_flags_all_test(
     name = "daal_kernel_isa_all_test",
     target_under_test = "@onedal//cpp/daal/src/algorithms/hdbscan:kernel",
-    expected_cpus = ["sse2", "avx2", "avx512"],
+    expected_cpus = [
+        "sse2",
+        "avx2",
+        "avx512",
+    ],
     family = "daal",
 )
 
 isa_flags_avx2_test(
     name = "oneapi_table_isa_avx2_test",
     target_under_test = "@onedal//cpp/oneapi/dal/table:table",
-    expected_cpus = ["sse2", "avx2"],
+    expected_cpus = [
+        "sse2",
+        "avx2",
+    ],
     family = "oneapi",
 )
 
 isa_flags_all_test(
     name = "oneapi_table_isa_all_test",
     target_under_test = "@onedal//cpp/oneapi/dal/table:table",
-    expected_cpus = ["sse2", "avx2", "avx512"],
+    expected_cpus = [
+        "sse2",
+        "avx2",
+        "avx512",
+    ],
     family = "oneapi",
 )
 
