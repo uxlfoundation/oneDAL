@@ -14,8 +14,10 @@
 # limitations under the License.
 #===============================================================================
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load(
     "@onedal//dev/bazel:cc.bzl",
+    "ModuleInfo",
     "cc_dynamic_lib",
     "cc_module",
     "cc_static_lib",
@@ -25,6 +27,7 @@ load(
     "paths",
     "sets",
 )
+load("@onedal//dev/bazel/cc:common.bzl", onedal_cc_common = "common")
 load(
     "@onedal//dev/bazel/config:config.bzl",
     "CPU_ATTRS",
@@ -133,14 +136,50 @@ def daal_dynamic_lib(name, lib_tags = ["daal", "mkl_embed"], **kwargs):
         **kwargs
     )
 
+def _selects(name, requested):
+    """Whether algorithm `name` is one of `requested` or under one of them."""
+    return any([name == r or name.startswith(r + "/") for r in requested])
+
+def _daal_algorithms_impl(ctx):
+    names = ctx.attr.algorithms
+    requested = ctx.attr._selection[BuildSettingInfo].value
+    for r in requested:
+        if not any([_selects(name, [r]) for name in names]):
+            fail("unknown DAAL algorithm '{}' in --//dev/bazel/config:algorithms; valid names: {}".format(
+                r,
+                ", ".join(names),
+            ))
+    deps = [
+        dep
+        for name, dep in zip(names, ctx.attr.deps)
+        if not requested or _selects(name, requested)
+    ]
+    return [
+        ModuleInfo(
+            compilation_context = onedal_cc_common.collect_and_merge_compilation_contexts(deps),
+            tagged_linking_contexts = onedal_cc_common.collect_tagged_linking_contexts(deps),
+        ),
+        DefaultInfo(runfiles = ctx.runfiles().merge_all([dep[DefaultInfo].default_runfiles for dep in deps])),
+    ]
+
+_daal_algorithms = rule(
+    implementation = _daal_algorithms_impl,
+    attrs = {
+        "algorithms": attr.string_list(mandatory = True),
+        "deps": attr.label_list(mandatory = True),
+        "_selection": attr.label(
+            default = "@onedal//dev/bazel/config:algorithms",
+            providers = [BuildSettingInfo],
+        ),
+    },
+)
+
 def daal_algorithms(name, algorithms = []):
-    alg_labels = []
-    for alg_name in algorithms:
-        label = "@onedal//cpp/daal/src/algorithms/{}:kernel".format(alg_name)
-        alg_labels.append(label)
-    cc_module(
+    """The DAAL algorithm kernels, filtered by --//dev/bazel/config:algorithms (Make CORE.ALGORITHMS.CUSTOM)."""
+    _daal_algorithms(
         name = name,
-        deps = alg_labels,
+        algorithms = algorithms,
+        deps = ["@onedal//cpp/daal/src/algorithms/{}:kernel".format(alg) for alg in algorithms],
     )
 
 def _daal_generate_version_impl(ctx):

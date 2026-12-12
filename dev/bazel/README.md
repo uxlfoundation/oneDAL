@@ -494,6 +494,26 @@ of copying it — copying would dereference the `.so` version symlinks — so it
 output stays at `bazel-bin/release/daal/latest`, not `bazel-bin/release_all/...`.
 Scripts that need a fixed path should use `//:release` on those platforms.
 
+### Build a subset of the DAAL algorithms
+
+`--//dev/bazel/config:algorithms` is Make's `CORE.ALGORITHMS.CUSTOM`: a
+comma-separated list of DAAL algorithm names, and only the DAAL core library
+(`//cpp/daal`, `//:release`) changes, as in Make.
+
+```bash
+bazel build //:release --//dev/bazel/config:algorithms=pca,kmeans
+```
+
+- A name links that algorithm and the sub-algorithms under it: `pca` also
+  links `pca/transform`, `dtrees/gbt` links both GBT kernels.
+- The kernels an algorithm depends on come along through the kernel `deps` in
+  the BUILD files, not through Make's `makefile.lst` table. For `pca` that
+  links `qr` (through `svd`) and `engines` (a direct dep), and not
+  `normalization/minmax` or `pca/metrics`, which Make's table lists.
+- Empty (the default) links every algorithm.
+- An unknown name fails analysis and lists the valid names.
+- The analysis tests `algorithms_*` in `dev/bazel/tests` check the linked set.
+
 ### Release validation and platform helpers
 
 Nightly CI builds Make and Bazel releases on both Linux and Windows, then uses
@@ -1000,6 +1020,7 @@ pkg-config, and Bazel metadata for the folded layout.
 | `PLAT=winarm`                  | `--platforms=@config//:windows_arm64`                        | Windows ARM64 with `clang-cl` (ref backend only); off an ARM64 host also `CC="clang-cl --target=aarch64-pc-windows-msvc"` |
 | `COMPILER=clang` (Windows)     | `ONEDAL_WIN_COMPILER=clang bazel build ...`                   | `clang-cl` + `lld-link` + `llvm-lib`; implied when targeting Windows ARM64, untested on x86_64 (Make has no `COMPILER.win.clang` for it either) |
 | `RNG_BACKEND=openrng`          | `--rng_backend=openrng --backend_config=ref`                  | Use OpenRNG instead of the ref RNG (ref backend only; needs `OPENRNGROOT`) |
+| `CORE.ALGORITHMS.CUSTOM=pca kmeans` | `--//dev/bazel/config:algorithms=pca,kmeans`             | Link only these DAAL algorithms; see [Build a subset of the DAAL algorithms](#build-a-subset-of-the-daal-algorithms) |
 
 With `--code_coverage=true`, Bazel keeps instrumentation on oneDAL-owned
 actions instead of forwarding global `--copt`/`--linkopt` values into external
