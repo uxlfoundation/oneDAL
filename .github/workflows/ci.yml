@@ -376,7 +376,7 @@ jobs:
           done
       - name: Capture the main SDK with CastXML/Clang and SYCL
         if: matrix.reference == 'main'
-        uses: abicheck/abicheck/actions/capture-baselines@4ae3c9a91b70d71d49996db6bcdc5c1e6656b467
+        uses: abicheck/abicheck/actions/capture-baselines@8309785244d9362f4e347f6846ad1208c3e68222
         with:
           sdk: __release_lnx_main/daal/latest
           matrix: .github/abicheck/main-clients.yml
@@ -384,7 +384,7 @@ jobs:
           output: main.bundlefacts.zip
       - name: Compare the candidate SDK
         id: compare
-        uses: abicheck/abicheck/actions/compare-clients@4ae3c9a91b70d71d49996db6bcdc5c1e6656b467
+        uses: abicheck/abicheck/actions/compare-clients@8309785244d9362f4e347f6846ad1208c3e68222
         with:
           sdk: __release_lnx/daal/latest
           matrix: .github/abicheck/${{ matrix.reference }}-clients.yml
