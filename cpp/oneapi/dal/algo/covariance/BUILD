@@ -45,6 +45,7 @@ dal_test_suite(
         ],
         exclude = [
             "test/online_spmd.cpp",
+            "test/internal_*.cpp",
         ],
     ),
     dal_deps = [
@@ -68,10 +69,24 @@ dal_test_suite(
     ],
 )
 
+# Built from sources: these tests call DAAL's CSR covariance directly.
+dal_test_suite(
+    name = "internal_tests",
+    framework = "catch2",
+    srcs = glob([
+        "test/internal_*.cpp",
+    ]),
+    dal_deps = [
+        ":covariance",
+    ],
+    private = True,
+)
+
 dal_test_suite(
     name = "tests",
     tests = [
         ":interface_tests",
+        ":internal_tests",
         ":online_spmd_tests",
     ],
 )
