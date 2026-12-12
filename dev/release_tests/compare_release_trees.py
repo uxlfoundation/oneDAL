@@ -670,6 +670,61 @@ def compare_shared_library_exports(platform, make_root, bazel_root, files, limit
     return errors
 
 
+# Static and shared libraries that --max-size-ratio compares. `.so` names carry
+# the SONAME version (`libonedal_core.so.4.0`), so the version suffix is matched too.
+SIZE_GATED_LIBRARY = re.compile(r"\.(a|lib|dll)$|\.so(\.\d+)*$", re.IGNORECASE)
+
+
+def size_ratio_argument(text):
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}")
+    # Below 1 the two bounds invert and every library fails; infinity disables the gate.
+    if not 1.0 <= value < float("inf"):
+        raise argparse.ArgumentTypeError("must be a finite ratio of at least 1")
+    return value
+
+
+def compare_library_sizes(make_root, bazel_root, files, max_ratio):
+    """Fail a library whose Bazel size is outside [1/max_ratio, max_ratio] of its Make size.
+
+    This compares the bytes each side ships. A difference is a packaging or
+    build-flag signal; the ABI is already covered by the export checks at level 4.
+    """
+    rows = []
+    for path in sorted(files):
+        if not SIZE_GATED_LIBRARY.search(Path(path).name):
+            continue
+        make_size = (make_root / path).stat().st_size
+        bazel_size = (bazel_root / path).stat().st_size
+        if make_size == 0:
+            ratio = 1.0 if bazel_size == 0 else float("inf")
+        else:
+            ratio = bazel_size / make_size
+        within = 1 / max_ratio <= ratio <= max_ratio
+        rows.append((path, make_size, bazel_size, ratio, within))
+
+    print(f"Bazel/Make size ratio must stay within [{1 / max_ratio:.3f}, {max_ratio:.3f}]")
+    if rows:
+        width = max(len(row[0]) for row in rows)
+        print(f"  {'library':<{width}}  {'make':>12}  {'bazel':>12}  {'ratio':>8}  status")
+        for path, make_size, bazel_size, ratio, within in rows:
+            status = "ok" if within else "FAIL"
+            print(f"  {path:<{width}}  {make_size:>12}  {bazel_size:>12}  {ratio:>8.3f}  {status}")
+    print(f"Compared library sizes: {len(rows)}")
+
+    if not rows:
+        # A gate that compared nothing would pass vacuously, e.g. on a wrong tree layout.
+        print("Library size gate failed: --max-size-ratio is set but no library was compared")
+        return 1
+
+    failures = sum(1 for row in rows if not row[4])
+    if failures:
+        print(f"Library size ratio failures: {failures}")
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Compare Make and Bazel oneDAL release trees.",
@@ -713,6 +768,16 @@ def main():
             "release. Use it where both toolchain and "
             "dependency versions are controlled (see "
             "compare_shared_library_linkage)"
+        ),
+    )
+    parser.add_argument(
+        "--max-size-ratio",
+        type=size_ratio_argument,
+        default=None,
+        help=(
+            "off by default. When set, fail any shared or static library whose "
+            "Bazel size is more than this factor larger, or less than 1/this "
+            "factor, than its Make size, and print a size table"
         ),
     )
     parser.add_argument("--summary-limit", type=int, default=50)
@@ -803,6 +868,16 @@ def main():
             bazel_root,
             make_dependencies,
             args.summary_limit,
+        )
+
+    if args.max_size_ratio is not None:
+        print("")
+        print("=== size: shared and static libraries ===")
+        errors += compare_library_sizes(
+            make_root,
+            bazel_root,
+            common_files,
+            args.max_size_ratio,
         )
 
     if errors:
