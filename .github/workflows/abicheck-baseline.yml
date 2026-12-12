@@ -1,0 +1,92 @@
+#===============================================================================
+# Copyright contributors to the oneDAL project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#===============================================================================
+
+# Publish the release bundle used by LinuxAbicheckScan.
+name: Publish Abicheck Baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_tag:
+        description: "oneDAL release tag to publish as the abicheck baseline"
+        required: true
+        default: "2026.0.0"
+  release:
+    types: [published]
+
+permissions:
+  contents: write   # gh release upload only
+
+env:
+  TAG: ${{ inputs.baseline_tag || github.event.release.tag_name }}
+
+jobs:
+  PublishBaseline:
+    # Forks may dispatch it to publish onto their own releases.
+    if: github.repository == 'uxlfoundation/oneDAL' || github.event_name == 'workflow_dispatch'
+    env:
+      ASSET: abicheck-baseline-linux-x86_64-icx-avx2-gen7.zip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      # Capture provenance from the release checkout at the workspace root.
+      - name: Checkout oneDAL at the baseline tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Install DPC++
+        run: .ci/env/apt.sh dpcpp
+      - name: Install MKL
+        run: .ci/env/apt.sh mkl
+
+      # setvars.sh can select a newer runtime-only tree. Build with the tag's SDK pins.
+      - name: Build daal + oneapi_c + oneapi_dpc (avx2)
+        run: |
+          set -eo pipefail
+          source /opt/intel/oneapi/setvars.sh
+          for c in compiler:intel-oneapi-compiler-dpcpp-cpp mkl:intel-oneapi-mkl-devel tbb:intel-oneapi-tbb-devel; do
+            v=$(sed -n "s/.*${c#*:}=\([0-9]*\.[0-9]*\)\..*/\1/p" .ci/env/apt.sh | head -1)
+            source "/opt/intel/oneapi/${c%%:*}/${v:?no pin for $c}/env/vars.sh"
+          done
+          dirname "$(command -v icpx)" >> "$GITHUB_PATH"
+          for t in daal oneapi_c oneapi_dpc; do
+            .ci/scripts/build.sh --compiler icx --optimizations avx2 --target $t
+            rm -rf __work
+          done
+
+      - name: Checkout the ABI configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
+          path: __abicheck_cfg
+          sparse-checkout: .github/abicheck
+          persist-credentials: false
+      - name: Exclude the internal threading library from ABI discovery
+        run: find __release_lnx -name 'libonedal_thread.so*' -delete
+      - name: Capture the host and SYCL interfaces
+        uses: abicheck/abicheck/actions/capture-baselines@8309785244d9362f4e347f6846ad1208c3e68222
+        with:
+          sdk: __release_lnx/daal/latest
+          matrix: __abicheck_cfg/.github/abicheck/release-clients.yml
+          label: ${{ env.TAG }}
+          output: ${{ env.ASSET }}
+      - name: Publish the immutable baseline and record its digest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$ASSET"
+          sha256sum "$ASSET" >> "$GITHUB_STEP_SUMMARY"
