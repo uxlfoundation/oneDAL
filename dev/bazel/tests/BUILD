@@ -214,6 +214,29 @@ isa_flags_all_test(
     family = "oneapi",
 )
 
+# jaccard has a _cpu.cpp and _skx.cpp pair: avx512 builds _skx.cpp in place of _cpu.cpp.
+# The rule is _expected_variants in analysis.bzl.
+isa_flags_avx2_test(
+    name = "oneapi_jaccard_isa_avx2_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/algo/jaccard:jaccard",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+    ],
+    family = "oneapi",
+)
+
+isa_flags_all_test(
+    name = "oneapi_jaccard_isa_all_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/algo/jaccard:jaccard",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+        "avx512",
+    ],
+    family = "oneapi",
+)
+
 # Coverage needs the icx toolchain, so only the coverage CI step runs these (manual).
 coverage_core_test(
     name = "coverage_core_test",
