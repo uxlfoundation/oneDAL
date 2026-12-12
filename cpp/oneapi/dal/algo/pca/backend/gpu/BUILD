@@ -20,3 +20,16 @@ dal_module(
         "@onedal//cpp/daal/src/algorithms/pca:kernel",
     ],
 )
+
+dal_test_suite(
+    name = "tests",
+    framework = "catch2",
+    private = True,
+    compile_as = ["dpc++"],
+    srcs = glob([
+        "test/*.cpp",
+    ]),
+    dal_deps = [
+        "@onedal//cpp/oneapi/dal/algo/pca",
+    ],
+)

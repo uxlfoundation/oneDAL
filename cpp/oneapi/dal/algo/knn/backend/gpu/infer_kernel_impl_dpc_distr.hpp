@@ -677,6 +677,11 @@ sycl::event bf_kernel_distr(sycl::queue& queue,
                 tresps_queue.emplace_back(current_tresps);
             }
         }
+        else {
+            // The last block is not sent on, so it is freed at the end of this iteration while
+            // the search still reads it; the send path above awaits the earlier blocks.
+            next_event.wait_and_throw();
+        }
     }
 
     return next_event;

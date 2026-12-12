@@ -447,7 +447,7 @@ auto compute_crossproduct(sycl::queue& queue,
     sycl::event gemm_event;
     {
         ONEDAL_PROFILER_TASK(gemm, queue);
-        gemm_event = gemm(queue, data.t(), data, xtx, Float(1.0), Float(0.0));
+        gemm_event = gemm(queue, data.t(), data, xtx, Float(1.0), Float(0.0), deps);
     }
 
     return std::make_tuple(xtx, gemm_event);

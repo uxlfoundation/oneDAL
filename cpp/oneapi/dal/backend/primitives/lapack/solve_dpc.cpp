@@ -145,6 +145,7 @@ sycl::event solve_spectral_decomposition(
 
     /// Now calculate the actual solution: Qis * Qis' * B
     const std::int64_t eigenvectors_offset = num_discarded * dim_A;
+    sycl::event last_event;
     if (nrhs == 1) {
         auto ev_mutable_vec_view = ndview<Float, 1>::wrap(ev_mutable, num_taken);
         auto b_mutable_vec_view = ndview<Float, 1>::wrap(b.get_mutable_data(), dim_A);
@@ -157,14 +158,14 @@ sycl::event solve_spectral_decomposition(
                  Float(1),
                  Float(0),
                  { inv_sqrt_eigenvectors_event, event_b });
-        return gemv(queue,
-                    ndview<Float, 2, ndorder::f>::wrap(Q_mutable + eigenvectors_offset,
-                                                       ndshape<2>(dim_A, num_taken)),
-                    ev_mutable_vec_view,
-                    b_mutable_vec_view,
-                    Float(1),
-                    Float(0),
-                    { gemv_right_event });
+        last_event = gemv(queue,
+                          ndview<Float, 2, ndorder::f>::wrap(Q_mutable + eigenvectors_offset,
+                                                             ndshape<2>(dim_A, num_taken)),
+                          ev_mutable_vec_view,
+                          b_mutable_vec_view,
+                          Float(1),
+                          Float(0),
+                          { gemv_right_event });
     }
 
     else {
@@ -181,15 +182,20 @@ sycl::event solve_spectral_decomposition(
                  Float(1),
                  Float(0),
                  { inv_sqrt_eigenvectors_event, event_b });
-        return gemm(queue,
-                    ev_mutable_mat_view,
-                    ndview<Float, 2, ndorder::c>::wrap(Q_mutable + eigenvectors_offset,
-                                                       ndshape<2>(num_taken, dim_A)),
-                    b_mutable_mat_view,
-                    Float(1),
-                    Float(0),
-                    { gemm_right_event });
+        last_event = gemm(queue,
+                          ev_mutable_mat_view,
+                          ndview<Float, 2, ndorder::c>::wrap(Q_mutable + eigenvectors_offset,
+                                                             ndshape<2>(num_taken, dim_A)),
+                          b_mutable_mat_view,
+                          Float(1),
+                          Float(0),
+                          { gemm_right_event });
     }
+
+    // `eigenvalues` backs `ev_mutable` and is freed on return; `sycl::free` does not wait for BLAS.
+    last_event.wait_and_throw();
+
+    return last_event;
 }
 
 /// Returns the minimum value among entries in the diagonal of a square matrix
@@ -264,7 +270,11 @@ sycl::event solve_system(sycl::queue& queue,
                                                                    dim_xtx,
                                                                    nxty.get_dimension(0),
                                                                    cutoff_factor);
-        return beta_copy_transform<beta>(queue, nxty, final_xty, { solution_event });
+        auto transform_event =
+            beta_copy_transform<beta>(queue, nxty, final_xty, { solution_event });
+        // `nxty` is freed on return and `sycl::free` does not wait for the transform.
+        transform_event.wait_and_throw();
+        return transform_event;
     }
 
     opt_array<Float> dummy{};
@@ -296,7 +306,13 @@ sycl::event solve_system(sycl::queue& queue,
             solve_with_fallback<uplo>(queue, xtx, xty, nxtx, nxty, cutoff_factor, dependencies);
     }
 
-    return beta_copy_transform<beta>(queue, nxty, final_xty, { solution_event });
+    auto transform_event = beta_copy_transform<beta>(queue, nxty, final_xty, { solution_event });
+
+    // `nxty`, `nxtx` and the `dummy` scratchpad are freed on return while the solve and the
+    // transform still run; the wait in the `try` block covers only the factorization.
+    transform_event.wait_and_throw();
+
+    return transform_event;
 }
 
 #define INSTANTIATE(U, B, F, XL, YL)                                 \
