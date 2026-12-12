@@ -1,0 +1,45 @@
+#===============================================================================
+# Copyright contributors to the oneDAL project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#===============================================================================
+
+load("@onedal//dev/bazel:repos.bzl", "repos")
+
+# The x86-simd-sort release for x86-64, also read by dev/download_simd_sort.sh. Upstream packages install
+# only the runtime dispatch header, so the root is a source tree and the headers come from `src/`.
+
+# Renovate bumps _X86_VERSION; hash a new release with: curl -fsSL
+# https://github.com/intel/x86-simd-sort/archive/refs/tags/<version>.tar.gz | sha256sum
+_X86_VERSION = "v8.0"
+_X86_SHA256 = {
+    "v8.0": "f33f3469408dd8999eeeb7d1afc3bbad13f4fd71cfed1ab96fefa07067d66a18",
+}
+
+simd_sort_repo = repos.prebuilt_libs_repo_rule(
+    root_env_var = "SIMD_SORT_ROOT",
+    # No archive without a hash, so an unhashed version fails when fetched rather
+    # than being downloaded unverified.
+    archives = [
+        repos.archive(
+            url = "https://github.com/intel/x86-simd-sort/archive/refs/tags/{}.tar.gz".format(_X86_VERSION),
+            sha256 = _X86_SHA256[_X86_VERSION],
+            strip_prefix = "x86-simd-sort-{}".format(_X86_VERSION.removeprefix("v")),
+        ),
+    ] if _X86_VERSION in _X86_SHA256 else [],
+    includes = [
+        "src",
+    ],
+    libs = [],
+    build_template = "@onedal//dev/bazel/deps:simd_sort.tpl.BUILD",
+)
