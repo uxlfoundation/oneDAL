@@ -292,7 +292,7 @@ jobs:
       contents: read
     env:
       ABICHECK_BASELINE_TAG: 2026.0.0
-      RELEASE_BASELINE: abicheck-baseline-linux-x86_64-icx-avx2-gen6.zip
+      RELEASE_BASELINE: abicheck-baseline-linux-x86_64-icx-avx2-gen7.zip
       ALLOW_BREAKS: ${{ contains(github.event.pull_request.labels.*.name, 'API/ABI breaking change') }}
     steps:
       - name: Checkout oneDAL

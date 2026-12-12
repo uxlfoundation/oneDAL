@@ -25,7 +25,7 @@
 | Release, `native-clang` | Clang 18 | `icpx -fsycl` |
 | `main`, `castxml-clang` | CastXML with Clang 18 | `icpx -fsycl` |
 
-The baseline is a GitHub release asset. The [2026.0.0 archive](https://github.com/uxlfoundation/oneDAL/releases/download/2026.0.0/abicheck-baseline-linux-x86_64-icx-avx2-gen6.zip) contains `native-gcc.bundlefacts.zip` and `native-clang.bundlefacts.zip`, captured from the same SDK. CI verifies the downloaded archive against the SHA-256 recorded in `baselines.sha256`.
+The baseline is a GitHub release asset. The [2026.0.0 archive](https://github.com/uxlfoundation/oneDAL/releases/download/2026.0.0/abicheck-baseline-linux-x86_64-icx-avx2-gen7.zip) contains `native-gcc.bundlefacts.zip` and `native-clang.bundlefacts.zip`, captured from the same SDK. CI verifies the downloaded archive against the SHA-256 recorded in `baselines.sha256`.
 
 The `compare-clients` action checks both release profiles in one job and reuses the two candidate SYCL captures between profiles. Each client report includes all five libraries and cross-library findings. The `main` job checks the CastXML/Clang profile against the first parent of the tested merge commit. It restores the SDK for that SHA or builds it on a cache miss.
 
