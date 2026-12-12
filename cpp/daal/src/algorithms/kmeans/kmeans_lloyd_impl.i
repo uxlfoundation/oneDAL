@@ -199,6 +199,8 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedDense(const Num
             algorithmFPType minGoalVal = x_clusters[i];
             algIntType minIdx          = 0;
 
+            // icx vectorizes this strided argmin with gathers, which is slower than the scalar loop on AVX-512.
+            PRAGMA_NOVECTOR
             for (algIntType j = 0; j < (algIntType)nClusters; j++)
             {
                 algorithmFPType localGoalVal = x_clusters[i + j * blockSize];
