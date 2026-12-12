@@ -110,7 +110,7 @@ External libraries are referenced by their repository labels, e.g. `@mkl//:mkl_c
 - Don't hardcode platform-specific paths; reference external libraries by their repository labels.
 - Product and library binary versions of the Bazel build live only in `dev/bazel/version.bzl`. Until Make is removed, `makefile.ver` carries the same values; bump both. The build date is `--build_date=YYYYMMDD`, which the release jobs pass with `--config=release`; that config fails without it.
 - No shell, batch or PowerShell in build actions: use `expand_template`, `write`, `symlink` or `run` with arguments. The one exception, `toolchains/tools/dpc_link_win.ps1`, is tracked in `TODO.md`.
-- Checks of the configured graph are Starlark analysis tests in `dev/bazel/tests/analysis.bzl` (`bazel test //dev/bazel/tests:all`), not scripts that run `bazel` again.
+- Checks of the configured graph are Starlark analysis tests in `dev/bazel/tests/analysis.bzl` (`bazel test //dev/bazel/tests:all`), not scripts that parse `bazel aquery`, `cquery` or other `bazel` output. A script is for a built artifact that Starlark cannot inspect (`isa_coverage_test.sh`, `mkl_linkage_test.sh`); `check_starlark_policy.py` rejects `aquery`/`cquery` scripts in `dev/bazel/tests` and `.ci/scripts`.
 
 ## 🧪 Testing and Validation
 - **Build Validation**: Ensure builds work on all supported platforms
