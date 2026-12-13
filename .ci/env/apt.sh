@@ -114,11 +114,16 @@ function debootstrap_sysroot {
 }
 
 function check_sysroot {
-    # Usage: check_sysroot sysroot-dir
-    # Fails unless the runtime libraries the riscv64 binaries load are present.
-    local f status=0
-    for f in usr/lib/riscv64-linux-gnu/libstdc++.so.6 usr/lib/riscv64-linux-gnu/libatomic.so.1 lib/ld-linux-riscv64-lp64d.so.1; do
-        if [ ! -e "$1/$f" ]; then
+    # Usage: check_sysroot sysroot-dir [arch]
+    # Fails unless the loader, libstdc++ and libatomic exist for the arch (any arch if not given).
+    local f m t found status=0
+    case "$2" in riscv64) t=riscv64 ;; arm64) t=aarch64 ;; *) t='*' ;; esac
+    for f in "lib/ld-linux-${t}*.so.*" "usr/lib/${t}-linux-gnu/libstdc++.so.6" "usr/lib/${t}-linux-gnu/libatomic.so.1"; do
+        found=0
+        for m in $1/$f; do
+            [ -e "$m" ] && found=1
+        done
+        if [ "${found}" -eq 0 ]; then
             echo ":error: sysroot $1 is missing $f" >&2
             status=1
         fi
@@ -142,7 +147,7 @@ function build_sysroot {
     rm -rf "${4:?}"/usr/{sbin,bin,share}
     rm -rf "${4:?}"/usr/lib/{apt,gcc,udev,systemd}
     rm -rf "${4:?}"/usr/libexec/gcc
-    check_sysroot "$4" || exit $?
+    check_sysroot "$4" "$2" || exit $?
     popd || exit
 }
 
@@ -223,7 +228,7 @@ elif [ "${component}" == "build-sysroot" ] ; then
     update
     build_sysroot "$2" "$3" "$4" "$5"
 elif [ "${component}" == "check-sysroot" ] ; then
-    check_sysroot "$2"
+    check_sysroot "$2" "$3"
 elif [ "${component}" == "miniforge" ] ; then
     if [ ! -f /usr/share/miniconda/etc/profile.d/conda.sh ] ; then
         install_miniforge
