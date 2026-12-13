@@ -42,9 +42,8 @@ sycl::event select_flagged_base<Data, Flag>::scan(sycl::queue& queue,
     auto event = queue.submit([&](sycl::handler& cgh) {
         cgh.depends_on(deps);
         cgh.parallel_for(nd_range, [=](sycl::nd_item<1> item) {
-            // Partitioning is by work-group, not by sub-group: the number of partial sums is
-            // local_sum_count regardless of the sub-group size the runtime picks, and the
-            // collectives below are work-group collectives, which every work-item reaches.
+            // Partition by work-group: the partial-sum count must not depend on the runtime
+            // sub-group size. Work-group collectives are reached by every work-item.
             const integer_t group_id = item.get_group(0);
             const integer_t n_groups = item.get_group_range(0);
             const integer_t group_size = item.get_local_range(0);
