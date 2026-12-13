@@ -42,36 +42,31 @@ sycl::event select_flagged_base<Data, Flag>::scan(sycl::queue& queue,
     auto event = queue.submit([&](sycl::handler& cgh) {
         cgh.depends_on(deps);
         cgh.parallel_for(nd_range, [=](sycl::nd_item<1> item) {
-            auto sbg = item.get_sub_group();
-
+            // Partitioning is by work-group, not by sub-group: the number of partial sums is
+            // local_sum_count regardless of the sub-group size the runtime picks, and the
+            // collectives below are work-group collectives, which every work-item reaches.
+            const integer_t group_id = item.get_group(0);
             const integer_t n_groups = item.get_group_range(0);
-            const integer_t n_sub_groups = sbg.get_group_range()[0];
-            const integer_t n_total_sub_groups = n_sub_groups * n_groups;
-            const integer_t elems_for_sbg =
-                elem_count / n_total_sub_groups + bool(elem_count % n_total_sub_groups);
-            const integer_t local_size = sbg.get_local_range()[0];
+            const integer_t group_size = item.get_local_range(0);
+            const integer_t local_id = item.get_local_id(0);
+            const integer_t elems_for_group = elem_count / n_groups + bool(elem_count % n_groups);
 
-            const integer_t local_id = sbg.get_local_id();
-            const integer_t sub_group_id = sbg.get_group_id();
-            const integer_t group_id = item.get_group(0) * n_sub_groups + sub_group_id;
+            const integer_t ind_start = group_id * elems_for_group;
+            const integer_t ind_end =
+                sycl::min(static_cast<integer_t>((group_id + 1) * elems_for_group), elem_count);
 
-            integer_t ind_start = group_id * elems_for_sbg;
-            integer_t ind_end =
-                sycl::min(static_cast<integer_t>((group_id + 1) * elems_for_sbg), elem_count);
-
-            // The trip count depends only on sub-group-uniform values, so every work-item of
-            // the sub-group reaches the collective below the same number of times.
-            const integer_t n_sbg_elems = ind_end > ind_start ? ind_end - ind_start : 0;
+            // Trip count depends only on group-uniform values.
+            const integer_t n_group_elems = ind_end > ind_start ? ind_end - ind_start : 0;
 
             integer_t sum = 0;
 
-            for (integer_t k = 0; k < n_sbg_elems; k += local_size) {
+            for (integer_t k = 0; k < n_group_elems; k += group_size) {
                 const integer_t i = ind_start + k + local_id;
                 integer_t value = 0;
                 if (i < ind_end) {
                     value = static_cast<integer_t>(mask_accessor[i]);
                 }
-                sum += sycl::reduce_over_group(sbg, value, plus<integer_t>());
+                sum += sycl::reduce_over_group(item.get_group(), value, plus<integer_t>());
             }
 
             if (local_id == 0) {
@@ -103,18 +98,13 @@ sycl::event select_flagged_base<Data, Flag>::sum_scan(sycl::queue& queue,
     auto event = queue.submit([&](sycl::handler& cgh) {
         cgh.depends_on(deps);
         cgh.parallel_for(nd_range, [=](sycl::nd_item<1> item) {
-            auto sbg = item.get_sub_group();
-            if (sbg.get_group_id() > 0) {
-                return;
-            }
-
-            const integer_t local_size = sbg.get_local_range()[0];
-            const integer_t local_id = sbg.get_local_id();
+            // Single work-group: every work-item takes part in the group collectives, so there
+            // is no early return before them. Out-of-range work-items contribute zero.
+            const integer_t group_size = item.get_local_range(0);
+            const integer_t local_id = item.get_local_id(0);
 
             integer_t sum = 0;
-            // All work-items of the sub-group run the same number of iterations so that the
-            // collectives are reached uniformly; out-of-range work-items contribute zero.
-            for (integer_t base = 0; base < local_sum_count; base += local_size) {
+            for (integer_t base = 0; base < local_sum_count; base += group_size) {
                 const integer_t i = base + local_id;
                 const bool in_range = i < local_sum_count;
                 integer_t value = 0;
@@ -122,11 +112,11 @@ sycl::event select_flagged_base<Data, Flag>::sum_scan(sycl::queue& queue,
                     value = part_sum_ptr[i];
                 }
                 const integer_t boundary =
-                    sycl::exclusive_scan_over_group(sbg, value, plus<integer_t>());
+                    sycl::exclusive_scan_over_group(item.get_group(), value, plus<integer_t>());
                 if (in_range) {
                     part_prefix_sum_ptr[i] = sum + boundary;
                 }
-                sum += sycl::reduce_over_group(sbg, value, plus<integer_t>());
+                sum += sycl::reduce_over_group(item.get_group(), value, plus<integer_t>());
             }
 
             if (local_id == 0) {
@@ -161,31 +151,24 @@ sycl::event select_flagged_base<Data, Flag>::reorder(sycl::queue& queue,
     auto event = queue.submit([&](sycl::handler& cgh) {
         cgh.depends_on(deps);
         cgh.parallel_for(nd_range, [=](sycl::nd_item<1> item) {
-            auto sbg = item.get_sub_group();
-
+            // Same work-group partitioning as scan(); see the comment there.
+            const integer_t group_id = item.get_group(0);
             const integer_t n_groups = item.get_group_range(0);
-            const integer_t n_sub_groups = sbg.get_group_range()[0];
-            const integer_t n_total_sub_groups = n_sub_groups * n_groups;
-            const integer_t elems_for_sbg =
-                elem_count / n_total_sub_groups + bool(elem_count % n_total_sub_groups);
-            const integer_t local_size = sbg.get_local_range()[0];
+            const integer_t group_size = item.get_local_range(0);
+            const integer_t local_id = item.get_local_id(0);
+            const integer_t elems_for_group = elem_count / n_groups + bool(elem_count % n_groups);
 
-            const integer_t local_id = sbg.get_local_id();
-            const integer_t sub_group_id = sbg.get_group_id();
-            const integer_t group_id = item.get_group(0) * n_sub_groups + sub_group_id;
+            const integer_t ind_start = group_id * elems_for_group;
+            const integer_t ind_end =
+                sycl::min(static_cast<integer_t>((group_id + 1) * elems_for_group), elem_count);
 
-            integer_t ind_start = group_id * elems_for_sbg;
-            integer_t ind_end =
-                sycl::min(static_cast<integer_t>((group_id + 1) * elems_for_sbg), elem_count);
+            const integer_t group_offset = part_prefix_sum_ptr[group_id];
 
-            integer_t group_offset = part_prefix_sum_ptr[group_id];
-
-            // Uniform trip count per sub-group, see scan() above.
-            const integer_t n_sbg_elems = ind_end > ind_start ? ind_end - ind_start : 0;
+            const integer_t n_group_elems = ind_end > ind_start ? ind_end - ind_start : 0;
 
             integer_t sum = 0;
 
-            for (integer_t k = 0; k < n_sbg_elems; k += local_size) {
+            for (integer_t k = 0; k < n_group_elems; k += group_size) {
                 const integer_t i = ind_start + k + local_id;
                 integer_t part = 0;
                 if (i < ind_end) {
@@ -193,10 +176,10 @@ sycl::event select_flagged_base<Data, Flag>::reorder(sycl::queue& queue,
                 }
                 const integer_t boundary =
                     group_offset + sum +
-                    sycl::exclusive_scan_over_group(sbg, part, plus<integer_t>());
+                    sycl::exclusive_scan_over_group(item.get_group(), part, plus<integer_t>());
                 if (part)
                     out_ptr[boundary] = in_ptr[i];
-                sum += sycl::reduce_over_group(sbg, part, plus<integer_t>());
+                sum += sycl::reduce_over_group(item.get_group(), part, plus<integer_t>());
             }
         });
     });
