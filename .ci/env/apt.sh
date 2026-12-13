@@ -106,6 +106,26 @@ function install_llvm_version {
     sudo update-alternatives --install /usr/bin/clang++ clang++ "/usr/bin/clang++-$1" "${1}00"
 }
 
+function debootstrap_sysroot {
+    # Usage: debootstrap_sysroot arch os-name out-dir
+    # A failed attempt leaves a half-extracted tree, so each attempt starts empty.
+    sudo rm -rf "$3"
+    sudo debootstrap --arch="$1" --verbose --include=fakeroot,symlinks,libatomic1,libstdc++6 --resolve-deps --variant=minbase --components=main,universe "$2" "$3"
+}
+
+function check_sysroot {
+    # Usage: check_sysroot sysroot-dir
+    # Fails unless the runtime libraries the riscv64 binaries load are present.
+    local f status=0
+    for f in usr/lib/riscv64-linux-gnu/libstdc++.so.6 usr/lib/riscv64-linux-gnu/libatomic.so.1 lib/ld-linux-riscv64-lp64d.so.1; do
+        if [ ! -e "$1/$f" ]; then
+            echo ":error: sysroot $1 is missing $f" >&2
+            status=1
+        fi
+    done
+    return "${status}"
+}
+
 function build_sysroot {
     # Usage:
     #   build_sysroot working-dir arch os-name out-dir
@@ -115,13 +135,14 @@ function build_sysroot {
     mkdir -p "$1"
     pushd "$1" || exit
     apt_install debootstrap build-essential
-    sudo debootstrap --arch="$2" --verbose --include=fakeroot,symlinks,libatomic1,libstdc++6 --resolve-deps --variant=minbase --components=main,universe "$3" "$4"
-    sudo chroot "$4" symlinks -cr .
+    retry debootstrap_sysroot "$2" "$3" "$4" || exit $?
+    sudo chroot "$4" symlinks -cr . || exit $?
     sudo chown "${USER}" -R "$4"
     rm -rf "${4:?}"/{dev,proc,run,sys,var}
     rm -rf "${4:?}"/usr/{sbin,bin,share}
     rm -rf "${4:?}"/usr/lib/{apt,gcc,udev,systemd}
     rm -rf "${4:?}"/usr/libexec/gcc
+    check_sysroot "$4" || exit $?
     popd || exit
 }
 
@@ -201,6 +222,8 @@ elif [ "${component}" == "llvm-version" ] ; then
 elif [ "${component}" == "build-sysroot" ] ; then
     update
     build_sysroot "$2" "$3" "$4" "$5"
+elif [ "${component}" == "check-sysroot" ] ; then
+    check_sysroot "$2"
 elif [ "${component}" == "miniforge" ] ; then
     if [ ! -f /usr/share/miniconda/etc/profile.d/conda.sh ] ; then
         install_miniforge
@@ -214,6 +237,6 @@ elif [ "${component}" == "opencl" ]; then
     install_opencl_apt
 else
     echo "Usage:"
-    echo "   $0 [dpcpp|tbb|mkl|dpl|gnu-cross-compilers|clang-format|dev-base|qemu-apt|qemu-deb|llvm-version|build-sysroot|miniforge|abigail|opencl]"
+    echo "   $0 [dpcpp|tbb|mkl|dpl|gnu-cross-compilers|clang-format|dev-base|qemu-apt|qemu-deb|llvm-version|build-sysroot|check-sysroot|miniforge|abigail|opencl]"
     exit 1
 fi

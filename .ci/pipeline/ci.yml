@@ -195,9 +195,16 @@ jobs:
     displayName: 'qemu-emulation installation'
   - task: Cache@2
     inputs:
-      key: '"riscv64" | "sysroot" | "$(SYSROOT_OS)"'
+      key: '"riscv64" | "sysroot" | "v2" | "$(SYSROOT_OS)"'
       path: $(SYSROOT_CACHE_DIR)
       cacheHitVar: SYSROOT_RESTORED
+  - script: |
+      # A cache entry can hold a partial sysroot from a failed debootstrap; drop it and rebuild.
+      .ci/env/apt.sh check-sysroot "$(SYSROOT_CACHE_DIR)" && exit 0
+      rm -rf "$(SYSROOT_CACHE_DIR)"
+      echo "##vso[task.setvariable variable=SYSROOT_RESTORED]false"
+    displayName: 'Validate restored riscv64 sysroot'
+    condition: eq(variables.SYSROOT_RESTORED, 'true')
   - script: |
       .ci/env/apt.sh build-sysroot $(Pipeline.Workspace) riscv64 $(SYSROOT_OS) sysroot-riscv64
     displayName: 'Build riscv64 sysroot'
@@ -646,9 +653,16 @@ jobs:
     displayName: 'System info'
   - task: Cache@2
     inputs:
-      key: '"riscv64" | "sysroot" | "$(SYSROOT_OS)"'
+      key: '"riscv64" | "sysroot" | "v2" | "$(SYSROOT_OS)"'
       path: $(SYSROOT_CACHE_DIR)
       cacheHitVar: SYSROOT_RESTORED
+  - script: |
+      # A cache entry can hold a partial sysroot from a failed debootstrap; drop it and rebuild.
+      .ci/env/apt.sh check-sysroot "$(SYSROOT_CACHE_DIR)" && exit 0
+      rm -rf "$(SYSROOT_CACHE_DIR)"
+      echo "##vso[task.setvariable variable=SYSROOT_RESTORED]false"
+    displayName: 'Validate restored riscv64 sysroot'
+    condition: eq(variables.SYSROOT_RESTORED, 'true')
   - script: |
       .ci/env/apt.sh build-sysroot $(Pipeline.Workspace) riscv64 $(SYSROOT_OS) sysroot-riscv64
     displayName: 'Build riscv64 sysroot'
