@@ -1,0 +1,39 @@
+; Copyright contributors to the oneDAL project
+;
+; Licensed under the Apache License, Version 2.0 (the "License");
+; you may not use this file except in compliance with the License.
+; You may obtain a copy of the License at
+;
+;     http://www.apache.org/licenses/LICENSE-2.0
+;
+; Unless required by applicable law or agreed to in writing, software
+; distributed under the License is distributed on an "AS IS" BASIS,
+; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+; See the License for the specific language governing permissions and
+; limitations under the License.
+;
+; SPDX-License-Identifier: Apache-2.0
+
+; Model the signed endpoint in block_info and unsigned DAAL block clipping.
+(set-logic QF_BV)
+(declare-const first (_ BitVec 64))
+(declare-const count (_ BitVec 64))
+(declare-const rows (_ BitVec 64))
+(define-fun end () (_ BitVec 64) (bvadd first count))
+(define-fun max64 () (_ BitVec 64) #x7fffffffffffffff)
+(assert (bvule first rows))
+
+; Checking operands for signed representability alone admits overflow.
+(push)
+(assert (bvule rows max64))
+(assert (bvule count max64))
+(assert (bvsgt first end))
+(check-sat)
+(pop)
+
+; Clipping the request to the remaining rows also handles unsigned counts.
+(define-fun remaining () (_ BitVec 64) (bvsub rows first))
+(define-fun clipped () (_ BitVec 64) (ite (bvult count remaining) count remaining))
+(define-fun clipped-end () (_ BitVec 64) (bvadd first clipped))
+(assert (or (bvult clipped-end first) (bvugt clipped-end rows)))
+(check-sat)

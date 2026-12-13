@@ -74,6 +74,13 @@ header:
     - 'deploy/local/config.txt'
     - 'deploy/nuget/inteldal.nuspec.tpl'
 
+  language:
+    TLA:
+      extensions:
+        - '.tla'
+        - '.cfg'
+      comment_style_id: RoundBracketAsterisk
+
   comment: never
 
   license-location-threshold: 111  # specifies the index threshold where the license header can be located.
