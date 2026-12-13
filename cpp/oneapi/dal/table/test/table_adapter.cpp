@@ -72,3 +72,47 @@ TEST("CSR adapter is used, zero-based indexing") {
 
     REQUIRE(dynamic_cast<backend::interop::host_csr_table_adapter<float>*>(dt.get()) != nullptr);
 }
+
+TEST("DAAL adapters clip blocks to the remaining rows", "[interop-bounds]") {
+    namespace dm = daal::data_management;
+    namespace interop = backend::interop;
+
+    constexpr std::int64_t row_count = 2;
+    constexpr std::int64_t column_count = 2;
+    constexpr std::size_t last_row = row_count - 1;
+    const float rows[]{ 1.f, 2.f, 5.f, 6.f };
+    const float columns[]{ 1.f, 5.f, 2.f, 6.f };
+    const table row_major = homogen_table::wrap(rows, row_count, column_count);
+    const table column_major =
+        homogen_table::wrap(columns, row_count, column_count, data_layout::column_major);
+
+    // Keep a third backing row so the test checks the logical table boundary.
+    const float values[]{ 1.f, 5.f, 9.f };
+    const std::int64_t indices[]{ 1, 1, 1 };
+    const std::int64_t offsets[]{ 1, 2, 3, 4 };
+    const auto csr = csr_table::wrap(values, indices, offsets, row_count, column_count);
+    const table* sources[]{ &row_major, &column_major, &csr };
+
+    for (const table* source : sources) {
+        const auto legacy = interop::convert_to_daal_table<float>(*source);
+        dm::BlockDescriptor<float> block;
+
+        REQUIRE(legacy->getBlockOfRows(last_row, row_count, dm::readOnly, block));
+        REQUIRE(block.getNumberOfRows() == 1);
+        CHECK(block.getBlockPtr()[0] == 5.f);
+        REQUIRE(legacy->releaseBlockOfRows(block));
+
+        REQUIRE(legacy->getBlockOfColumnValues(0, last_row, row_count, dm::readOnly, block));
+        REQUIRE(block.getNumberOfRows() == 1);
+        CHECK(block.getBlockPtr()[0] == 5.f);
+        REQUIRE(legacy->releaseBlockOfColumnValues(block));
+    }
+
+    const auto legacy_csr = interop::convert_to_daal_table<float>(csr);
+    dm::CSRBlockDescriptor<float> block;
+    REQUIRE(legacy_csr->getSparseBlock(last_row, row_count, dm::readOnly, block));
+    REQUIRE(block.getNumberOfRows() == 1);
+    REQUIRE(block.getDataSize() == 1);
+    CHECK(block.getBlockValuesPtr()[0] == 5.f);
+    REQUIRE(legacy_csr->releaseSparseBlock(block));
+}

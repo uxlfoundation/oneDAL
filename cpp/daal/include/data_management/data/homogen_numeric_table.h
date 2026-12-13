@@ -834,7 +834,7 @@ protected:
             return services::Status();
         }
 
-        nrows = (idx + nrows < nobs) ? nrows : nobs - idx;
+        nrows = (nrows < nobs - idx) ? nrows : nobs - idx;
 
         if (IsSameType<T, DataType>::value)
         {
@@ -902,7 +902,7 @@ protected:
             return services::Status();
         }
 
-        nrows = (idx + nrows < nobs) ? nrows : nobs - idx;
+        nrows = (nrows < nobs - idx) ? nrows : nobs - idx;
 
         if ((IsSameType<T, DataType>::value) && (ncols == 1))
         {

@@ -366,7 +366,7 @@ protected:
             return services::Status();
         }
 
-        nrows = (idx + nrows < nobs) ? nrows : nobs - idx;
+        nrows = (nrows < nobs - idx) ? nrows : nobs - idx;
 
         if (!block.resizeBuffer(ncols, nrows))
         {
@@ -472,7 +472,7 @@ protected:
             return services::Status();
         }
 
-        nrows = (idx + nrows < nobs) ? nrows : nobs - idx;
+        nrows = (nrows < nobs - idx) ? nrows : nobs - idx;
 
         const NumericTableFeature & f = (*_ddict)[feat_idx];
         const int indexType           = f.indexType;
