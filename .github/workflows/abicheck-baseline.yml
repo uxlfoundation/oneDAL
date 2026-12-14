@@ -78,7 +78,7 @@ jobs:
       - name: Exclude the internal threading library from ABI discovery
         run: find __release_lnx -name 'libonedal_thread.so*' -delete
       - name: Capture the host and SYCL interfaces
-        uses: abicheck/abicheck/actions/capture-baselines@b9120df0d45c7e679f2e9fe111180cb79f251a57
+        uses: abicheck/abicheck/actions/capture-baselines@e7b6296f1870a751dcc6588674e6b8129cdd2685 # v0.10.0
         with:
           sdk: __release_lnx/daal/latest
           matrix: __abicheck_cfg/.github/abicheck/release-clients.yml
