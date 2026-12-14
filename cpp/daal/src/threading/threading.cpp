@@ -34,6 +34,7 @@
 #include <new>       // std::bad_alloc
 #include <vector>
 #include <cstddef>
+#include <cstdio>   // std::sscanf
 #include <stdlib.h> // malloc and free
 #include <tbb/tbb.h>
 #include <tbb/spin_mutex.h>
@@ -1017,18 +1018,16 @@ namespace
 /// which can be older than the headers oneDAL was built with.
 bool runtimeSupportsNumaArenas()
 {
-    const char * v = TBB_runtime_version();
     int major = 0, minor = 0;
-    while (v && *v >= '0' && *v <= '9') major = major * 10 + (*v++ - '0');
-    if (v && *v == '.') ++v;
-    while (v && *v >= '0' && *v <= '9') minor = minor * 10 + (*v++ - '0');
+    const char * v = TBB_runtime_version();
+    if (!v || std::sscanf(v, "%d.%d", &major, &minor) < 1) return false;
     return major > 2023 || (major == 2023 && minor >= 2);
 }
 
 /// One arena per NUMA node. The arenas are sized from the thread count set by
 /// `setNumberOfThreads` and replaced when it changes; a caller still executing in a replaced
-/// arena keeps it alive through its `std::shared_ptr`. Each arena is initialized by the first thread to
-/// enter it, so there are none with a oneTBB runtime before 2023.2 (see `threader_execute_in_numa`).
+/// arena keeps it alive through its `std::shared_ptr`. Each arena is initialized when it is built; there are
+/// none with a oneTBB runtime before 2023.2 (see `threader_execute_in_numa`).
 class NumaArenas
 {
 public:
@@ -1058,7 +1057,7 @@ public:
 private:
     // With one node, including the `{-1}` oneTBB returns without `tbbbind`, there are no
     // arenas: `arenaCount()` is 0 and work runs in the caller's arena. Same if an allocation fails.
-    NumaArenas() : _totalConcurrency(0), _nThreads(0)
+    NumaArenas() : _nThreads(0)
     {
         if (!runtimeSupportsNumaArenas()) return;
         const auto nodes = tbb::info::numa_nodes();
@@ -1067,7 +1066,7 @@ private:
         try
         {
             _arenas.resize(n);
-            _concurrency.resize(n);
+            _cumulative.resize(n + 1);
             _nodes.assign(nodes.begin(), nodes.end());
         }
         catch (const std::bad_alloc &)
@@ -1075,10 +1074,10 @@ private:
             _nodes.clear();
             return;
         }
+        _cumulative[0] = 0;
         for (size_t i = 0; i < n; ++i)
         {
-            _concurrency[i] = tbb::info::default_concurrency(_nodes[i]);
-            _totalConcurrency += _concurrency[i];
+            _cumulative[i + 1] = _cumulative[i] + static_cast<size_t>(tbb::info::default_concurrency(_nodes[i]));
         }
     }
 
@@ -1087,12 +1086,15 @@ private:
     {
         for (size_t i = 0; i < _nodes.size(); ++i)
         {
-            const int share = static_cast<int>(daal::numa_arena_share(_concurrency.data(), _nodes.size(), i, nThreads));
+            const int share = static_cast<int>(daal::numa_arena_share(_cumulative.data(), _nodes.size(), i, nThreads));
             _arenas[i]      = ArenaPtr();
             if (!share) continue;
             try
             {
-                _arenas[i] = std::make_shared<tbb::task_arena>(tbb::task_arena::constraints {}.set_numa_id(_nodes[i]).set_max_concurrency(share));
+                // oneTBB allocates the arena lazily; initializing here keeps a failed allocation out of `execute`.
+                ArenaPtr arena = std::make_shared<tbb::task_arena>(tbb::task_arena::constraints {}.set_numa_id(_nodes[i]).set_max_concurrency(share));
+                arena->initialize();
+                _arenas[i] = std::move(arena);
             }
             catch (const std::bad_alloc &)
             {}
@@ -1101,9 +1103,8 @@ private:
     }
 
     std::vector<tbb::numa_node_id> _nodes;
-    std::vector<int> _concurrency;
+    std::vector<size_t> _cumulative;
     std::vector<ArenaPtr> _arenas;
-    size_t _totalConcurrency;
     size_t _nThreads;
     tbb::spin_mutex _mutex;
 };
@@ -1127,8 +1128,14 @@ DAAL_EXPORT int _daal_threader_numa_count()
 
 DAAL_EXPORT void _daal_threader_execute_in_numa(int node, const void * a, daal::functype_void func)
 {
+    // A pinned thread runs inline before `instance()`, so it never builds the NUMA topology.
+    if (isThreadPinned() || node < 0)
+    {
+        func(a);
+        return;
+    }
     NumaArenas & arenas              = NumaArenas::instance();
-    const NumaArenas::ArenaPtr arena = !isThreadPinned() && node >= 0 && node < arenas.arenaCount() ? arenas.arena(node) : NumaArenas::ArenaPtr();
+    const NumaArenas::ArenaPtr arena = node < arenas.arenaCount() ? arenas.arena(node) : NumaArenas::ArenaPtr();
     if (arena)
     {
         arena->execute([&]() { func(a); });

@@ -739,19 +739,16 @@ inline void threader_func_void(const void * a)
 }
 
 /// Threads of the arena of NUMA node `node`: `nThreads`, capped at the nodes' total concurrency, split in
-/// proportion to `concurrency` so that the arenas add up to it. Every node gets at least one thread when
+/// proportion to each node's concurrency so that the arenas add up to it. Every node gets at least one thread when
 /// there are as many threads as nodes; with fewer, some nodes get none, and no node more than its concurrency.
 ///
-/// @param[in] concurrency Default concurrency of each of the `nNodes` nodes, each at least 1.
-inline size_t numa_arena_share(const int * concurrency, size_t nNodes, size_t node, size_t nThreads)
+/// @param[in] cumulative Prefix sums of the default concurrency of the `nNodes` nodes, each at least 1:
+///                       `nNodes + 1` entries, `cumulative[0] == 0`.
+inline size_t numa_arena_share(const size_t * cumulative, size_t nNodes, size_t node, size_t nThreads)
 {
-    size_t total = 0, before = 0;
-    for (size_t i = 0; i < nNodes; ++i)
-    {
-        total += static_cast<size_t>(concurrency[i]);
-        if (i < node) before += static_cast<size_t>(concurrency[i]);
-    }
-    const size_t own     = static_cast<size_t>(concurrency[node]);
+    const size_t total   = cumulative[nNodes];
+    const size_t before  = cumulative[node];
+    const size_t own     = cumulative[node + 1] - before;
     const size_t threads = nThreads < total ? nThreads : total;
     // Cumulative rounding: node i gets round(c_0..i) - round(c_0..i-1), so the shares sum to the target.
     if (threads < nNodes) return (before + own) * threads / total - before * threads / total;

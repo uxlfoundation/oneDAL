@@ -580,8 +580,10 @@ TEST("loops run through threader_execute_in_numa cover their space with arena-re
 TEST("NUMA arena shares add up to the thread count and follow each node's concurrency", "[threading][unit]")
 {
     auto shares = [](const std::vector<int> & concurrency, size_t nThreads) {
+        std::vector<size_t> cumulative(concurrency.size() + 1, 0);
+        for (size_t i = 0; i < concurrency.size(); ++i) cumulative[i + 1] = cumulative[i] + size_t(concurrency[i]);
         std::vector<size_t> result;
-        for (size_t i = 0; i < concurrency.size(); ++i) result.push_back(numa_arena_share(concurrency.data(), concurrency.size(), i, nThreads));
+        for (size_t i = 0; i < concurrency.size(); ++i) result.push_back(numa_arena_share(cumulative.data(), concurrency.size(), i, nThreads));
         return result;
     };
     // Rounding each node down on its own would give 1 + 1 here.
