@@ -1025,10 +1025,11 @@ TEMPLATE_LIST_TEST_M(hdbscan_batch_test,
     const auto bf_tree = this->get_single_linkage_tree(bf_result);
     const auto kd_tree = this->get_single_linkage_tree(kd_result);
     const double rtol = te::get_tolerance<Float>(1e-5, 1e-13);
-    for (std::int64_t e = 0; e < row_count - 1; e++) {
-        const double expected = static_cast<double>(kd_tree[4 * e + 2]);
-        CAPTURE(e, bf_tree[4 * e + 2], expected);
-        REQUIRE(std::abs(static_cast<double>(bf_tree[4 * e + 2]) - expected) <= rtol * expected);
+    for (std::int64_t merge = 0; merge < row_count - 1; merge++) {
+        const double expected = static_cast<double>(kd_tree[4 * merge + 2]);
+        CAPTURE(merge, bf_tree[4 * merge + 2], expected);
+        REQUIRE(std::abs(static_cast<double>(bf_tree[4 * merge + 2]) - expected) <=
+                rtol * expected);
     }
 }
 

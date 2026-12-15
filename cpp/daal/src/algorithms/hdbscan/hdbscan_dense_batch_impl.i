@@ -79,11 +79,16 @@ static services::Status recomputeCancelledDistances(const algorithmFPType * data
     TArrayScalable<algorithmFPType, cpu> boundsVec(nRows);
     algorithmFPType * bounds = boundsVec.get();
     DAAL_CHECK_MALLOC(bounds);
-    for (size_t i = 0; i < nRows; i++) bounds[i] = resolvedShare * rowNormSquared<algorithmFPType, cpu>(data + i * nCols, nCols);
 
     // Rows per parallel task.
     constexpr size_t blockSize = 256;
     const size_t nBlocks       = (nRows + blockSize - 1) / blockSize;
+
+    daal::threader_for(nBlocks, 1, [&](size_t iBlock) {
+        const size_t iBegin = iBlock * blockSize;
+        const size_t iEnd   = (iBegin + blockSize > nRows) ? nRows : iBegin + blockSize;
+        for (size_t i = iBegin; i < iEnd; i++) bounds[i] = resolvedShare * rowNormSquared<algorithmFPType, cpu>(data + i * nCols, nCols);
+    });
 
     daal::threader_for(nBlocks, 1, [&](size_t iBlock) {
         const size_t iBegin = iBlock * blockSize;
