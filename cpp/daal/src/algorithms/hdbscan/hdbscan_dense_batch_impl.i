@@ -80,32 +80,22 @@ static services::Status recomputeCancelledDistances(const algorithmFPType * data
     algorithmFPType * bounds = boundsVec.get();
     DAAL_CHECK_MALLOC(bounds);
 
-    // Rows per parallel task.
-    constexpr size_t blockSize = 256;
-    const size_t nBlocks       = (nRows + blockSize - 1) / blockSize;
+    // Every row costs the same, so each thread takes one contiguous share of them.
+    daal::static_threader_for(
+        nRows, [&](size_t i, size_t /*tid*/) { bounds[i] = resolvedShare * rowNormSquared<algorithmFPType, cpu>(data + i * nCols, nCols); });
 
-    daal::threader_for(nBlocks, 1, [&](size_t iBlock) {
-        const size_t iBegin = iBlock * blockSize;
-        const size_t iEnd   = (iBegin + blockSize > nRows) ? nRows : iBegin + blockSize;
-        for (size_t i = iBegin; i < iEnd; i++) bounds[i] = resolvedShare * rowNormSquared<algorithmFPType, cpu>(data + i * nCols, nCols);
-    });
-
-    daal::threader_for(nBlocks, 1, [&](size_t iBlock) {
-        const size_t iBegin = iBlock * blockSize;
-        const size_t iEnd   = (iBegin + blockSize > nRows) ? nRows : iBegin + blockSize;
-        for (size_t i = iBegin; i < iEnd; i++)
+    // Row i scans the nRows - i - 1 entries to its right, so the rows are handed out one by one.
+    daal::threader_for(nRows, 1, [&](size_t i) {
+        const algorithmFPType * rowI = data + i * nCols;
+        algorithmFPType * distRow    = distMatrix + i * nRows;
+        const algorithmFPType boundI = bounds[i];
+        for (size_t j = i + 1; j < nRows; j++)
         {
-            const algorithmFPType * rowI = data + i * nCols;
-            algorithmFPType * distRow    = distMatrix + i * nRows;
-            const algorithmFPType boundI = bounds[i];
-            for (size_t j = i + 1; j < nRows; j++)
+            if (distRow[j] < boundI + bounds[j])
             {
-                if (distRow[j] < boundI + bounds[j])
-                {
-                    const algorithmFPType d   = EuclideanDist<algorithmFPType>::template squaredPointDist<cpu>(rowI, data + j * nCols, nCols);
-                    distRow[j]                = d;
-                    distMatrix[j * nRows + i] = d;
-                }
+                const algorithmFPType d   = EuclideanDist<algorithmFPType>::template squaredPointDist<cpu>(rowI, data + j * nCols, nCols);
+                distRow[j]                = d;
+                distMatrix[j * nRows + i] = d;
             }
         }
     });
