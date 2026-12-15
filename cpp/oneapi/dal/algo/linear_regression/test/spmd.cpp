@@ -14,30 +14,5 @@
 * limitations under the License.
 *******************************************************************************/
 
+// The ranks are threads of the test process.
 #include "oneapi/dal/algo/linear_regression/test/spmd_backend_template.hpp"
-
-namespace oneapi::dal::linear_regression::test {
-
-TEMPLATE_LIST_TEST_M(lr_spmd_test, "LR common flow", "[lr][spmd]", lr_types) {
-#ifdef ONEDAL_DATA_PARALLEL
-    SKIP_IF(this->not_float64_friendly());
-#endif
-
-    this->generate(777);
-    this->set_rank_count(GENERATE(2, 3));
-
-    this->run_and_check_linear();
-}
-
-TEMPLATE_LIST_TEST_M(lr_spmd_test, "RR common flow", "[rr][spmd]", lr_types) {
-#ifdef ONEDAL_DATA_PARALLEL
-    SKIP_IF(this->not_float64_friendly());
-#endif
-
-    this->generate(777);
-    this->set_rank_count(GENERATE(2, 3));
-
-    this->run_and_check_ridge();
-}
-
-} // namespace oneapi::dal::linear_regression::test

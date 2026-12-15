@@ -21,6 +21,10 @@
 #include "oneapi/dal/test/engine/dataframe.hpp"
 #include "oneapi/dal/test/engine/thread_communicator.hpp"
 
+#include "oneapi/dal/detail/memory.hpp"
+#include "oneapi/dal/table/homogen.hpp"
+#include "oneapi/dal/table/row_accessor.hpp"
+
 namespace oneapi::dal::test::engine {
 
 class policy_fixture {
@@ -508,85 +512,83 @@ public:
 
         return this->merge_infer_result(results);
     }
-};
 
+    /// The communicator of the SPMD backend `Backend`, such as `spmd::backend::mpi`, with the
+    /// ranks the test was launched with. A DPC++ build gets it on the queue of the test.
+    template <typename Backend>
+    auto& get_spmd_communicator() {
+        // One per process, never destroyed: oneCCL needs about half a second to create one, and
+        // it could not be destroyed after the `MPI_Finalize` at the end of the run.
 #ifdef ONEDAL_DATA_PARALLEL
-
-struct ccl_backend {};
-struct mpi_backend {};
-
-template <typename TestType, typename Derived>
-class crtp_spmd_backend_algo_fixture : public crtp_base_algo_fixture<TestType, Derived> {
-    using crtp_base_algo_fixture<TestType, Derived>::derived;
-
-public:
-    template <typename... Args>
-    auto get_comm(Args&&... args) {
-        derived().get_comm(std::forward<Args>(args)...);
+        static auto* const comm = new auto(spmd::make_communicator<Backend>(this->get_queue()));
+#else
+        static auto* const comm = new auto(spmd::make_communicator<Backend>());
+#endif
+        return *comm;
     }
-    template <typename Descriptor, typename... Args>
-    auto train_in_parallel(const Descriptor& desc, Args&&... args) {
-        auto comm = derived().get_comm();
-        auto policy = this->get_policy();
+
+    /// Trains on the part of the input that belongs to the rank of the calling process.
+    ///
+    /// @param[in] comm  Communicator between the ranks
+    /// @param[in] desc  Descriptor of the algorithm
+    /// @param[in] args  The whole input, the same on every rank
+    template <typename Communicator, typename Descriptor, typename... Args>
+    auto train_on_rank(Communicator& comm, const Descriptor& desc, Args&&... args) {
         const auto input_per_rank =
             this->split_train_input(comm.get_rank_count(), std::forward<Args>(args)...);
-        ONEDAL_ASSERT(input_per_rank.size() ==
-                      dal::detail::integral_cast<std::size_t>(comm.get_rank_count()));
-
-        const auto local_result = dal::preview::train(comm, desc, input_per_rank[comm.get_rank()]);
-        return local_result;
+        return dal::preview::train(comm, desc, input_per_rank.at(comm.get_rank()));
     }
 
-    template <typename Descriptor, typename... Args>
-    auto train_in_parallel_and_merge(const Descriptor& desc, Args&&... args) {
-        const auto results = this->train_in_parallel( //
-            desc,
-            std::forward<Args>(args)...);
-        return this->merge_train_result(results);
-    }
-
-    template <typename Descriptor, typename... Args>
-    auto compute_in_parallel(const Descriptor& desc, Args&&... args) {
-        auto comm = derived().get_comm();
+    /// Computes on the part of the input that belongs to the rank of the calling process.
+    ///
+    /// @param[in] comm  Communicator between the ranks
+    /// @param[in] desc  Descriptor of the algorithm
+    /// @param[in] args  The whole input, the same on every rank
+    template <typename Communicator, typename Descriptor, typename... Args>
+    auto compute_on_rank(Communicator& comm, const Descriptor& desc, Args&&... args) {
         const auto input_per_rank =
             this->split_compute_input(comm.get_rank_count(), std::forward<Args>(args)...);
-        ONEDAL_ASSERT(input_per_rank.size() ==
-                      dal::detail::integral_cast<std::size_t>(comm.get_rank_count()));
-
-        const auto local_result =
-            dal::preview::compute(comm, desc, input_per_rank[comm.get_rank()]);
-        return local_result;
+        return dal::preview::compute(comm, desc, input_per_rank.at(comm.get_rank()));
     }
 
-    template <typename Descriptor, typename... Args>
-    auto compute_in_parallel_and_merge(const Descriptor& desc, Args&&... args) {
-        const auto results = this->compute_in_parallel( //
-            desc,
-            std::forward<Args>(args)...);
-        return this->merge_compute_result(results);
+#ifdef ONEDAL_DATA_PARALLEL
+    /// Gathers the one-column tables the ranks hold into one table, in rank order.
+    ///
+    /// @param[in] comm   Communicator between the ranks
+    /// @param[in] local  The rows of the calling rank
+    ///
+    /// @return The rows of all ranks, the same table on every rank
+    template <typename Communicator>
+    table gather_column(Communicator& comm, const table& local) {
+        using float_t = std::tuple_element_t<0, TestType>;
+        ONEDAL_ASSERT(local.get_column_count() == 1);
+        auto& queue = this->get_queue();
+        const std::int64_t row_count = local.get_row_count();
+        const std::int64_t rank_count = comm.get_rank_count();
+
+        auto recv_counts = dal::array<std::int64_t>::zeros(rank_count);
+        recv_counts.get_mutable_data()[comm.get_rank()] = row_count;
+        comm.allreduce(recv_counts, spmd::reduce_op::sum).wait();
+        auto displs = dal::array<std::int64_t>::zeros(rank_count);
+        std::int64_t total_row_count = 0;
+        for (std::int64_t i = 0; i < rank_count; ++i) {
+            displs.get_mutable_data()[i] = total_row_count;
+            total_row_count += recv_counts[i];
+        }
+
+        const auto pulled =
+            row_accessor<const float_t>(local).pull(queue, { 0, -1 }, sycl::usm::alloc::device);
+        auto send = dal::array<float_t>::empty(queue, row_count, sycl::usm::alloc::device);
+        dal::detail::memcpy(queue,
+                            send.get_mutable_data(),
+                            pulled.get_data(),
+                            sizeof(float_t) * row_count);
+        auto gathered =
+            dal::array<float_t>::empty(queue, total_row_count, sycl::usm::alloc::device);
+        comm.allgatherv(send, gathered, recv_counts.get_data(), displs.get_data()).wait();
+        return dal::homogen_table::wrap(gathered, total_row_count, 1);
     }
-
-    template <typename Descriptor, typename... Args>
-    auto infer_in_parallel(const Descriptor& desc, Args&&... args) {
-        auto comm = derived().get_comm();
-        const auto input_per_rank =
-            this->split_infer_input(comm.get_rank_count(), std::forward<Args>(args)...);
-        ONEDAL_ASSERT(input_per_rank.size() ==
-                      dal::detail::integral_cast<std::size_t>(comm.get_rank_count()));
-
-        const auto local_result = dal::preview::infer(comm, desc, input_per_rank[comm.get_rank()]);
-        return local_result;
-    }
-
-    template <typename Descriptor, typename... Args>
-    auto infer_in_parallel_and_merge(const Descriptor& desc, Args&&... args) {
-        const auto results = this->infer_in_parallel( //
-            desc,
-            std::forward<Args>(args)...);
-        return this->merge_infer_result(results);
-    }
-};
-
 #endif
+};
 
 } // namespace oneapi::dal::test::engine
