@@ -390,7 +390,7 @@ def _algorithms_failure_test_impl(ctx):
 def _make_algorithms_failure_test(algorithms):
     return analysistest.make(
         _algorithms_failure_test_impl,
-        attrs = {"expected": attr.string()},
+        attrs = {"expected": attr.string(mandatory = True)},
         expect_failure = True,
         config_settings = {_ALGORITHMS: algorithms},
     )
