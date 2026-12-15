@@ -511,7 +511,8 @@ bazel build //:release --//dev/bazel/config:algorithms=pca,kmeans
   links `qr` (through `svd`) and `engines` (a direct dep), and not
   `normalization/minmax` or `pca/metrics`, which Make's table lists.
 - Empty (the default) links every algorithm.
-- An unknown name fails analysis and lists the valid names.
+- An unknown name fails analysis and lists the valid names. Names are
+  case-sensitive, as Make's directory names are: `KMeans` is unknown.
 - The analysis tests `algorithms_*` in `dev/bazel/tests` check the linked set.
 
 ### Release validation and platform helpers

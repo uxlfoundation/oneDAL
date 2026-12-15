@@ -382,16 +382,22 @@ algorithms_all_test = _make_algorithms_test([])
 algorithms_pca_test = _make_algorithms_test(["pca"])
 algorithms_gbt_test = _make_algorithms_test(["dtrees/gbt"])
 
-def _algorithms_unknown_test_impl(ctx):
+def _algorithms_failure_test_impl(ctx):
     env = analysistest.begin(ctx)
-    asserts.expect_failure(env, "unknown DAAL algorithm 'kmeanz'")
+    asserts.expect_failure(env, ctx.attr.expected)
     return analysistest.end(env)
 
-algorithms_unknown_test = analysistest.make(
-    _algorithms_unknown_test_impl,
-    expect_failure = True,
-    config_settings = {_ALGORITHMS: ["pca", "kmeanz"]},
-)
+def _make_algorithms_failure_test(algorithms):
+    return analysistest.make(
+        _algorithms_failure_test_impl,
+        attrs = {"expected": attr.string()},
+        expect_failure = True,
+        config_settings = {_ALGORITHMS: algorithms},
+    )
+
+# Names match case-sensitively, as Make's directory names do: a wrong-case name is unknown.
+algorithms_unknown_test = _make_algorithms_failure_test(["pca", "kmeanz"])
+algorithms_wrong_case_test = _make_algorithms_failure_test(["pca", "KmEanS"])
 
 # --- CPU variant ISA flags, against Make's tables ---
 

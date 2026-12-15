@@ -4,6 +4,7 @@ load(
     "algorithms_gbt_test",
     "algorithms_pca_test",
     "algorithms_unknown_test",
+    "algorithms_wrong_case_test",
     "backend_aarch64_test",
     "backend_explicit_ref_test",
     "backend_probe",
@@ -93,6 +94,13 @@ algorithms_gbt_test(
 algorithms_unknown_test(
     name = "algorithms_unknown_test",
     target_under_test = "@onedal//cpp/daal:all_algorithms",
+    expected = "unknown DAAL algorithm 'kmeanz'",
+)
+
+algorithms_wrong_case_test(
+    name = "algorithms_wrong_case_test",
+    target_under_test = "@onedal//cpp/daal:all_algorithms",
+    expected = "unknown DAAL algorithm 'KmEanS'",
 )
 
 # --build_parameters_lib: auto and yes stage the parameter libraries, no folds them in.
