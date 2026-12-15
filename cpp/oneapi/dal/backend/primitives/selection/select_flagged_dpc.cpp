@@ -54,22 +54,17 @@ sycl::event select_flagged_base<Data, Flag>::scan(sycl::queue& queue,
             const integer_t ind_end =
                 sycl::min(static_cast<integer_t>((group_id + 1) * elems_for_group), elem_count);
 
-            // Trip count depends only on group-uniform values.
-            const integer_t n_group_elems = ind_end > ind_start ? ind_end - ind_start : 0;
-
+            // Each work-item sums its own elements: the bound is the loop condition, and the
+            // group collective runs once, after the loop.
             integer_t sum = 0;
-
-            for (integer_t k = 0; k < n_group_elems; k += group_size) {
-                const integer_t i = ind_start + k + local_id;
-                integer_t value = 0;
-                if (i < ind_end) {
-                    value = static_cast<integer_t>(mask_accessor[i]);
-                }
-                sum += sycl::reduce_over_group(item.get_group(), value, plus<integer_t>());
+            for (integer_t i = ind_start + local_id; i < ind_end; i += group_size) {
+                sum += static_cast<integer_t>(mask_accessor[i]);
             }
+            const integer_t group_sum =
+                sycl::reduce_over_group(item.get_group(), sum, plus<integer_t>());
 
             if (local_id == 0) {
-                part_sum_ptr[group_id] = sum;
+                part_sum_ptr[group_id] = group_sum;
             }
         });
     });
