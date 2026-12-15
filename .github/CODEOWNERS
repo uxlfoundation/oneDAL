@@ -25,6 +25,7 @@ cmake/         @Alexandr-Solovev
 deploy/        @homksei @ethanglaser
 dev/           @homksei @ethanglaser
 dev/bazel/     @Alexandr-Solovev
+dev/agent_evals/ @napetrov @homksei @ethanglaser
 MODULE.bazel*  @Alexandr-Solovev @napetrov @homksei @ethanglaser @icfaust
 
 # C++ code
