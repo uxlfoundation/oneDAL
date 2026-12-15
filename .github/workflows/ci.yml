@@ -322,10 +322,16 @@ jobs:
         with:
           path: ${{ steps.bazel-disk.outputs.dir }}/bazel-repo
           key: bazel-repo-linux-nocompiler-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'dev/bazel/deps/*.bzl') }}
-      - name: Bazel tests
-        run: bazel test --cpu=avx2 //cpp/oneapi/dal/algo/pca:tests
-      - name: Bazel example
-        run: bazel test --cpu=avx2 //examples/oneapi/cpp:pca
+      # One subset per step, in sequence: each links only its algorithm into the DAAL core
+      # (--//dev/bazel/config:algorithms, Make's CORE.ALGORITHMS.CUSTOM) and runs its tests and example.
+      - name: Bazel algorithm subsets
+        run: |
+          bazel test --cpu=avx2 --//dev/bazel/config:algorithms=pca \
+            //cpp/oneapi/dal/algo/pca:tests //examples/oneapi/cpp:pca
+          bazel test --cpu=avx2 --//dev/bazel/config:algorithms=kmeans \
+            //cpp/oneapi/dal/algo/kmeans:tests //examples/oneapi/cpp:kmeans
+          bazel test --cpu=avx2 --//dev/bazel/config:algorithms=dtrees/forest \
+            //cpp/oneapi/dal/algo/decision_forest:tests //examples/oneapi/cpp:decision_forest
       # `shutdown` runs the disk-cache GC; when the server does not stop in time (exit 36) the
       # cache is saved without that pass, which the next run tolerates.
       - name: Trim the Bazel disk cache
