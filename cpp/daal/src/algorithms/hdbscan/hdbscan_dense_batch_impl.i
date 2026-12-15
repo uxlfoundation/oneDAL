@@ -56,6 +56,57 @@ using daal::internal::WriteOnlyRows;
 using daal::services::internal::TArray;
 using daal::services::internal::TArrayScalable;
 
+/// Recompute from coordinate differences the squared Euclidean distances that the norm expansion
+/// `|a|^2 + |b|^2 - 2ab` does not resolve: its rounding error grows with the norms, not the distance.
+///
+/// @tparam algorithmFPType Floating-point type
+/// @tparam cpu             CPU dispatch tag
+///
+/// @param[in]     data       Row-major input buffer of size `nRows x nCols`
+/// @param[in]     nRows      Number of rows
+/// @param[in]     nCols      Number of features per row
+/// @param[in,out] distMatrix Expanded squared distances, `nRows x nRows`; the recomputed entries
+///                           are written on both sides of the diagonal
+///
+/// @return Status of the scratch allocation
+template <typename algorithmFPType, CpuType cpu>
+static services::Status recomputeCancelledDistances(const algorithmFPType * data, size_t nRows, size_t nCols, algorithmFPType * distMatrix)
+{
+    // A squared distance above this share of the two squared norms loses at most log2(16) = 4
+    // bits to the cancellation, so only the smaller ones are recomputed.
+    const algorithmFPType resolvedShare = algorithmFPType(1) / algorithmFPType(16);
+
+    TArrayScalable<algorithmFPType, cpu> boundsVec(nRows);
+    algorithmFPType * bounds = boundsVec.get();
+    DAAL_CHECK_MALLOC(bounds);
+    for (size_t i = 0; i < nRows; i++) bounds[i] = resolvedShare * rowNormSquared<algorithmFPType, cpu>(data + i * nCols, nCols);
+
+    // Rows per parallel task.
+    constexpr size_t blockSize = 256;
+    const size_t nBlocks       = (nRows + blockSize - 1) / blockSize;
+
+    daal::threader_for(nBlocks, 1, [&](size_t iBlock) {
+        const size_t iBegin = iBlock * blockSize;
+        const size_t iEnd   = (iBegin + blockSize > nRows) ? nRows : iBegin + blockSize;
+        for (size_t i = iBegin; i < iEnd; i++)
+        {
+            const algorithmFPType * rowI = data + i * nCols;
+            algorithmFPType * distRow    = distMatrix + i * nRows;
+            const algorithmFPType boundI = bounds[i];
+            for (size_t j = i + 1; j < nRows; j++)
+            {
+                if (distRow[j] < boundI + bounds[j])
+                {
+                    const algorithmFPType d   = EuclideanDist<algorithmFPType>::template squaredPointDist<cpu>(rowI, data + j * nCols, nCols);
+                    distRow[j]                = d;
+                    distMatrix[j * nRows + i] = d;
+                }
+            }
+        }
+    });
+    return services::Status();
+}
+
 template <typename algorithmFPType, Method method, CpuType cpu>
 services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     const NumericTable * ntData, NumericTable * ntAssignments, NumericTable * ntNClusters, NumericTable * ntProbabilities,
@@ -123,6 +174,8 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         EuclideanDistances<algorithmFPType, cpu> dist(*ntData, *ntData, /*squared=*/true);
         DAAL_CHECK_STATUS_VAR(dist.init());
         DAAL_CHECK_STATUS_VAR(dist.computeFull(distMatrix));
+        const services::Status recomputeStatus = recomputeCancelledDistances<algorithmFPType, cpu>(data, nRows, nCols, distMatrix);
+        DAAL_CHECK_STATUS_VAR(recomputeStatus);
         DAAL_CHECK_STATUS_VAR(dist.finalize(nRows * nRows, distMatrix));
         for (size_t i = 0; i < nRows; i++) distMatrix[i * nRows + i] = algorithmFPType(0);
     }

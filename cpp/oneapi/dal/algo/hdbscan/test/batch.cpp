@@ -986,6 +986,53 @@ TEMPLATE_LIST_TEST_M(
 }
 
 TEMPLATE_LIST_TEST_M(hdbscan_batch_test,
+                     "hdbscan brute_force: blobs far from the origin give the kd_tree hierarchy",
+                     "[hdbscan][batch][single_linkage_tree]",
+                     hdbscan_bf_types) {
+    SKIP_IF(this->not_float64_friendly());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    // The squared norms exceed the squared distances inside a blob by more than 1 / epsilon, so
+    // the expansion |a|^2 + |b|^2 - 2ab alone returns rounding noise for them.
+    constexpr std::int64_t per_cluster = 60;
+    constexpr std::int64_t cluster_count = 3;
+    constexpr std::int64_t column_count = 3;
+    constexpr std::int64_t row_count = per_cluster * cluster_count;
+    const Float separation = std::is_same_v<Float, float> ? Float(1e3) : Float(1e7);
+
+    const auto data = te::make_blobs<Float>(per_cluster,
+                                            cluster_count,
+                                            column_count,
+                                            separation,
+                                            /*spread=*/Float(1.0));
+    const auto x = homogen_table::wrap(data.data(), row_count, column_count);
+
+    constexpr std::int64_t min_cluster_size = 10;
+    constexpr std::int64_t min_samples = 5;
+    const auto options = result_options::responses | result_options::single_linkage_tree;
+    const auto bf_result =
+        this->compute(this->get_descriptor(min_cluster_size, min_samples, options), x);
+    // The kd-tree subtracts the coordinates, which is exact for points this close.
+    const auto kd_result = this->compute(
+        this->template get_method_descriptor<hdbscan::method::kd_tree>(min_cluster_size,
+                                                                       min_samples)
+            .set_result_options(options),
+        x);
+
+    REQUIRE(bf_result.get_cluster_count() == cluster_count);
+    this->check_same_result(bf_result, kd_result);
+
+    const auto bf_tree = this->get_single_linkage_tree(bf_result);
+    const auto kd_tree = this->get_single_linkage_tree(kd_result);
+    const double rtol = te::get_tolerance<Float>(1e-5, 1e-13);
+    for (std::int64_t e = 0; e < row_count - 1; e++) {
+        const double expected = static_cast<double>(kd_tree[4 * e + 2]);
+        CAPTURE(e, bf_tree[4 * e + 2], expected);
+        REQUIRE(std::abs(static_cast<double>(bf_tree[4 * e + 2]) - expected) <= rtol * expected);
+    }
+}
+
+TEMPLATE_LIST_TEST_M(hdbscan_batch_test,
                      "hdbscan brute_force: single linkage tree re-cuts like dbscan_clustering",
                      "[hdbscan][batch][single_linkage_tree]",
                      hdbscan_bf_types) {
