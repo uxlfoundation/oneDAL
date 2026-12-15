@@ -17,7 +17,7 @@
 # Eval image: CPU-only, no agent CLI. Tasks are never COPYed: the agent must not read them.
 # Runs are offline: Bazel repos come from the shared cache, filled once online (README, Eval image).
 
-FROM ubuntu:24.04@sha256:561618e2c15bf2397621dd04f96926663a3b5616c189cf7e38db7e82f5c538ea
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 # GCC 13 validated every CPU-only task build; zstd and unzip unpack the conda MKL/TBB packages.
 # Some task bases link -lOpenCL into *_host tests, hence ocl-icd-opencl-dev.
