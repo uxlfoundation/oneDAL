@@ -1020,7 +1020,7 @@ pkg-config, and Bazel metadata for the folded layout.
 | `PLAT=winarm`                  | `--platforms=@config//:windows_arm64`                        | Windows ARM64 with `clang-cl` (ref backend only); off an ARM64 host also `CC="clang-cl --target=aarch64-pc-windows-msvc"` |
 | `COMPILER=clang` (Windows)     | `ONEDAL_WIN_COMPILER=clang bazel build ...`                   | `clang-cl` + `lld-link` + `llvm-lib`; implied when targeting Windows ARM64, untested on x86_64 (Make has no `COMPILER.win.clang` for it either) |
 | `RNG_BACKEND=openrng`          | `--rng_backend=openrng --backend_config=ref`                  | Use OpenRNG instead of the ref RNG (ref backend only; needs `OPENRNGROOT`) |
-| `CORE.ALGORITHMS.CUSTOM=pca kmeans` | `--//dev/bazel/config:algorithms=pca,kmeans`             | Link only these DAAL algorithms; see [Build a subset of the DAAL algorithms](#build-a-subset-of-the-daal-algorithms) |
+| `CORE.ALGORITHMS.CUSTOM="pca kmeans"` | `--//dev/bazel/config:algorithms=pca,kmeans`             | Link only these DAAL algorithms; see [Build a subset of the DAAL algorithms](#build-a-subset-of-the-daal-algorithms) |
 
 With `--code_coverage=true`, Bazel keeps instrumentation on oneDAL-owned
 actions instead of forwarding global `--copt`/`--linkopt` values into external
