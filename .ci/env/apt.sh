@@ -194,11 +194,6 @@ function install_abigail {
     apt_install abigail-tools
 }
 
-# llvm-cxxfilt for .ci/scripts/isa_check.py; binutils c++filt fails on icx lambda names.
-function install_isa-check {
-    apt_install llvm
-}
-
 if [ "${component}" == "dpcpp" ]; then
     add_repo
     install_dpcpp
@@ -242,14 +237,11 @@ elif [ "${component}" == "miniforge" ] ; then
 elif [ "${component}" == "abigail" ] ; then
     update
     install_abigail
-elif [ "${component}" == "isa-check" ] ; then
-    update
-    install_isa-check
 elif [ "${component}" == "opencl" ]; then
     update
     install_opencl_apt
 else
     echo "Usage:"
-    echo "   $0 [dpcpp|tbb|mkl|dpl|gnu-cross-compilers|clang-format|dev-base|qemu-apt|qemu-deb|llvm-version|build-sysroot|check-sysroot|miniforge|abigail|isa-check|opencl]"
+    echo "   $0 [dpcpp|tbb|mkl|dpl|gnu-cross-compilers|clang-format|dev-base|qemu-apt|qemu-deb|llvm-version|build-sysroot|check-sysroot|miniforge|abigail|opencl]"
     exit 1
 fi

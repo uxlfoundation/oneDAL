@@ -212,8 +212,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install llvm-cxxfilt
-        run: .ci/env/apt.sh isa-check
+      # llvm-cxxfilt comes from llvm-18, a Recommends of clang-18; binutils c++filt fails on icx lambda names.
+      - name: Install LLVM
+        run: .ci/env/apt.sh llvm-version 18
       - name: Restore XED
         id: xed-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
