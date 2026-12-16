@@ -18,7 +18,8 @@
 ; expression searched in the demangled name; give each entry the reason it is safe.
 
 ; C-linkage code without a oneDAL prefix is statically linked MKL, which dispatches itself.
-^(?!_{1,2}(?:onedal|daal)_)[A-Za-z_][\w.$]*$
+; _Z plus an uppercase letter or digit is a C++ name c++filt could not demangle, so it is checked.
+^(?!_Z[A-Z0-9]|_{1,2}(?:onedal|daal)_)[A-Za-z_][\w.$]*$
 
 ; CPU detection runs XGETBV only after CPUID reports OSXSAVE.
 ^__daal_internal_serv_cpu_feature_detect\(\)$

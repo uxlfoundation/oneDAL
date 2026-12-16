@@ -43,17 +43,17 @@ Hidden symbols made local are the local symbols after the empty-named ``STT_FILE
 entry that the linker emits; the check fails if the library has no such entry.
 
 Functions whose demangled name matches a regular expression in the ignore file
-(default ``.github/.isaignore``) are not checked. A name the demangler leaves
+(default ``.github/.isaignore``) are not checked. A name ``c++filt`` leaves
 unchanged is a C name. Requires XED built with ``--shared`` (``bin/xed``,
-``lib/libxed.so``, see ``.ci/env/xed.sh``), ``readelf``, and ``llvm-cxxfilt`` or
-``llvm-nm`` (shipped with icpx in ``bin/compiler``).
+``lib/libxed.so``, see ``.ci/env/xed.sh``), ``readelf`` and ``c++filt``. Binutils
+``c++filt`` leaves some icx lambda names mangled, so put ``llvm-cxxfilt`` first in
+``PATH`` under that name.
 """
 
 import argparse
 import ctypes
 import os
 import re
-import shutil
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -201,42 +201,7 @@ def run(cmd, stdin=None):
         sys.exit(f"isa_check: {' '.join(map(str, cmd))} failed: {e}")
 
 
-def find_demangler():
-    """Return llvm-cxxfilt, else the llvm-nm next to icpx; binutils c++filt fails on icx lambdas."""
-    found = shutil.which("llvm-cxxfilt")
-    if found:
-        return found
-    versioned = sorted(
-        (int(p.name.rsplit("-", 1)[1]), str(p))
-        for d in os.environ.get("PATH", "").split(os.pathsep)
-        if d and Path(d).is_dir()
-        for p in Path(d).glob("llvm-cxxfilt-*")
-        if p.name.rsplit("-", 1)[1].isdigit()
-    )
-    if versioned:
-        return versioned[-1][1]
-    for compiler in ("icpx", "icx"):
-        found = shutil.which(compiler)
-        if found and (Path(found).parent / "compiler" / "llvm-nm").is_file():
-            return str(Path(found).parent / "compiler" / "llvm-nm")
-    return shutil.which("llvm-nm") or sys.exit(
-        "isa_check: no llvm-cxxfilt or llvm-nm found; pass --demangler"
-    )
-
-
-def demangle(names, lib, demangler):
-    """Return {mangled: demangled} for names."""
-    if "nm" not in Path(demangler).name:
-        out = run([demangler], "\n".join(names) + "\n").splitlines()
-        return dict(zip(names, out))
-    mangled = run([demangler, "--defined-only", "-j", str(lib)]).splitlines()
-    plain = run([demangler, "--defined-only", "-j", "-C", str(lib)]).splitlines()
-    if len(mangled) != len(plain):
-        sys.exit(f"isa_check: {demangler} listed {lib} differently with and without -C")
-    return dict(zip(mangled, plain))
-
-
-def load_functions(lib, tiers, demangler):
+def load_functions(lib, tiers):
     """Return the library's functions from .symtab, sorted by start address."""
     out = run(["readelf", "-sW", "--syms", str(lib)])
     symtab = out.split("Symbol table '.symtab'", 1)
@@ -262,7 +227,7 @@ def load_functions(lib, tiers, demangler):
         )
 
     names = sorted({e[4] for e in entries})
-    demangled = demangle(names, lib, demangler)
+    demangled = dict(zip(names, run(["c++filt"], "\n".join(names) + "\n").splitlines()))
     tier_by_value = {t.cpu_type: t for t in tiers}
     tier_by_name = {t.name: t for t in tiers}
 
@@ -396,7 +361,7 @@ def required_tiers(functions, callers, base):
 
 def check_library(lib, args, tiers, valid, ignore, ignore_hits):
     base = tiers[0]
-    functions = load_functions(lib, tiers, args.demangler)
+    functions = load_functions(lib, tiers)
     isa_first, callers, errors = decode(args.xed_root / "bin" / "xed", lib, functions, args.jobs)
     required = required_tiers(functions, callers, base)
 
@@ -432,22 +397,10 @@ def check_library(lib, args, tiers, valid, ignore, ignore_hits):
     return violations
 
 
-def find_libraries(paths):
-    libs = []
-    for path in paths:
-        if path.is_dir():
-            libs += sorted(
-                p for p in path.iterdir() if ".so" in p.name and p.is_file() and not p.is_symlink()
-            )
-        else:
-            libs.append(path)
-    return libs
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "libraries", nargs="+", type=Path, help="shared libraries, or directories of them"
+        "release_dir", type=Path, help="library directory; its lib*.so files are checked, as in abi_check.sh"
     )
     parser.add_argument(
         "--xed-root",
@@ -460,11 +413,12 @@ def main(argv=None):
     )
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
-    parser.add_argument("--demangler", help="llvm-cxxfilt or llvm-nm (default: search PATH, then next to icpx)")
     args = parser.parse_args(argv)
-    args.demangler = args.demangler or find_demangler()
     if args.xed_root is None:
         parser.error("--xed-root or XED_ROOT is required")
+    libraries = sorted(args.release_dir.glob("lib*.so"))
+    if not libraries:
+        sys.exit(f"isa_check: no shared objects found in {args.release_dir}")
 
     tiers = load_tiers(args.repo_root)
     valid = load_valid_isa_sets(args.xed_root, tiers)
@@ -479,7 +433,7 @@ def main(argv=None):
 
     violations = sum(
         check_library(lib, args, tiers, valid, ignore, ignore_hits)
-        for lib in find_libraries(args.libraries)
+        for lib in libraries
     )
     for src, hits in ignore_hits.items():
         if hits == 0:
