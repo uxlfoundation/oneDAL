@@ -212,7 +212,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # llvm-cxxfilt comes from llvm-18, a Recommends of clang-18; apt.sh makes it the default clang.
+      # isa_check.sh uses the llvm-cxxfilt next to clang; it comes from llvm-18, a Recommends of clang-18.
       - name: Install LLVM
         run: .ci/env/apt.sh llvm-version 18
       - name: Restore XED
@@ -245,12 +245,10 @@ jobs:
           path: ./__release_lnx_main
           key: __release_lnx-${{ github.sha }}
           fail-on-cache-miss: true
-      # llvm-cxxfilt runs as c++filt only for the check: binutils c++filt leaves icx lambda names mangled.
       - name: Check ISA conformance
-        run: |
-          mkdir -p "${RUNNER_TEMP}/cxxfilt"
-          ln -sf "$(clang -print-prog-name=llvm-cxxfilt)" "${RUNNER_TEMP}/cxxfilt/c++filt"
-          PATH="${RUNNER_TEMP}/cxxfilt:${PATH}" python3 .ci/scripts/isa_check.py --xed-root __work/xed "${RELEASE_DIR}/daal/latest/lib/intel64/"
+        env:
+          XED_ROOT: __work/xed
+        run: .ci/scripts/isa_check.sh "${RELEASE_DIR}/daal/latest/lib/intel64/"
 
   # The only job that builds oneDAL against conda-forge MKL and TBB rather than
   # the apt oneAPI packages, so it guards the dependency layout that the

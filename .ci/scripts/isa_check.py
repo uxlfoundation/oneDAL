@@ -45,9 +45,9 @@ entry that the linker emits; the check fails if the library has no such entry.
 Functions whose demangled name matches a regular expression in the ignore file
 (default ``.github/.isaignore``) are not checked. A name ``c++filt`` leaves
 unchanged is a C name. Requires XED built with ``--shared`` (``bin/xed``,
-``lib/libxed.so``, see ``.ci/env/xed.sh``), ``readelf`` and ``c++filt``. Binutils
-``c++filt`` leaves some icx lambda names mangled, so put ``llvm-cxxfilt`` first in
-``PATH`` under that name.
+``lib/libxed.so``, see ``.ci/env/xed.sh``), ``readelf`` and ``c++filt``. Run it
+through ``isa_check.sh``, which finds the libraries and puts ``llvm-cxxfilt`` in
+``PATH`` as ``c++filt``.
 """
 
 import argparse
@@ -60,7 +60,6 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 UARCH_MK = "dev/make/function_definitions/32e.mk"
 COMPILER_MK = "dev/make/compiler_definitions/dpcpp.mk"
 CPU_TYPE_H = "cpp/daal/src/services/cpu_type.h"
@@ -103,30 +102,30 @@ class Function:
     tag: Tier = None
 
 
-def read(repo_root, rel):
-    path = repo_root / rel
+def read(rel):
+    path = Path(rel)
     try:
         return path.read_text()
     except OSError as e:
         sys.exit(f"isa_check: cannot read {path}: {e}")
 
 
-def load_tiers(repo_root):
+def load_tiers():
     """Return the x86-64 tiers, lowest first, from the Make build definitions."""
     uarch = dict(
         (cpu, prefix)
         for prefix, cpu in re.findall(
-            r"\$\$\((\w+)_OPT\)\s+-DDAAL_CPU=(\w+)", read(repo_root, UARCH_MK)
+            r"\$\$\((\w+)_OPT\)\s+-DDAAL_CPU=(\w+)", read(UARCH_MK)
         )
     )
     march = dict(
         re.findall(
             r"^(\w+)_OPT\.dpcpp\s*=\s*-march=(\S+)",
-            read(repo_root, COMPILER_MK),
+            read(COMPILER_MK),
             re.MULTILINE,
         )
     )
-    cpu_type_h = read(repo_root, CPU_TYPE_H)
+    cpu_type_h = read(CPU_TYPE_H)
     x86 = re.search(r"#if defined\(TARGET_X86_64\)(.*?)#elif", cpu_type_h, re.DOTALL)
     if not x86:
         sys.exit(f"isa_check: no TARGET_X86_64 block in {CPU_TYPE_H}")
@@ -152,6 +151,8 @@ def load_tiers(repo_root):
     return sorted(tiers, key=lambda t: t.cpu_type)
 
 
+# No XED tool prints a chip's ISA sets, and `xed -chip-check` loses sync on the first
+# instruction the chip lacks, so ask libxed's public C API directly.
 def load_valid_isa_sets(xed_root, tiers):
     """Return {tier name: set of XED ISA set names valid for the tier's chip}."""
     lib_path = xed_root / "lib" / "libxed.so"
@@ -400,7 +401,7 @@ def check_library(lib, args, tiers, valid, ignore, ignore_hits):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "release_dir", type=Path, help="library directory; its lib*.so files are checked, as in abi_check.sh"
+        "libraries", nargs="+", type=Path, help="shared libraries to check"
     )
     parser.add_argument(
         "--xed-root",
@@ -409,18 +410,14 @@ def main(argv=None):
         help="XED kit built with --shared (default: $XED_ROOT)",
     )
     parser.add_argument(
-        "--ignore", type=Path, default=REPO_ROOT / DEFAULT_IGNORE, help="ignore file"
+        "--ignore", type=Path, default=Path(DEFAULT_IGNORE), help="ignore file"
     )
-    parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     args = parser.parse_args(argv)
     if args.xed_root is None:
         parser.error("--xed-root or XED_ROOT is required")
-    libraries = sorted(args.release_dir.glob("lib*.so"))
-    if not libraries:
-        sys.exit(f"isa_check: no shared objects found in {args.release_dir}")
 
-    tiers = load_tiers(args.repo_root)
+    tiers = load_tiers()
     valid = load_valid_isa_sets(args.xed_root, tiers)
     ignore = load_ignore(args.ignore)
     ignore_hits = {src: 0 for _, src in ignore}
@@ -433,7 +430,7 @@ def main(argv=None):
 
     violations = sum(
         check_library(lib, args, tiers, valid, ignore, ignore_hits)
-        for lib in libraries
+        for lib in args.libraries
     )
     for src, hits in ignore_hits.items():
         if hits == 0:
