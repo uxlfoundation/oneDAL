@@ -66,6 +66,11 @@ static std::int64_t find_row(const rows_t& rows, const std::string& name, std::i
     return -1;
 }
 
+/// The start of a report row: the binary may itself run at level 3, which prints no times.
+static std::string row_start(const std::string& name) {
+    return "|-- " + name + (prof::is_time_report_enabled() ? " time: " : " ");
+}
+
 /// With one thread the threading layer runs its loops inline and no task is parallel.
 static bool single_threaded() {
     return daal::threader_get_threads_number() < 2;
@@ -100,9 +105,20 @@ TEST("profiler merges repeated siblings and splits self time from child time") {
     REQUIRE(rows[inner].time_ns >= 300'000);
     REQUIRE(rows[inner].max_ns >= 100'000);
     REQUIRE(rows[inner].max_ns <= rows[inner].time_ns);
+    REQUIRE(rows[inner].min_ns >= 100'000);
+    REQUIRE(rows[inner].min_ns <= rows[inner].max_ns);
+    REQUIRE(rows[inner].all_threads_ns == rows[inner].time_ns);
     REQUIRE(rows[outer].time_ns >= rows[inner].time_ns + 300'000);
     REQUIRE(rows[outer].self_ns + rows[inner].time_ns == rows[outer].time_ns);
     REQUIRE(rows[inner].self_ns == rows[inner].time_ns);
+    // A row with several runs prints its fastest and slowest one; a single run has neither.
+    std::ostringstream out;
+    prof::profiler_print_report(out);
+    const std::string text = out.str();
+    if (prof::is_time_report_enabled()) {
+        REQUIRE(text.find("3 times in a sequential region, per run min ") != std::string::npos);
+    }
+    REQUIRE(text.find("1 times in a sequential region\n") != std::string::npos);
 }
 
 TEST("profiler attaches the tasks of a parallel loop to the task that started it") {
@@ -275,7 +291,7 @@ TEST("profiler report can be requested through the C entry point and cleared") {
     file.close();
     std::remove(path.c_str());
     REQUIRE(text.find("Algorithm tree analyzer") != std::string::npos);
-    REQUIRE(text.find("|-- requested time: ") != std::string::npos);
+    REQUIRE(text.find(row_start("requested")) != std::string::npos);
     REQUIRE(text.find("1 times in a sequential region") != std::string::npos);
     REQUIRE(prof::profiler_report().empty());
 }
@@ -334,10 +350,19 @@ TEST("profiler prints parallel rows with their thread count") {
     std::ostringstream out;
     prof::profiler_print_report(out);
     const std::string text = out.str();
-    REQUIRE(text.find("|-- outer time: ") != std::string::npos);
-    REQUIRE(text.find("|  |-- body time: ") != std::string::npos);
+    REQUIRE(text.find(row_start("outer")) != std::string::npos);
+    REQUIRE(text.find("|  " + row_start("body")) != std::string::npos);
     REQUIRE(text.find("16 times in a parallel region on ") != std::string::npos);
-    REQUIRE(text.find("DAAL KERNEL_PROFILER: kernels total time ") != std::string::npos);
+    if (prof::is_time_report_enabled()) {
+        REQUIRE(text.find(" over all threads\n") != std::string::npos);
+        REQUIRE(text.find("DAAL KERNEL_PROFILER: kernels total time ") != std::string::npos);
+    }
+    // A parallel row is its busiest thread; the sum over the threads is all 16 bodies.
+    const rows_t rows = prof::profiler_report();
+    const auto body = find_row(rows, "body", find_row(rows, "outer", -1));
+    REQUIRE(body >= 0);
+    REQUIRE(rows[body].all_threads_ns >= rows[body].time_ns);
+    REQUIRE(rows[body].all_threads_ns >= 16 * 20'000);
 }
 
 #ifdef ONEDAL_DATA_PARALLEL
@@ -384,7 +409,7 @@ TEST("profiler labels a task timed on a SYCL queue apart from host tasks") {
     std::ostringstream out;
     prof::profiler_print_report(out);
     const std::string text = out.str();
-    REQUIRE(text.find("host_task time: ") != std::string::npos);
+    REQUIRE(text.find(row_start("host_task")) != std::string::npos);
     REQUIRE(text.find("1 times in a sequential region") != std::string::npos);
     REQUIRE(text.find("1 times on a SYCL queue") != std::string::npos);
 }
@@ -745,20 +770,39 @@ TEST("profiler output does not grow with the number of runs") {
         return text;
     };
 
-    const std::string logger = child_stderr(1);
-    REQUIRE(count(logger, "Profiler task_name: child_top") == 1);
-    REQUIRE(count(logger, "Profiler task_name: child_nested") == 1);
+    // Level 1 writes call sites and task times as they run, and no report.
+    const std::string debug = child_stderr(1);
+    REQUIRE(count(debug, "Profiler task_name: child_top") == 1);
+    REQUIRE(count(debug, "Profiler task_name: child_nested") == 1);
+    REQUIRE(count(debug, "\nchild_top ") >= 1);
+    REQUIRE(count(debug, "\nchild_top ") <= 16);
+    REQUIRE(count(debug, "\nchild_nested ") == 1);
+    REQUIRE(count(debug, "Algorithm tree analyzer") == 0);
 
-    const std::string tracer = child_stderr(2);
-    REQUIRE(count(tracer, "\nchild_top ") >= 1);
-    REQUIRE(count(tracer, "\nchild_top ") <= 16);
-    REQUIRE(count(tracer, "\nchild_nested ") == 1);
-    REQUIRE(count(tracer, "copy host to device") == 1);
+    // Level 2 reports times only, level 3 memory and copies only, level 4 both.
+    const std::string time_only = child_stderr(2);
+    REQUIRE(count(time_only, "Profiler task_name:") == 0);
+    REQUIRE(count(time_only, "|-- child_top time: ") == 1);
+    REQUIRE(count(time_only, "DAAL KERNEL_PROFILER: kernels total time ") == 1);
+    REQUIRE(count(time_only, "DAAL KERNEL_PROFILER: memory peak ") == 0);
+    REQUIRE(count(time_only, "DAAL KERNEL_PROFILER: copies ") == 0);
 
-    const std::string debug = child_stderr(5);
-    REQUIRE(count(debug, "Profiler task_name: child_nested") == 16);
-    REQUIRE(count(debug, "\nchild_nested ") == 16);
-    REQUIRE(count(debug, "copy host to device") == 16);
+    const std::string memory_only = child_stderr(3);
+    REQUIRE(count(memory_only, "|-- child_top 1640 times ") == 1);
+    REQUIRE(count(memory_only, " time: ") == 0);
+    REQUIRE(count(memory_only, "DAAL KERNEL_PROFILER: kernels total time ") == 0);
+    REQUIRE(count(memory_only, "DAAL KERNEL_PROFILER: memory peak ") == 1);
+    REQUIRE(count(memory_only, "copies host to device 62.50KB in 1000 copies") == 1);
+
+    const std::string both = child_stderr(4);
+    REQUIRE(count(both, "|-- child_top time: ") == 1);
+    REQUIRE(count(both, "DAAL KERNEL_PROFILER: memory peak ") == 1);
+    REQUIRE(count(both, "copy host to device") == 0);
+
+    const std::string all = child_stderr(5);
+    REQUIRE(count(all, "Profiler task_name: child_nested") == 16);
+    REQUIRE(count(all, "\nchild_nested ") == 16);
+    REQUIRE(count(all, "copy host to device") == 16);
 
     // Every level has to fit a pipe nobody reads, 64 KB on Linux, with room to spare.
     for (int level : { 1, 2, 3, 4, 5 }) {

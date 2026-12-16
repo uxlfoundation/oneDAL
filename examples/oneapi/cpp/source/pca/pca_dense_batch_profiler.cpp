@@ -14,7 +14,7 @@
 * limitations under the License.
 *******************************************************************************/
 
-// PCA under the kernel profiler: with ONEDAL_VERBOSE=3 set in the environment, the per-stage time
+// PCA under the kernel profiler: with ONEDAL_VERBOSE=4 set in the environment, the per-stage time
 // and memory report is printed at exit. `--help` lists the options.
 
 #include <chrono>
@@ -54,7 +54,7 @@ void run(const dal::table &x_train, std::int64_t component_count, std::int64_t r
 int main(int argc, char const *argv[]) {
     if (has_flag(argc, argv, "--help")) {
         std::cout
-            << "Usage: ONEDAL_VERBOSE=3 pca_dense_batch_profiler [options]\n"
+            << "Usage: ONEDAL_VERBOSE=4 pca_dense_batch_profiler [options]\n"
                "  --data FILE       CSV input (default: data/pca_normalized.csv)\n"
                "  --method cov|svd  training method (default: cov)\n"
                "  --components N    number of components (default: 5)\n"

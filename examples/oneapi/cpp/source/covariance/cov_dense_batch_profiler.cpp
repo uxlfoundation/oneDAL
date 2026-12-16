@@ -14,7 +14,7 @@
 * limitations under the License.
 *******************************************************************************/
 
-// Covariance under the kernel profiler: with ONEDAL_VERBOSE=3 set in the environment, the per-stage
+// Covariance under the kernel profiler: with ONEDAL_VERBOSE=4 set in the environment, the per-stage
 // time and memory report is printed at exit. `--help` lists the options.
 
 #include <chrono>
@@ -30,7 +30,7 @@ namespace dal = oneapi::dal;
 int main(int argc, char const *argv[]) {
     if (has_flag(argc, argv, "--help")) {
         std::cout
-            << "Usage: ONEDAL_VERBOSE=3 cov_dense_batch_profiler [options]\n"
+            << "Usage: ONEDAL_VERBOSE=4 cov_dense_batch_profiler [options]\n"
                "  --data FILE                 CSV input (default: data/covcormoments_dense.csv)\n"
                "  --result cov|cor|means|all  what to compute (default: all)\n"
                "  --repeat N                  compute calls, merged into one report row "

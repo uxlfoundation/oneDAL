@@ -96,6 +96,7 @@ struct node
     std::atomic<std::uint64_t> count    = { 0 };
     std::atomic<std::uint64_t> total_ns = { 0 };
     std::atomic<std::uint64_t> max_ns   = { 0 };
+    std::atomic<std::uint64_t> min_ns   = { ~std::uint64_t(0) };
     std::atomic<bool> threading         = { false }; // ran as the body of a parallel region
     std::atomic<bool> on_queue          = { false }; // timed on a SYCL queue
     bool traced                         = false;     // the tracer writes no more runs of this path
@@ -582,6 +583,7 @@ void close_task(thread_state & ts, const frame & f, std::uint64_t end)
     owner_add(n->count, 1);
     owner_add(n->total_ns, spent);
     if (spent > n->max_ns.load(std::memory_order_relaxed)) n->max_ns.store(spent, std::memory_order_relaxed);
+    if (spent < n->min_ns.load(std::memory_order_relaxed)) n->min_ns.store(spent, std::memory_order_relaxed);
     if (ts.charged == n) publish_charges(ts);
     if (!f.parallel) close_peak_window(ts, f, n);
     if (is_tracer_enabled() && !n->traced) trace_task(ts, n, spent);
@@ -692,13 +694,15 @@ struct merged
     std::string name;
     std::vector<std::unique_ptr<merged> > children;
     std::vector<std::pair<const thread_state *, std::uint64_t> > time_by_thread;
-    std::uint64_t seq     = ~std::uint64_t(0);
-    std::uint64_t count   = 0;
-    std::uint64_t max_ns  = 0;
-    std::uint64_t time_ns = 0;
-    std::uint64_t self_ns = 0;
-    bool parallel         = false;
-    bool on_queue         = false;
+    std::uint64_t seq            = ~std::uint64_t(0);
+    std::uint64_t count          = 0;
+    std::uint64_t max_ns         = 0;
+    std::uint64_t min_ns         = ~std::uint64_t(0);
+    std::uint64_t time_ns        = 0;
+    std::uint64_t self_ns        = 0;
+    std::uint64_t all_threads_ns = 0;
+    bool parallel                = false;
+    bool on_queue                = false;
     // Of the task alone until finish() adds the children in, except the peak.
     std::uint64_t alloc_bytes[memory_kinds]      = {};
     std::uint64_t alloc_count[memory_kinds]      = {};
@@ -753,8 +757,13 @@ void add_time(merged & m, const thread_state * ts, std::uint64_t time_ns)
 void finish(merged & m, bool parent_parallel, std::uint64_t limit)
 {
     m.parallel |= parent_parallel;
-    m.time_ns = 0;
-    for (const auto & entry : m.time_by_thread) m.time_ns = m.parallel ? std::max(m.time_ns, entry.second) : m.time_ns + entry.second;
+    m.time_ns        = 0;
+    m.all_threads_ns = 0;
+    for (const auto & entry : m.time_by_thread)
+    {
+        m.time_ns = m.parallel ? std::max(m.time_ns, entry.second) : m.time_ns + entry.second;
+        m.all_threads_ns += entry.second;
+    }
     m.time_ns = std::min(m.time_ns, limit);
     std::sort(m.children.begin(), m.children.end(), [](const auto & a, const auto & b) { return a->seq < b->seq; });
     std::uint64_t child_time = 0;
@@ -791,6 +800,7 @@ std::unique_ptr<merged> build_tree()
             merged * m = resolve(*root, memo, n.get());
             m->count += n->count.load(std::memory_order_relaxed);
             m->max_ns = std::max(m->max_ns, n->max_ns.load(std::memory_order_relaxed));
+            m->min_ns = std::min(m->min_ns, n->min_ns.load(std::memory_order_relaxed));
             m->seq    = std::min(m->seq, n->seq);
             m->parallel |= n->threading.load(std::memory_order_relaxed);
             m->on_queue |= n->on_queue.load(std::memory_order_relaxed);
@@ -839,6 +849,8 @@ void flatten(const merged & m, std::int64_t parent, std::int64_t depth, std::vec
                          static_cast<std::uint64_t>(child->time_by_thread.size()) });
         profiler_report_row & row = rows.back();
         row.on_queue              = child->on_queue;
+        row.min_ns                = child->count ? child->min_ns : 0;
+        row.all_threads_ns        = child->all_threads_ns;
         for (int k = 0; k < memory_kinds; ++k)
         {
             row.alloc_bytes[k] = child->alloc_bytes[k];
@@ -944,14 +956,27 @@ std::string shorten_type_name(const char * type, std::size_t length)
 void print_row(std::ostream & out, const profiler_report_row & row, std::uint64_t total)
 {
     for (std::int64_t level = 0; level < row.depth; ++level) out << "|  ";
-    out << "|-- " << row.name << " time: " << format_time(row.time_ns) << ' ' << std::fixed << std::setprecision(2)
-        << (total > 0 ? 100.0 * static_cast<double>(row.time_ns) / static_cast<double>(total) : 0.0) << "% " << row.count << " times ";
+    out << "|-- " << row.name << ' ';
+    if (is_time_report_enabled())
+    {
+        out << "time: " << format_time(row.time_ns) << ' ' << std::fixed << std::setprecision(2)
+            << (total > 0 ? 100.0 * static_cast<double>(row.time_ns) / static_cast<double>(total) : 0.0) << "% ";
+    }
+    out << row.count << " times ";
     if (row.parallel)
         out << "in a parallel region on " << row.threads << " threads";
     else if (row.on_queue)
         out << "on a SYCL queue";
     else
         out << "in a sequential region";
+    if (is_time_report_enabled())
+    {
+        // One thread's time says little about a loop's work, and a sum of runs hides an uneven one.
+        if (row.parallel)
+            out << ", " << format_time(row.all_threads_ns) << " over all threads";
+        else if (row.count > 1)
+            out << ", per run min " << format_time(row.min_ns) << " max " << format_time(row.max_ns);
+    }
     static const char * const kind_names[memory_kinds] = { "host", "device" };
     for (int k = 0; k < memory_kinds; ++k)
     {
@@ -987,6 +1012,8 @@ void print_copy_totals(std::ostream & out)
             }
         }
     }
+    // A run with no copies, every host-only one, gets no line of zeros.
+    if (!(count[0] + count[1] + count[2])) return;
     out << "DAAL KERNEL_PROFILER: copies";
     for (int k = 0; k < transfer_kinds; ++k)
     {
@@ -1191,7 +1218,7 @@ DAAL_EXPORT void profiler_print_report(std::ostream & out)
     out << "Algorithm tree analyzer" << '\n';
     for (const auto & row : rows) print_row(out, row, total);
     out << "|--(end)" << '\n';
-    out << "DAAL KERNEL_PROFILER: kernels total time " << format_time(total) << '\n';
+    if (is_time_report_enabled()) out << "DAAL KERNEL_PROFILER: kernels total time " << format_time(total) << '\n';
     if (is_memory_tracking_enabled())
     {
         global_state & global = state();

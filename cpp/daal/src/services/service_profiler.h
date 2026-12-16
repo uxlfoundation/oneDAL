@@ -141,12 +141,13 @@
         return daal::internal::profiler::start_task(nullptr);                                                                                 \
     }()
 
-inline static constexpr int PROFILER_MODE_OFF       = 0;
-inline static constexpr int PROFILER_MODE_LOGGER    = 1;
-inline static constexpr int PROFILER_MODE_TRACER    = 2;
-inline static constexpr int PROFILER_MODE_ANALYZER  = 3;
-inline static constexpr int PROFILER_MODE_ALL_TOOLS = 4;
-inline static constexpr int PROFILER_MODE_DEBUG     = 5;
+// The values of ONEDAL_VERBOSE, by what the run is for.
+inline static constexpr int PROFILER_MODE_OFF         = 0;
+inline static constexpr int PROFILER_MODE_DEBUG       = 1; // call sites and task times, written as they run
+inline static constexpr int PROFILER_MODE_TIME        = 2; // task tree with times
+inline static constexpr int PROFILER_MODE_MEMORY      = 3; // task tree with allocations and copies
+inline static constexpr int PROFILER_MODE_TIME_MEMORY = 4; // task tree with both
+inline static constexpr int PROFILER_MODE_ALL         = 5; // all of the above, and service tasks
 
 namespace daal
 {
@@ -194,21 +195,23 @@ inline std::string profiler_named_args(const char * names, Args &&... values)
     return out.str();
 }
 
+/// Whether service tasks are recorded and the first runs of every site and path are written.
 inline static bool is_service_debug_enabled()
 {
-    return daal_verbose_mode() == PROFILER_MODE_DEBUG;
+    return daal_verbose_mode() == PROFILER_MODE_ALL;
 }
 
+/// Whether call sites are written as they are first reached.
 inline static bool is_logger_enabled()
 {
     const int value = daal_verbose_mode();
-    return value == PROFILER_MODE_LOGGER || value == PROFILER_MODE_ALL_TOOLS || value == PROFILER_MODE_DEBUG;
+    return value == PROFILER_MODE_DEBUG || value == PROFILER_MODE_ALL;
 }
 
+/// Whether task times are written as the tasks end.
 inline static bool is_tracer_enabled()
 {
-    const int value = daal_verbose_mode();
-    return value == PROFILER_MODE_TRACER || value == PROFILER_MODE_ALL_TOOLS || value == PROFILER_MODE_DEBUG;
+    return is_logger_enabled();
 }
 
 inline static bool is_profiler_enabled()
@@ -216,16 +219,22 @@ inline static bool is_profiler_enabled()
     return daal_verbose_mode() != PROFILER_MODE_OFF;
 }
 
+/// Whether the task tree is reported at exit.
 inline static bool is_analyzer_enabled()
 {
-    const int value = daal_verbose_mode();
-    return value == PROFILER_MODE_ANALYZER || value == PROFILER_MODE_ALL_TOOLS || value == PROFILER_MODE_DEBUG;
+    return daal_verbose_mode() >= PROFILER_MODE_TIME;
 }
 
-/// Whether allocations are recorded: whenever the analyzer report is on.
+/// Whether the task tree shows times: at every level but the memory one.
+inline static bool is_time_report_enabled()
+{
+    return daal_verbose_mode() != PROFILER_MODE_MEMORY;
+}
+
+/// Whether allocations are recorded.
 inline static bool is_memory_tracking_enabled()
 {
-    return is_analyzer_enabled();
+    return daal_verbose_mode() >= PROFILER_MODE_MEMORY;
 }
 
 /// Where a recorded block lives. Host covers USM host memory too.
@@ -235,10 +244,10 @@ enum class profiler_memory_kind : int
     device = 1
 };
 
-/// Whether copies between host and device are recorded: whenever the tracer or the analyzer is on.
+/// Whether copies between host and device are recorded: together with allocations.
 inline static bool is_transfer_tracking_enabled()
 {
-    return daal_verbose_mode() >= PROFILER_MODE_TRACER;
+    return is_memory_tracking_enabled();
 }
 
 /// Direction of a recorded copy. Host covers USM host memory and memory USM does not know;
@@ -314,13 +323,15 @@ struct profiler_report_row
     std::string name;
     std::int64_t parent; // index of the parent row, -1 for a top-level task
     std::int64_t depth;
-    bool parallel;         // ran inside a parallel region
-    std::uint64_t count;   // number of runs
-    std::uint64_t time_ns; // wall time; for a parallel task, the busiest thread's time
-    std::uint64_t self_ns; // wall time not spent in child tasks
-    std::uint64_t max_ns;  // longest run
-    std::uint64_t threads; // number of threads that ran the task
-    bool on_queue = false; // timed on a SYCL queue
+    bool parallel;                        // ran inside a parallel region
+    std::uint64_t count;                  // number of runs
+    std::uint64_t time_ns;                // wall time; for a parallel task, the busiest thread's time
+    std::uint64_t self_ns;                // wall time not spent in child tasks
+    std::uint64_t max_ns;                 // longest run
+    std::uint64_t threads;                // number of threads that ran the task
+    bool on_queue                = false; // timed on a SYCL queue
+    std::uint64_t min_ns         = 0;     // shortest run
+    std::uint64_t all_threads_ns = 0;     // wall time summed over the threads that ran the task
     // Recorded allocations of the task and its children, by profiler_memory_kind.
     std::uint64_t alloc_bytes[2] = {};
     std::uint64_t alloc_count[2] = {};
