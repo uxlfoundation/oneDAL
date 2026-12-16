@@ -1,0 +1,26 @@
+;
+; Copyright contributors to the oneDAL project
+;
+; Licensed under the Apache License, Version 2.0 (the "License");
+; you may not use this file except in compliance with the License.
+; You may obtain a copy of the License at
+;
+;     http://www.apache.org/licenses/LICENSE-2.0
+;
+; Unless required by applicable law or agreed to in writing, software
+; distributed under the License is distributed on an "AS IS" BASIS,
+; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+; See the License for the specific language governing permissions and
+; limitations under the License.
+;
+
+; Functions .ci/scripts/isa_check.py does not check. Each line is a Python regular
+; expression searched in the demangled name; give each entry the reason it is safe.
+
+; C-linkage code without a oneDAL prefix is statically linked MKL, which dispatches itself.
+^(?!_{1,2}(?:onedal|daal)_)[A-Za-z_][\w.$]*$
+
+; CPU detection runs XGETBV only after CPUID reports OSXSAVE.
+^__daal_internal_serv_cpu_feature_detect\(\)$
+^check_avx2_features\(\)$
+^check_avx512_features\(\)$

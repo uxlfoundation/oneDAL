@@ -198,6 +198,55 @@ jobs:
           echo "in the ABI that can lead to erroneous failures in the ABI check."
           .ci/scripts/abi_check.sh __release_lnx_main/daal/latest/lib/intel64/ __release_lnx/daal/latest/lib/intel64/
 
+  # Code outside CPU-templated kernels must run on the baseline -march; see .ci/scripts/isa_check.py.
+  LinuxISACheck:
+    name: ISA Conformance
+    needs: LinuxMakeDPCPP
+    if: github.repository == 'uxlfoundation/oneDAL'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RELEASE_DIR: ${{ github.event_name == 'pull_request' && '__release_lnx' || '__release_lnx_main' }}
+    steps:
+      - name: Checkout oneDAL
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install llvm-cxxfilt
+        run: .ci/env/apt.sh isa-check
+      - name: Restore XED
+        id: xed-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ./__work/xed
+          key: xed-ubuntu-24.04-${{ hashFiles('.ci/env/xed.sh') }}
+      - name: Build XED
+        if: steps.xed-cache.outputs.cache-hit != 'true'
+        run: .ci/env/xed.sh
+      - name: Save XED
+        # Only pushes to main write, and only when this hash has no entry yet.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.xed-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ./__work/xed
+          key: xed-ubuntu-24.04-${{ hashFiles('.ci/env/xed.sh') }}
+      # LinuxMakeDPCPP uploads an artifact for pull requests and caches the build otherwise.
+      - name: Download oneDAL build artifact
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@v8
+        with:
+          name: __release_lnx
+          path: ./__release_lnx
+      - name: Restore oneDAL build
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ./__release_lnx_main
+          key: __release_lnx-${{ github.sha }}
+          fail-on-cache-miss: true
+      - name: Check ISA conformance
+        run: python3 .ci/scripts/isa_check.py --xed-root __work/xed "${RELEASE_DIR}/daal/latest/lib/intel64"
+
   # The only job that builds oneDAL against conda-forge MKL and TBB rather than
   # the apt oneAPI packages, so it guards the dependency layout that the
   # conda-forge feedstock and the sklearnex conda builds see.
