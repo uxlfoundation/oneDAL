@@ -17,37 +17,13 @@
 
 """Check that x86-64 oneDAL libraries use only the instructions each function may run.
 
-Kernels templated on ``daal::internal::CpuType`` or ``cpu_dispatch_*`` run only on
-CPUs of their tier, so they may use that tier's ISA. Every other function must run
-on the baseline CPU: inline helpers compiled into a per-ISA translation unit are
-folded by the linker into one copy, which can come from any tier.
+Kernels templated on ``daal::internal::CpuType`` or ``cpu_dispatch_*`` may use their
+tier's ISA. Every other function must run on the baseline CPU: the linker keeps one
+copy of an inline helper, and it can come from any per-ISA translation unit.
 
-The tiers and their ``-march`` values come from the Make build:
-``append_uarch_copt`` in ``dev/make/function_definitions/32e.mk`` pairs each
-``<prefix>_OPT`` with a ``DAAL_CPU`` name, ``dev/make/compiler_definitions/dpcpp.mk``
-gives ``<prefix>_OPT.dpcpp = -march=<cpu>``, and ``cpu_type.h`` gives the
-``CpuType`` values. The lowest ``CpuType`` is the baseline. Each ``-march`` maps to
-an Intel XED chip, and an instruction is allowed when XED reports its ISA set as
-valid for that chip.
-
-The function's required tier is:
-
-* its CPU tag, the highest one in its demangled name;
-* the baseline, when it has no tag and external linkage (hidden symbols the linker
-  made local count as external, since they were folded across translation units);
-* the lowest tier of its direct callers, when it has no tag and internal linkage
-  (``static``, anonymous namespace), since each translation unit keeps its own copy;
-  the baseline when it has no direct callers.
-
-Hidden symbols made local are the local symbols after the empty-named ``STT_FILE``
-entry that the linker emits; the check fails if the library has no such entry.
-
-Functions whose demangled name matches a regular expression in the ignore file
-(default ``.github/.isaignore``) are not checked. A name ``c++filt`` leaves
-unchanged is a C name. Requires XED built with ``--shared`` (``bin/xed``,
-``lib/libxed.so``, see ``.ci/env/xed.sh``), ``readelf`` and ``c++filt``. Run it
-through ``isa_check.sh``, which finds the libraries and puts ``llvm-cxxfilt`` in
-``PATH`` as ``c++filt``.
+Run it through ``isa_check.sh``, which finds the libraries and puts ``llvm-cxxfilt``
+in ``PATH`` as ``c++filt``. Requires XED built with ``--shared`` (``.ci/env/xed.sh``)
+and ``readelf``.
 """
 
 import argparse
@@ -111,7 +87,12 @@ def read(rel):
 
 
 def load_tiers():
-    """Return the x86-64 tiers, lowest first, from the Make build definitions."""
+    """Return the x86-64 tiers from the Make build, lowest ``CpuType`` (the baseline) first.
+
+    ``append_uarch_copt`` in ``32e.mk`` pairs each ``<prefix>_OPT`` with a ``DAAL_CPU``
+    name, ``dpcpp.mk`` gives ``<prefix>_OPT.dpcpp = -march=<cpu>``, and ``cpu_type.h``
+    gives the ``CpuType`` values. Each ``-march`` maps to an XED chip.
+    """
     uarch = dict(
         (cpu, prefix)
         for prefix, cpu in re.findall(
@@ -154,7 +135,10 @@ def load_tiers():
 # No XED tool prints a chip's ISA sets, and `xed -chip-check` loses sync on the first
 # instruction the chip lacks, so ask libxed's public C API directly.
 def load_valid_isa_sets(xed_root, tiers):
-    """Return {tier name: set of XED ISA set names valid for the tier's chip}."""
+    """Return {tier name: XED ISA set names valid for the tier's chip}.
+
+    An instruction is allowed in a tier when its ISA set is in that tier's set.
+    """
     lib_path = xed_root / "lib" / "libxed.so"
     try:
         xed = ctypes.CDLL(str(lib_path))
@@ -179,6 +163,10 @@ def load_valid_isa_sets(xed_root, tiers):
 
 
 def load_ignore(path):
+    """Return [(regex, "file:line")] from the ignore file.
+
+    Each line is a regular expression searched in demangled names; ``;`` starts a comment.
+    """
     patterns = []
     if path is None:
         return patterns
@@ -203,7 +191,14 @@ def run(cmd, stdin=None):
 
 
 def load_functions(lib, tiers):
-    """Return the library's functions from .symtab, sorted by start address."""
+    """Return the library's functions from .symtab, sorted by start address.
+
+    Symbols at one address are one function. Its tag is the highest CPU tag in its
+    names, and a name ``c++filt`` leaves unchanged is a C name. Hidden symbols the
+    linker made local count as external, since they were folded across translation
+    units: they are the local symbols after the empty-named ``STT_FILE`` entry the
+    linker emits, and a library without that entry is an error.
+    """
     out = run(["readelf", "-sW", "--syms", str(lib)])
     symtab = out.split("Symbol table '.symtab'", 1)
     if len(symtab) != 2:
@@ -288,49 +283,64 @@ def decode_chunk(args):
     return isa_first, branches, errors
 
 
-def decode(xed_bin, lib, functions, jobs):
-    """Decode the library in about 4 * jobs chunks split at function boundaries."""
-    total = sum(f.end - f.start for f in functions)
-    target = max(1, total // (4 * jobs))
+def split_chunks(functions, count):
+    """Return about ``count`` lists of function indexes, contiguous and of similar byte size."""
+    target = max(1, sum(f.end - f.start for f in functions) // count)
     chunks, chunk, size = [], [], 0
-    for idx, fn in enumerate(functions):
-        chunk.append(idx)
+    for i, fn in enumerate(functions):
+        chunk.append(i)
         size += fn.end - fn.start
         if size >= target:
             chunks.append(chunk)
             chunk, size = [], 0
     if chunk:
         chunks.append(chunk)
+    return chunks
 
+
+def decode_chunks(xed_bin, lib, functions, chunks, jobs):
+    """Run ``decode_chunk`` on each chunk in ``jobs`` processes; return results in chunk order."""
     work = [
-        (
-            str(xed_bin),
-            str(lib),
-            [functions[i].start for i in c],
-            [functions[i].end for i in c],
-        )
+        (str(xed_bin), str(lib), [functions[i].start for i in c], [functions[i].end for i in c])
         for c in chunks
     ]
-    isa_first = [None] * len(functions)
-    callers = [set() for _ in functions]
-    start_index = {f.start: i for i, f in enumerate(functions)}
-    errors = 0
     with ProcessPoolExecutor(max_workers=jobs) as pool:
-        for c, (chunk_isas, chunk_branches, chunk_errors) in zip(
-            chunks, pool.map(decode_chunk, work)
-        ):
-            errors += chunk_errors
-            for local, fn_isas in enumerate(chunk_isas):
-                isa_first[c[local]] = fn_isas
-            for local, target_addr in chunk_branches:
-                callee = start_index.get(target_addr)
-                if callee is not None and callee != c[local]:
-                    callers[callee].add(c[local])
-    return isa_first, callers, errors
+        return list(pool.map(decode_chunk, work))
+
+
+def merge_chunks(functions, chunks, results):
+    """Return (ISA sets per function, [(caller index, branch target)], XED error count)."""
+    isa_first = [None] * len(functions)
+    branches = []
+    errors = 0
+    for chunk, (chunk_isas, chunk_branches, chunk_errors) in zip(chunks, results):
+        errors += chunk_errors
+        for local, isas in enumerate(chunk_isas):
+            isa_first[chunk[local]] = isas
+        branches += [(chunk[local], target) for local, target in chunk_branches]
+    return isa_first, branches, errors
+
+
+def build_callers(functions, branches):
+    """Return, per function, the indexes of the other functions that branch to its start."""
+    start_index = {f.start: i for i, f in enumerate(functions)}
+    callers = [set() for _ in functions]
+    for caller, target in branches:
+        callee = start_index.get(target)
+        if callee is not None and callee != caller:
+            callers[callee].add(caller)
+    return callers
 
 
 def required_tiers(functions, callers, base):
-    """Return [(tier, reason)] per function; see the module docstring for the rules."""
+    """Return [(tier, reason)] per function, the tier whose ISA it may use.
+
+    * A function with a CPU tag gets that tier.
+    * Without a tag, external linkage requires the baseline.
+    * Without a tag, internal linkage (``static``, anonymous namespace) gets the
+      lowest tier of its direct callers, since each translation unit keeps its own
+      copy; the baseline when it has no direct callers.
+    """
     required = [None] * len(functions)
     pending = []
     for i, fn in enumerate(functions):
@@ -360,21 +370,20 @@ def required_tiers(functions, callers, base):
     return required
 
 
-def check_library(lib, args, tiers, valid, ignore, ignore_hits):
-    base = tiers[0]
-    functions = load_functions(lib, tiers)
-    isa_first, callers, errors = decode(args.xed_root / "bin" / "xed", lib, functions, args.jobs)
-    required = required_tiers(functions, callers, base)
+@dataclass
+class Violation:
+    fn: Function
+    tier: Tier
+    reason: str
+    bad: dict
 
-    violations = 0
+
+def find_violations(functions, isa_first, required, valid, ignore, ignore_hits):
+    """Return ([Violation], ignored count): functions using ISA sets their tier lacks."""
+    violations = []
     ignored = 0
-    for i, fn in enumerate(functions):
-        tier, reason = required[i]
-        bad = {
-            isa: where
-            for isa, where in (isa_first[i] or {}).items()
-            if isa not in valid[tier.name]
-        }
+    for fn, isas, (tier, reason) in zip(functions, isa_first, required):
+        bad = {isa: where for isa, where in (isas or {}).items() if isa not in valid[tier.name]}
         if not bad:
             continue
         matched = next(
@@ -384,18 +393,36 @@ def check_library(lib, args, tiers, valid, ignore, ignore_hits):
         if matched:
             ignore_hits[matched] += 1
             ignored += 1
-            continue
-        violations += 1
-        print(f"{lib.name}: {fn.start:#x} {fn.demangled[0]}")
-        print(f"    requires {tier.name} (-march={tier.march}, XED {tier.chip}): {reason}")
-        for isa, (addr, asm) in sorted(bad.items()):
+        else:
+            violations.append(Violation(fn, tier, reason, bad))
+    return violations, ignored
+
+
+def report_violations(lib, violations):
+    for v in violations:
+        print(f"{lib.name}: {v.fn.start:#x} {v.fn.demangled[0]}")
+        print(f"    requires {v.tier.name} (-march={v.tier.march}, XED {v.tier.chip}): {v.reason}")
+        for isa, (addr, asm) in sorted(v.bad.items()):
             print(f"    {isa:<20} first at {addr:#x}: {asm}")
+
+
+def check_library(lib, args, tiers, valid, ignore, ignore_hits):
+    """Check one library, report its violations, and return how many there are."""
+    base = tiers[0]
+    functions = load_functions(lib, tiers)
+    chunks = split_chunks(functions, 4 * args.jobs)
+    results = decode_chunks(args.xed_root / "bin" / "xed", lib, functions, chunks, args.jobs)
+    isa_first, branches, errors = merge_chunks(functions, chunks, results)
+    callers = build_callers(functions, branches)
+    required = required_tiers(functions, callers, base)
+    violations, ignored = find_violations(functions, isa_first, required, valid, ignore, ignore_hits)
+    report_violations(lib, violations)
     print(
-        f"{lib.name}: {len(functions)} functions, {violations} violations, "
+        f"{lib.name}: {len(functions)} functions, {len(violations)} violations, "
         f"{ignored} ignored, {errors} XED decode errors",
         file=sys.stderr,
     )
-    return violations
+    return len(violations)
 
 
 def main(argv=None):
