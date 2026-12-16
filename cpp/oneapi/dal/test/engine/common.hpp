@@ -179,6 +179,10 @@ public:
     bool has_native_float64() const {
         return true;
     }
+
+    bool has_float64_sparse_gemm() const {
+        return true;
+    }
 };
 
 template <typename... Args>
@@ -264,6 +268,9 @@ public:
     }
 
     bool has_native_float64() const;
+
+    /// Whether oneMKL `sparse::gemm` builds for fp64 on the device for every dense column count.
+    bool has_float64_sparse_gemm() const;
 
 private:
     sycl::queue queue_;

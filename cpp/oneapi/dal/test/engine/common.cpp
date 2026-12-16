@@ -75,6 +75,16 @@ bool device_test_policy::has_native_float64() const {
     return float64_support;
 #endif
 }
+
+bool device_test_policy::has_float64_sparse_gemm() const {
+    namespace syclex = sycl::ext::oneapi::experimental;
+    if (!is_gpu()) {
+        return true;
+    }
+    // The device compiler aborts there on the fp64 kernel oneMKL uses for 8 to 15 dense columns.
+    const auto arch = queue_.get_device().get_info<syclex::info::device::architecture>();
+    return arch != syclex::architecture::intel_gpu_bmg_g21;
+}
 #endif
 
 #ifdef ONEDAL_DATA_PARALLEL
