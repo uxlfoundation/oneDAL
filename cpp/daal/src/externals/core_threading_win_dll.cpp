@@ -148,6 +148,9 @@ typedef void (*_daal_del_task_group_t)(void * taskGroupPtr);
 typedef void (*_daal_run_task_group_t)(void * taskGroupPtr, daal::task * t);
 typedef void (*_daal_wait_task_group_t)(void * taskGroupPtr);
 
+typedef int (*_daal_threader_numa_count_t)();
+typedef void (*_daal_threader_execute_in_numa_t)(int node, const void * a, daal::functype_void func);
+
 typedef bool (*_daal_is_in_parallel_t)();
 typedef void (*_daal_threader_isolate_t)(const void *, daal::functype_isolate);
 typedef void (*_daal_tbb_task_scheduler_free_t)(void *& globalControl);
@@ -169,6 +172,7 @@ typedef void (*_daal_parallel_index_sort_fp32_int32_t)(size_t, float *, int *);
 typedef void (*_daal_parallel_index_sort_fp64_int32_t)(size_t, double *, int *);
 typedef void (*_daal_parallel_index_sort_uint64_fp32_t)(size_t, size_t *, float *);
 typedef void (*_daal_parallel_index_sort_uint64_fp64_t)(size_t, size_t *, double *);
+typedef void (*_daal_parallel_index_sort_uint32_uint32_t)(size_t, uint32_t *, uint32_t *);
 typedef void (*_daal_parallel_index_sort_uint64_fp32_uint64_t)(size_t, size_t *, float *, size_t *);
 typedef void (*_daal_parallel_index_sort_uint64_fp64_uint64_t)(size_t, size_t *, double *, size_t *);
 
@@ -344,6 +348,14 @@ DAAL_EXPORT void _daal_parallel_index_sort_uint64_fp64(size_t n, size_t * data_p
     static _daal_parallel_index_sort_uint64_fp64_t _daal_parallel_index_sort_uint64_fp64_ptr =
         (_daal_parallel_index_sort_uint64_fp64_t)load_daal_thr_func("_daal_parallel_index_sort_uint64_fp64");
     _daal_parallel_index_sort_uint64_fp64_ptr(n, data_ptr, index_ptr);
+}
+
+DAAL_EXPORT void _daal_parallel_index_sort_uint32_uint32(size_t n, uint32_t * data_ptr, uint32_t * index_ptr)
+{
+    load_daal_thr_dll();
+    static _daal_parallel_index_sort_uint32_uint32_t _daal_parallel_index_sort_uint32_uint32_ptr =
+        (_daal_parallel_index_sort_uint32_uint32_t)load_daal_thr_func("_daal_parallel_index_sort_uint32_uint32");
+    _daal_parallel_index_sort_uint32_uint32_ptr(n, data_ptr, index_ptr);
 }
 
 DAAL_EXPORT void _daal_parallel_index_sort_uint64_fp32_uint64(size_t n, size_t * data_ptr, float * index1_ptr, size_t * index2_ptr)
@@ -577,6 +589,21 @@ DAAL_EXPORT void _daal_wait_task_group(void * taskGroupPtr)
     load_daal_thr_dll();
     static _daal_wait_task_group_t _daal_wait_task_group_ptr = (_daal_wait_task_group_t)load_daal_thr_func("_daal_wait_task_group");
     _daal_wait_task_group_ptr(taskGroupPtr);
+}
+
+DAAL_EXPORT int _daal_threader_numa_count()
+{
+    load_daal_thr_dll();
+    static _daal_threader_numa_count_t _daal_threader_numa_count_ptr = (_daal_threader_numa_count_t)load_daal_thr_func("_daal_threader_numa_count");
+    return _daal_threader_numa_count_ptr();
+}
+
+DAAL_EXPORT void _daal_threader_execute_in_numa(int node, const void * a, daal::functype_void func)
+{
+    load_daal_thr_dll();
+    static _daal_threader_execute_in_numa_t _daal_threader_execute_in_numa_ptr =
+        (_daal_threader_execute_in_numa_t)load_daal_thr_func("_daal_threader_execute_in_numa");
+    _daal_threader_execute_in_numa_ptr(node, a, func);
 }
 
 DAAL_EXPORT bool _daal_is_in_parallel()

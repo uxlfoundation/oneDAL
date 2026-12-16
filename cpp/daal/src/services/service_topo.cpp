@@ -558,6 +558,8 @@ struct glktsn
     // the following global variables are the total counts in the system resulting from software enumeration
     unsigned EnumeratedCoreCount;
     unsigned EnumeratedThreadCount;
+    unsigned EnumeratedPkgCount = 0;
+    unsigned PkgSelectMaskShift = 0; // APIC ID bits below the package ID
 
     unsigned maxCPUIDLeaf; // highest CPUID leaf index in a processor
 
@@ -1521,6 +1523,7 @@ int glktsn::analyzeCPUHierarchy(unsigned PkgSelectMaskShift)
         }
     }
 
+    EnumeratedPkgCount = maxPackageDetetcted;
     return 0;
 }
 
@@ -1546,7 +1549,8 @@ void glktsn::buildSystemTopologyTables(const GenericAffinityMask & processAffini
         return;
     }
 
-    isInit = true;
+    PkgSelectMaskShift = maxPkgSelectMaskShift;
+    isInit             = true;
 }
 
 /*
@@ -1577,6 +1581,33 @@ unsigned _internal_daal_GetProcessorCoreCount()
     if (globalCPUTopology.error) return 0;
 
     return globalCPUTopology.EnumeratedCoreCount;
+}
+
+unsigned _internal_daal_GetProcessorPackageCount()
+{
+    if (globalCPUTopology.error || !globalCPUTopology.EnumeratedPkgCount) return 1;
+
+    return globalCPUTopology.EnumeratedPkgCount;
+}
+
+unsigned _internal_daal_GetCurrentPackageId()
+{
+    if (globalCPUTopology.error) return 0;
+
+    // The calling thread's APIC ID, read as initApicID reads each enumerated processor's.
+    CPUIDinfo info;
+    unsigned apicId = 0;
+    if (globalCPUTopology.hasLeafB)
+    {
+        info.get(0xB);
+        apicId = info.EDX;
+    }
+    else
+    {
+        info.get(1);
+        apicId = __internal_daal_getBitsFromDWORD(info.EBX, 24, 31);
+    }
+    return apicId >> globalCPUTopology.PkgSelectMaskShift;
 }
 
 unsigned _internal_daal_GetLogicalProcessorQueue(int * queue)
@@ -1763,6 +1794,16 @@ DAAL_EXPORT size_t getLLCacheSize()
 }
 
 unsigned _internal_daal_GetStatus()
+{
+    return 0;
+}
+
+unsigned _internal_daal_GetProcessorPackageCount()
+{
+    return 1;
+}
+
+unsigned _internal_daal_GetCurrentPackageId()
 {
     return 0;
 }
