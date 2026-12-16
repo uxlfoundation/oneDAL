@@ -17,6 +17,7 @@
 #include "oneapi/dal/algo/basic_statistics/backend/gpu/compute_kernel.hpp"
 #include "oneapi/dal/algo/basic_statistics/backend/gpu/compute_kernel_csr_impl.hpp"
 #include "oneapi/dal/table/csr_accessor.hpp"
+#include "oneapi/dal/backend/atomic.hpp"
 #include "oneapi/dal/backend/primitives/utils.hpp"
 #include "oneapi/dal/util/common.hpp"
 #include "oneapi/dal/detail/policy.hpp"
@@ -36,31 +37,6 @@ using comm_t = bk::communicator<spmd::device_memory_access::usm>;
 using input_t = compute_input<task_t>;
 using result_t = compute_result<task_t>;
 using descriptor_t = detail::descriptor_base<task_t>;
-
-/// Adds `value` to a work-group local `target` atomically. On some Intel GPUs a local fp64
-/// `fetch_add` is about 1000 times slower than a compare-exchange loop, long enough for
-/// the driver to reset a context that cannot be preempted while the GPU is shared.
-///
-/// @tparam Float Floating-point type of the accumulator
-///
-/// @param[in,out] target The local accumulator
-/// @param[in]     value  The addend
-template <typename Float>
-inline void local_atomic_add(Float& target, Float value) {
-    sycl::atomic_ref<Float,
-                     sycl::memory_order_relaxed,
-                     sycl::memory_scope_device,
-                     sycl::access::address_space::local_space>
-        ref(target);
-    if constexpr (std::is_same_v<Float, double>) {
-        Float expected = ref.load();
-        while (!ref.compare_exchange_weak(expected, expected + value)) {
-        }
-    }
-    else {
-        ref.fetch_add(value);
-    }
-}
 
 template <typename Float>
 sycl::event compute_kernel_csr_impl<Float>::finalize_for_distr(
@@ -233,9 +209,9 @@ csr_stats<Float> compute_kernel_csr_impl<Float>::compute_stats(const bk::context
                                      sycl::access::address_space::local_space>
                         col_max(local_res_buf[col_idx * res_opt_count_ + stat::max]);
                     col_max.fetch_max(val);
-                    local_atomic_add(local_res_buf[col_idx * res_opt_count_ + stat::sum], val);
-                    local_atomic_add(local_res_buf[col_idx * res_opt_count_ + stat::sum2],
-                                     val * val);
+                    bk::atomic_local_add(&local_res_buf[col_idx * res_opt_count_ + stat::sum], val);
+                    bk::atomic_local_add(&local_res_buf[col_idx * res_opt_count_ + stat::sum2],
+                                         val * val);
                 }
             }
             sycl::group_barrier(item.get_group());
@@ -317,7 +293,8 @@ csr_stats<Float> compute_kernel_csr_impl<Float>::compute_stats(const bk::context
                 auto val = csr_data_ptr[data_idx];
                 if (col_idx >= 0 && col_idx < local_size) {
                     auto mean_val = mean_vals[col_idx];
-                    local_atomic_add(local_res_buf[col_idx], (val - mean_val) * (val - mean_val));
+                    bk::atomic_local_add(&local_res_buf[col_idx],
+                                         (val - mean_val) * (val - mean_val));
                     sycl::atomic_ref<std::int32_t,
                                      sycl::memory_order_relaxed,
                                      sycl::memory_scope_device,
