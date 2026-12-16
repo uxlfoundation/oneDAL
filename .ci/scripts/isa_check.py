@@ -50,8 +50,7 @@ MARCH_TO_XED_CHIP = {
     "skylake-avx512": "SKYLAKE_SERVER",
 }
 
-# Tags in demangled names, or in mangled ones where the demangler gave up.
-DAAL_TAG_RE = re.compile(r"\(daal::(?:internal::)?CpuType\)(\d+)|7CpuTypeE(\d+)E")
+DAAL_TAG_RE = re.compile(r"\(daal::(?:internal::)?CpuType\)(\d+)")
 ONEAPI_TAG_RE = re.compile(r"cpu_dispatch_([a-z]+[0-9]+)")
 BRANCH_CATEGORIES = frozenset(("CALL", "UNCOND_BR", "COND_BR"))
 BRANCH_TARGET_RE = re.compile(r"(?:call|j[a-z]+)\s+0x([0-9a-f]+)")
@@ -78,14 +77,6 @@ class Function:
     tag: Tier = None
 
 
-def read(rel):
-    path = Path(rel)
-    try:
-        return path.read_text()
-    except OSError as e:
-        sys.exit(f"isa_check: cannot read {path}: {e}")
-
-
 def load_tiers():
     """Return the x86-64 tiers from the Make build, lowest ``CpuType`` (the baseline) first.
 
@@ -96,17 +87,17 @@ def load_tiers():
     uarch = dict(
         (cpu, prefix)
         for prefix, cpu in re.findall(
-            r"\$\$\((\w+)_OPT\)\s+-DDAAL_CPU=(\w+)", read(UARCH_MK)
+            r"\$\$\((\w+)_OPT\)\s+-DDAAL_CPU=(\w+)", Path(UARCH_MK).read_text()
         )
     )
     march = dict(
         re.findall(
             r"^(\w+)_OPT\.dpcpp\s*=\s*-march=(\S+)",
-            read(COMPILER_MK),
+            Path(COMPILER_MK).read_text(),
             re.MULTILINE,
         )
     )
-    cpu_type_h = read(CPU_TYPE_H)
+    cpu_type_h = Path(CPU_TYPE_H).read_text()
     x86 = re.search(r"#if defined\(TARGET_X86_64\)(.*?)#elif", cpu_type_h, re.DOTALL)
     if not x86:
         sys.exit(f"isa_check: no TARGET_X86_64 block in {CPU_TYPE_H}")
@@ -132,8 +123,8 @@ def load_tiers():
     return sorted(tiers, key=lambda t: t.cpu_type)
 
 
-# No XED tool prints a chip's ISA sets, and `xed -chip-check` loses sync on the first
-# instruction the chip lacks, so ask libxed's public C API directly.
+# `xed -chip-check` holds a whole binary to one chip, but each tier's functions need their
+# own; no XED tool prints a chip's ISA sets, so ask libxed's public C API for them.
 def load_valid_isa_sets(xed_root, tiers):
     """Return {tier name: XED ISA set names valid for the tier's chip}.
 
@@ -181,15 +172,6 @@ def load_ignore(path):
     return patterns
 
 
-def run(cmd, stdin=None):
-    try:
-        return subprocess.run(
-            cmd, input=stdin, capture_output=True, text=True, check=True
-        ).stdout
-    except (OSError, subprocess.CalledProcessError) as e:
-        sys.exit(f"isa_check: {' '.join(map(str, cmd))} failed: {e}")
-
-
 def load_functions(lib, tiers):
     """Return the library's functions from .symtab, sorted by start address.
 
@@ -199,7 +181,7 @@ def load_functions(lib, tiers):
     units: they are the local symbols after the empty-named ``STT_FILE`` entry the
     linker emits, and a library without that entry is an error.
     """
-    out = run(["readelf", "-sW", "--syms", str(lib)])
+    out = subprocess.check_output(["readelf", "-sW", "--syms", lib], text=True)
     symtab = out.split("Symbol table '.symtab'", 1)
     if len(symtab) != 2:
         sys.exit(f"isa_check: {lib} has no .symtab; check an unstripped library")
@@ -223,7 +205,8 @@ def load_functions(lib, tiers):
         )
 
     names = sorted({e[4] for e in entries})
-    demangled = dict(zip(names, run(["c++filt"], "\n".join(names) + "\n").splitlines()))
+    out = subprocess.check_output(["c++filt"], input="\n".join(names) + "\n", text=True)
+    demangled = dict(zip(names, out.splitlines()))
     tier_by_value = {t.cpu_type: t for t in tiers}
     tier_by_name = {t.name: t for t in tiers}
 
@@ -235,7 +218,7 @@ def load_functions(lib, tiers):
         fn.demangled.append(demangled.get(name, name))
         fn.external |= bind != "LOCAL" or index > forced_local_from
         text = fn.demangled[-1]
-        found = [tier_by_value.get(int(a or b)) for a, b in DAAL_TAG_RE.findall(text)]
+        found = [tier_by_value.get(int(v)) for v in DAAL_TAG_RE.findall(text)]
         found += [tier_by_name.get(v) for v in ONEAPI_TAG_RE.findall(text)]
         for tag in filter(None, found):
             if fn.tag is None or tag.cpu_type > fn.tag.cpu_type:
