@@ -59,12 +59,13 @@ reclassify:
     to: risk
     reason: "Inline DAAL symbol hidden by #3604."
   # Header-only oneapi::dal::detail helpers changed after 2026.0.0 (clang AST sees inline bodies).
+  # The checked SDK headers include detail/threading.hpp even when libonedal_thread is excluded.
   - kind: header_only_function_params_changed
-    symbol_pattern: 'threader_for|threader_for_simple|threader_func|make_default_metadata(_from_arrays)?'
+    symbol_pattern: '^(threader_for(_simple)?|threader_func|make_default_metadata(_from_arrays)?)$'
     to: risk
     reason: detail helpers changed in #3471 (int64 indices) and #3702 (alloc kind).
   - kind: inline_function_removed
-    symbol_pattern: 'threader_(for|func)_(int64|blocked_size)|make_default_metadata_from_arrays_impl|get_responses_impl'
+    symbol_pattern: '^(threader_(for|func)_(int64|blocked_size)|make_default_metadata_from_arrays_impl|get_responses_impl)$'
     to: risk
     reason: detail helpers removed in #3471, #3702 and #3950.
   - kind: func_variadic_added
