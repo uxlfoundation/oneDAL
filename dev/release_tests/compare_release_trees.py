@@ -680,7 +680,7 @@ def size_ratio_argument(text):
         value = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"not a number: {text!r}")
-    # Below 1 the two bounds invert and every library fails; infinity disables the gate.
+    # Below 1 the two bounds invert and every library fails; infinity is rejected, so omit the flag to disable the gate.
     if not 1.0 <= value < float("inf"):
         raise argparse.ArgumentTypeError("must be a finite ratio of at least 1")
     return value
