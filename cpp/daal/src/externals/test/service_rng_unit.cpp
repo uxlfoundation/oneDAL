@@ -37,21 +37,19 @@ std::vector<unsigned int> draw(Stream & s, size_t n)
     return out;
 }
 
-/// Whether the backend generates raw bits and skips past 2^64 outputs: MKL and OpenRNG do, the reference
-/// backend does neither.
-bool fullSkipSupported()
-{
-    const unsigned int seed[2] = { 1, 0 };
-    Stream s(2, seed, __DAAL_BRNG_PHILOX4X32X10);
-    const DAAL_UINT64 skip[2] = { 0, 1 };
-    unsigned int out;
-    Bits rng;
-    return s.skipAheadEx(2, skip) == 0 && rng.uniformBits32(1, &out, s.getState()) == 0;
-}
+/// Whether the reference backend's std:: shim supplies the RNG, rather than MKL or OpenRNG.
+#if defined(DAAL_REF) && !defined(OPENRNG_BACKEND)
+constexpr bool refRngShim = true;
+#else
+constexpr bool refRngShim = false;
+#endif
+
+/// MKL and OpenRNG generate raw bits and skip past 2^64 outputs; the shim does neither.
+constexpr bool fullSkipSupported = !refRngShim;
 
 TEST("philox4x32x10 with a two-word key and a three-word skip matches the Random123 known-answer vectors", "[unit]")
 {
-    SKIP_IF(!fullSkipSupported());
+    SKIP_IF(!fullSkipSupported);
     struct Kat
     {
         unsigned int key[2];
@@ -79,7 +77,7 @@ TEST("philox4x32x10 with a two-word key and a three-word skip matches the Random
 
 TEST("a one-word key and a two-word key with a zero high word seed philox4x32x10 alike", "[unit]")
 {
-    SKIP_IF(!fullSkipSupported());
+    SKIP_IF(!fullSkipSupported);
     const unsigned int words[2] = { 777, 0 };
     Stream one(777, __DAAL_BRNG_PHILOX4X32X10);
     Stream two(2, words, __DAAL_BRNG_PHILOX4X32X10);
@@ -107,13 +105,12 @@ TEST("skipAheadEx with one word equals skipAhead", "[unit]")
     }
 }
 
-TEST("skips past 2^64 succeed or report the skip-ahead error code", "[unit]")
+TEST("skips past 2^64 succeed, or report the skip-ahead error code on the reference backend", "[unit]")
 {
     const unsigned int seed[2] = { 3, 0 };
     Stream s(2, seed, __DAAL_BRNG_PHILOX4X32X10);
     const DAAL_UINT64 skip[3] = { 7, 1, 0 };
-    const int errcode         = s.skipAheadEx(3, skip);
-    REQUIRE((errcode == 0 || errcode == __DAAL_SKIP_AHEAD_METHOD_ERRCODE));
+    REQUIRE(s.skipAheadEx(3, skip) == (fullSkipSupported ? 0 : __DAAL_SKIP_AHEAD_METHOD_ERRCODE));
 }
 
 TEST("copyState continues the source stream without allocating a new one", "[unit]")
@@ -159,6 +156,26 @@ TEST("a copy of a used stream continues it", "[unit]")
         REQUIRE(integer.bernoulli(b.size(), b.data(), a.getState(), 0.3) == 0);
         Stream copy(a);
         REQUIRE(nextInts(copy, 16) == nextInts(a, 16));
+    }
+}
+
+TEST("copyState copies between streams seeded with different numbers of words", "[unit]")
+{
+    for (const int brng : { __DAAL_BRNG_MT19937, __DAAL_BRNG_PHILOX4X32X10 })
+    {
+        CAPTURE(brng);
+        const unsigned int words[2] = { 13, 0 };
+        Stream one(13, brng);
+        Stream two(2, words, brng);
+        nextInts(one, 100);
+        REQUIRE(two.copyState(one.getState()) == 0);
+        REQUIRE(nextInts(two, 16) == nextInts(one, 16));
+
+        // The shim keeps the seed words in a buffer that copyState does not grow.
+        Stream shorter(13, brng);
+        Stream longer(2, words, brng);
+        const int errcode = shorter.copyState(longer.getState());
+        REQUIRE((refRngShim ? errcode != 0 : errcode == 0));
     }
 }
 

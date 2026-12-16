@@ -109,7 +109,7 @@ public:
     int bernoulliRNG(const size_t n, int * r, const double p, const int method) final { return iBernoulli(n, r, p, method); }
 
     State(const int brngId, const size_t seedSize, const unsigned int * seed)
-        : _gen(0), _brngId(brngId), _seedSize(seedSize), _seed(nullptr), _nSkip(0)
+        : _gen(0), _brngId(brngId), _seedSize(seedSize), _seedCapacity(seedSize), _seed(nullptr), _nSkip(0)
     {
         _seed = (unsigned int *)daal::services::daal_malloc(sizeof(unsigned int) * _seedSize);
         if (_seedSize > 0 && seed != nullptr)
@@ -119,11 +119,13 @@ public:
         }
     }
     // Copies the generator itself: re-seeding and discarding _nSkip values would cost the stream's position.
-    State(const State & other) : _gen(other._gen), _brngId(other._brngId), _seedSize(other._seedSize), _seed(nullptr), _nSkip(other._nSkip)
+    State(const State & other)
+        : _gen(other._gen), _brngId(other._brngId), _seedSize(other._seedSize), _seedCapacity(0), _seed(nullptr), _nSkip(other._nSkip)
     {
         if (_seedSize > 0 && other._seed != nullptr)
         {
-            _seed = (unsigned int *)daal::services::daal_malloc(sizeof(unsigned int) * _seedSize);
+            _seed         = (unsigned int *)daal::services::daal_malloc(sizeof(unsigned int) * _seedSize);
+            _seedCapacity = _seedSize;
             daal::services::daal_memcpy_s(_seed, _seedSize * elSize, other._seed, other._seedSize * elSize);
         }
     }
@@ -138,11 +140,12 @@ public:
     int getSize() final { return sizeof(ThisType); }
     void clone(void * dest) const final
     {
-        State * destState    = static_cast<State *>(dest);
-        destState->_seedSize = _seedSize;
-        destState->_brngId   = _brngId;
-        destState->_nSkip    = _nSkip;
-        destState->_seed     = (unsigned int *)daal::services::daal_malloc(sizeof(unsigned int) * destState->_seedSize);
+        State * destState        = static_cast<State *>(dest);
+        destState->_seedSize     = _seedSize;
+        destState->_seedCapacity = _seedSize;
+        destState->_brngId       = _brngId;
+        destState->_nSkip        = _nSkip;
+        destState->_seed         = (unsigned int *)daal::services::daal_malloc(sizeof(unsigned int) * destState->_seedSize);
         daal::services::daal_memcpy_s(destState->_seed, destState->_seedSize * elSize, _seed, _seedSize * elSize);
     }
     StateIface * clone() const final { return new ThisType(*this); }
@@ -152,6 +155,7 @@ public:
         _seedSize              = srcState->_seedSize;
         _brngId                = srcState->_brngId;
         _nSkip                 = srcState->_nSkip;
+        _seedCapacity          = 0;
         if (_seed)
         {
             daal::services::daal_free((void *)_seed);
@@ -159,7 +163,8 @@ public:
         }
         if (srcState->_seedSize > 0 && srcState->_seed != nullptr)
         {
-            _seed = (unsigned int *)daal::services::daal_malloc(sizeof(unsigned int) * _seedSize);
+            _seed         = (unsigned int *)daal::services::daal_malloc(sizeof(unsigned int) * _seedSize);
+            _seedCapacity = _seedSize;
             daal::services::daal_memcpy_s(_seed, _seedSize * elSize, srcState->_seed, srcState->_seedSize * elSize);
             _gen.seed(_seed[0]);
             _gen.discard(_nSkip);
@@ -170,11 +175,13 @@ public:
     int copyFrom(const StateIface * src) final
     {
         const State * srcState = static_cast<const State *>(src);
-        if (_seedSize != srcState->_seedSize || !_seed || !srcState->_seed) return services::ErrorIncorrectParameter;
-        daal::services::daal_memcpy_s(_seed, _seedSize * elSize, srcState->_seed, srcState->_seedSize * elSize);
-        _brngId = srcState->_brngId;
-        _nSkip  = srcState->_nSkip;
-        _gen    = srcState->_gen;
+        // Without allocating, the source's seed words must fit this stream's buffer.
+        if (!_seed || !srcState->_seed || srcState->_seedSize > _seedCapacity) return services::ErrorIncorrectParameter;
+        daal::services::daal_memcpy_s(_seed, _seedCapacity * elSize, srcState->_seed, srcState->_seedSize * elSize);
+        _seedSize = srcState->_seedSize;
+        _brngId   = srcState->_brngId;
+        _nSkip    = srcState->_nSkip;
+        _gen      = srcState->_gen;
         return 0;
     }
     void discard(size_t nSkip) final
@@ -262,6 +269,7 @@ private:
     Gen _gen;
     int _brngId;
     size_t _seedSize;
+    size_t _seedCapacity; // Words allocated in _seed; copyFrom can shrink _seedSize below it.
     unsigned int * _seed;
     size_t _nSkip;
 };
