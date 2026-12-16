@@ -676,6 +676,9 @@ SIZE_GATED_LIBRARY = re.compile(r"\.(a|lib|dll)$|\.so(\.\d+)*$", re.IGNORECASE)
 
 
 def size_ratio_argument(text):
+    # float() also takes `1_5` and non-ASCII digits, which would read as 15.
+    if "_" in text or not text.isascii():
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}")
     try:
         value = float(text)
     except ValueError:

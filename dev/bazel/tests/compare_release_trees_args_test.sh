@@ -27,7 +27,7 @@ status=0
 mkdir -p "${work}/make" "${work}/bazel"
 cd "${work}"
 
-for value in 0.5 0.99 inf nan big; do
+for value in 0.5 0.99 inf nan big 1_5 ١٥; do
     rc=0
     python3 "${tool}" --platform linux --make make --bazel bazel --max-size-ratio "${value}" >"${out}" 2>&1 || rc=$?
     if [ "${rc}" -ne 2 ] || ! grep -F -q -e "argument --max-size-ratio" "${out}"; then
