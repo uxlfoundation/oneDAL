@@ -108,12 +108,3 @@ drop = yes
 symbol_name_regexp = _Z[ZT]?[ISV]?N6oneapi3dal[[:digit:]].*
 change_kind = added-function
 drop = yes
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;
-;;;; STD DESELECTIONS ;;;;
-;;;;;;;;;;;;;;;;;;;;;;;;;;
-; std:: template instantiations are not oneDAL API; dev/make/hide_std.lds keeps them unexported
-[suppress_function]
-symbol_name_regexp = ^_Z(St|NK?St).*
-change_kind = deleted-function
-drop = yes
