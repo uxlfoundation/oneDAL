@@ -586,7 +586,7 @@ bool PredictMulticlassTask<algorithmFPType, cpu>::checkForMissing(const algorith
     {
         for (size_t idx = 0; idx < nRows * nColumns; ++idx)
         {
-            if (checkFinitenessByComparison(x[idx])) return true;
+            if (MathInst<algorithmFPType, cpu>::sIsNaN(x[idx])) return true;
         }
     }
     return false;

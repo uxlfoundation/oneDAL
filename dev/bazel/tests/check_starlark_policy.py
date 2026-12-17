@@ -21,11 +21,15 @@ Starlark parses as Python, so a call is found whatever its formatting. An allowe
 named by file and enclosing function, so moving code inside a function keeps it allowed
 and copying it into another function does not.
 
+Scripts under the test and CI script directories may not query the build graph; the analysis
+tests in dev/bazel/tests/analysis.bzl do that.
+
 Usage: python3 dev/bazel/tests/check_starlark_policy.py [repo_root]
 """
 
 import ast
 import pathlib
+import re
 import sys
 
 # (rule, file, enclosing function) -> why the exception is needed.
@@ -34,6 +38,12 @@ ALLOWED = {
         "cmd.exe needs SystemRoot; only set when the exec host is Windows"
     ),
 }
+
+# File -> why it queries the graph. Empty: no script validates the build graph.
+ALLOWED_GRAPH_QUERY = {}
+GRAPH_QUERY_DIRS = ("dev/bazel/tests", ".ci/scripts")
+# The query subcommands, as a word.
+_GRAPH_QUERY = re.compile(r"\b[ac]query\b")
 
 # Execution requirements that opt an action out of the sandbox or the caches.
 _FORBIDDEN_TAGS = {"no-sandbox", "no-cache", "no-remote", "local"}
@@ -145,19 +155,53 @@ def _site_exists(root, rule, rel, function):
     return False
 
 
+def check_graph_queries(root):
+    violations, queried = [], set()
+    for d in GRAPH_QUERY_DIRS:
+        for path in sorted((root / d).rglob("*")):
+            if not path.is_file():
+                continue
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except UnicodeDecodeError:
+                continue
+            rel = path.relative_to(root).as_posix()
+            for lineno, line in enumerate(lines, 1):
+                if _GRAPH_QUERY.search(line):
+                    queried.add(rel)
+                    if rel not in ALLOWED_GRAPH_QUERY:
+                        violations.append(
+                            f"{rel}:{lineno}: queries the build graph; check it with an "
+                            "analysis test in dev/bazel/tests/analysis.bzl"
+                        )
+                    break
+    stale = [
+        f"{f}: ALLOWED_GRAPH_QUERY entry matches no query; remove it"
+        for f in ALLOWED_GRAPH_QUERY
+        if f not in queried
+    ]
+    return violations, stale
+
+
 def main(argv):
     root = pathlib.Path(argv[1] if len(argv) > 1 else ".").resolve()
     violations, errors, stale = check(root)
+    query_violations, query_stale = check_graph_queries(root)
+    violations += query_violations
+    stale += query_stale
     for line in errors + violations + stale:
         print(line)
     if errors or violations or stale:
         print(
             f"\n{len(violations)} violation(s), {len(stale)} stale allowlist entr(y/ies), "
             f"{len(errors)} parse error(s). See dev/bazel/AGENTS.md; a new exception needs an "
-            "entry in ALLOWED with its reason."
+            "entry in ALLOWED (or ALLOWED_GRAPH_QUERY) with its reason."
         )
         return 1
-    print(f"Starlark policy: OK ({len(ALLOWED)} allowed site(s))")
+    print(
+        f"Starlark policy: OK ({len(ALLOWED)} allowed site(s), "
+        f"{len(ALLOWED_GRAPH_QUERY)} allowed graph-query script(s))"
+    )
     return 0
 
 

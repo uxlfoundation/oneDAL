@@ -13,6 +13,8 @@ load(
     "dpc_ilp64_test",
     "dpc_lp64_test",
     "folded_parameters_test",
+    "isa_flags_all_test",
+    "isa_flags_avx2_test",
     "release_layout_test",
     "release_parameters_auto_test",
     "release_parameters_no_test",
@@ -166,6 +168,73 @@ build_date_required_test(
 build_date_invalid_test(
     name = "build_date_invalid_test",
     target_under_test = "@config//:version",
+)
+
+# Each CPU variant's compile actions carry Make's -march and CPU define, and no other ISA flag.
+# The DAAL kernel and a oneAPI module; the --cpu value sets the variants (sse2 is always built).
+isa_flags_avx2_test(
+    name = "daal_kernel_isa_avx2_test",
+    target_under_test = "@onedal//cpp/daal/src/algorithms/hdbscan:kernel",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+    ],
+    family = "daal",
+)
+
+isa_flags_all_test(
+    name = "daal_kernel_isa_all_test",
+    target_under_test = "@onedal//cpp/daal/src/algorithms/hdbscan:kernel",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+        "avx512",
+    ],
+    family = "daal",
+)
+
+isa_flags_avx2_test(
+    name = "oneapi_table_isa_avx2_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/table:table",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+    ],
+    family = "oneapi",
+)
+
+isa_flags_all_test(
+    name = "oneapi_table_isa_all_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/table:table",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+        "avx512",
+    ],
+    family = "oneapi",
+)
+
+# jaccard has a _cpu.cpp and _skx.cpp pair: avx512 builds _skx.cpp in place of _cpu.cpp.
+# The rule is _expected_variants in analysis.bzl.
+isa_flags_avx2_test(
+    name = "oneapi_jaccard_isa_avx2_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/algo/jaccard:jaccard",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+    ],
+    family = "oneapi",
+)
+
+isa_flags_all_test(
+    name = "oneapi_jaccard_isa_all_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/algo/jaccard:jaccard",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+        "avx512",
+    ],
+    family = "oneapi",
 )
 
 # Coverage needs the icx toolchain, so only the coverage CI step runs these (manual).

@@ -205,22 +205,27 @@ KNN_BADARG_TEST("accept if infer data has suitable shape and not empty") {
     REQUIRE_NOTHROW(this->infer(knn_desc, infer_data, train_result.get_model()));
 }
 
-//TODO: Model class should be extended to provide information about task dimensionality
-/*KNN_BADARG_TEST("throws if the number of infer data columns exceeds the number of columns in train") {
+KNN_BADARG_TEST(
+    "throws if the number of infer data columns exceeds the number of columns in train") {
     SKIP_IF(this->not_available_on_device());
     const auto knn_desc = this->get_descriptor();
-    const auto train_result = this->train(knn_desc, this->get_train_data(), this->get_train_responses());
+    const auto train_result =
+        this->train(knn_desc, this->get_train_data(), this->get_train_responses());
     const auto infer_data = this->get_infer_data(2, 3);
-    REQUIRE_THROWS_AS(this->infer(knn_desc, infer_data, train_result.get_model()), invalid_argument);
+    REQUIRE_THROWS_AS(this->infer(knn_desc, infer_data, train_result.get_model()),
+                      invalid_argument);
 }
 
-KNN_BADARG_TEST("throws if the number of infer data columns is less then the number of columns in train") {
+KNN_BADARG_TEST(
+    "throws if the number of infer data columns is less then the number of columns in train") {
     SKIP_IF(this->not_available_on_device());
     const auto knn_desc = this->get_descriptor();
-    const auto train_result = this->train(knn_desc, this->get_train_data(), this->get_train_responses());
+    const auto train_result =
+        this->train(knn_desc, this->get_train_data(), this->get_train_responses());
     const auto infer_data = this->get_infer_data(7, 1);
-    REQUIRE_THROWS_AS(this->infer(knn_desc, infer_data, train_result.get_model()), invalid_argument);
-}*/
+    REQUIRE_THROWS_AS(this->infer(knn_desc, infer_data, train_result.get_model()),
+                      invalid_argument);
+}
 
 KNN_BADARG_TEST("throws if infer data is empty") {
     SKIP_IF(this->not_available_on_device());
