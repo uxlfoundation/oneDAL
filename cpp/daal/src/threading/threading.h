@@ -144,8 +144,8 @@ extern "C"
     DAAL_EXPORT void _daal_run_task_group(void * taskGroupPtr, daal::task * t);
     DAAL_EXPORT void _daal_wait_task_group(void * taskGroupPtr);
 
-    DAAL_EXPORT int _daal_threader_numa_count();
-    DAAL_EXPORT void _daal_threader_execute_in_numa(int node, const void * a, daal::functype_void func);
+    DAAL_EXPORT int _daal_threader_numa_count(int policy);
+    DAAL_EXPORT void _daal_threader_execute_in_numa(int node, const void * a, daal::functype_void func, int policy);
 
     DAAL_EXPORT void _daal_tbb_task_scheduler_free(void *& globalControl);
     DAAL_EXPORT void _daal_tbb_task_scheduler_handle_free(void *& schedulerHandle);
@@ -738,6 +738,17 @@ inline void threader_func_void(const void * a)
     func();
 }
 
+/// How the threading layer places the thread count set by `setNumberOfThreads` on the NUMA nodes.
+enum class NumaPolicy : int
+{
+    /// Fill the physical cores of node 0, then node 1, and so on; hyperthreads only once every core is busy
+    /// (`numa_arena_spill_share`). Suits work that shares one copy of its data.
+    spill = 0,
+    /// Every node in proportion to its concurrency (`numa_arena_share`). Suits work that keeps a copy of its data
+    /// on each node, so that every node's cache and memory bandwidth serve it.
+    spread = 1
+};
+
 /// Threads of the arena of NUMA node `node`: `nThreads`, capped at the nodes' total concurrency, split in
 /// proportion to each node's concurrency so that the arenas add up to it. Every node gets at least one thread when
 /// there are as many threads as nodes; with fewer, some nodes get none, and no node more than its concurrency.
@@ -760,12 +771,42 @@ inline size_t numa_arena_share(const size_t * cumulative, size_t nNodes, size_t 
     return 1 + (beyond + own - 1) * extra / weight - beyond * extra / weight;
 }
 
-/// Number of NUMA nodes the threading layer runs work on, at least 1.
+/// Threads of the arena of NUMA node `node` under `NumaPolicy::spill`: `nThreads`, capped at the nodes' total
+/// concurrency, fill the physical cores node by node in index order. Beyond the cores, the rest is split in
+/// proportion to each node's concurrency beyond its cores, so a node gets hyperthreads only once all cores are busy.
+///
+/// @param[in] cumulative Prefix sums of the default concurrency of the `nNodes` nodes, each at least 1:
+///                       `nNodes + 1` entries, `cumulative[0] == 0`.
+/// @param[in] cores      Prefix sums of the physical cores of the nodes, each at least 1 and at most the node's
+///                       concurrency: `nNodes + 1` entries, `cores[0] == 0`.
+inline size_t numa_arena_spill_share(const size_t * cumulative, const size_t * cores, size_t nNodes, size_t node, size_t nThreads)
+{
+    const size_t total       = cumulative[nNodes];
+    const size_t allCores    = cores[nNodes];
+    const size_t threads     = nThreads < total ? nThreads : total;
+    const size_t coresBefore = cores[node];
+    const size_t ownCores    = cores[node + 1] - coresBefore;
+    if (threads <= allCores)
+    {
+        const size_t left = threads > coresBefore ? threads - coresBefore : 0;
+        return left < ownCores ? left : ownCores;
+    }
+    // Cumulative rounding as in numa_arena_share, over the hyperthreads beyond the cores.
+    const size_t extra       = threads - allCores;
+    const size_t spare       = total - allCores;
+    const size_t spareBefore = cumulative[node] - coresBefore;
+    const size_t ownSpare    = cumulative[node + 1] - cores[node + 1] - spareBefore;
+    return ownCores + (spareBefore + ownSpare) * extra / spare - spareBefore * extra / spare;
+}
+
+/// Number of NUMA nodes the threading layer runs work on under `policy`, at least 1.
+/// With `NumaPolicy::spread` it is every node; with `NumaPolicy::spill`, the nodes that get threads at the thread
+/// count set by `setNumberOfThreads`, nodes `[0, threader_numa_count(NumaPolicy::spill))`.
 /// It is 1 on a single-node host, when the threading backend cannot detect the topology
 /// (oneTBB without `tbbbind`), with a oneTBB runtime before 2023.2, and on a thread pinned by `enableThreadPinning`.
-inline int threader_numa_count()
+inline int threader_numa_count(NumaPolicy policy = NumaPolicy::spill)
 {
-    return _daal_threader_numa_count();
+    return _daal_threader_numa_count(static_cast<int>(policy));
 }
 
 /// Run `func` in the arena bound to NUMA node `node` and wait for it to finish.
@@ -774,9 +815,10 @@ inline int threader_numa_count()
 /// `[0, threader_numa_count())`, `func` runs in the calling thread's arena. That includes a
 /// thread pinned by `enableThreadPinning`, which keeps its CPU.
 ///
-/// Each arena's concurrency is the node's share of the thread count set by
-/// `setNumberOfThreads` (`numa_arena_share`); `threader_get_max_threads_number()` returns it inside
-/// `func`. A node whose share is 0 has no arena, and `func` runs in the calling thread's arena.
+/// Each arena's concurrency is the node's share of the thread count set by `setNumberOfThreads` under `policy`
+/// (`numa_arena_spill_share` or `numa_arena_share`); `threader_get_max_threads_number()` returns it inside
+/// `func`. A node whose share is 0 has no arena, and `func` runs in the calling thread's arena. Each policy has
+/// its own arenas, so callers using different policies do not resize each other's.
 ///
 /// Thread indices are arena-relative: threads of different arenas share the indices
 /// `[0, threader_get_max_threads_number())`. A `static_tls` used from more than one arena
@@ -788,14 +830,15 @@ inline int threader_numa_count()
 ///
 /// @tparam F   Callable object of type `[/* captures */]() -> void`.
 ///
-/// @param[in] node Index of the NUMA node, `0 <= node < threader_numa_count()`.
-/// @param[in] func Callable object to run.
+/// @param[in] node   Index of the NUMA node, `0 <= node < threader_numa_count(policy)`.
+/// @param[in] func   Callable object to run.
+/// @param[in] policy Placement of the thread count on the nodes.
 template <typename F>
-inline void threader_execute_in_numa(int node, const F & func)
+inline void threader_execute_in_numa(int node, const F & func, NumaPolicy policy = NumaPolicy::spill)
 {
     const void * a = static_cast<const void *>(&func);
 
-    _daal_threader_execute_in_numa(node, a, threader_func_void<F>);
+    _daal_threader_execute_in_numa(node, a, threader_func_void<F>, static_cast<int>(policy));
 }
 
 template <typename callableType>

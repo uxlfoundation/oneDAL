@@ -1024,7 +1024,7 @@ bool runtimeSupportsNumaArenas()
     return major > 2023 || (major == 2023 && minor >= 2);
 }
 
-/// One arena per NUMA node. The arenas are sized from the thread count set by
+/// One arena per NUMA node and policy. The arenas are sized from the thread count set by
 /// `setNumberOfThreads` and replaced when it changes; a caller still executing in a replaced
 /// arena keeps it alive through its `std::shared_ptr`. Each arena is initialized when it is built; there are
 /// none with a oneTBB runtime before 2023.2 (see `threader_execute_in_numa`).
@@ -1041,23 +1041,31 @@ public:
         return arenas;
     }
 
-    int arenaCount() const { return static_cast<int>(_nodes.size()); }
-
-    ArenaPtr arena(int node)
+    /// Every node with `spread`; with `spill`, the nodes that get threads, which come first.
+    int arenaCount(daal::NumaPolicy policy)
     {
-        const size_t nThreads = daal::threader_env()->getNumberOfThreads();
+        if (_nodes.empty() || policy == daal::NumaPolicy::spread) return static_cast<int>(_nodes.size());
         tbb::spin_mutex::scoped_lock lock(_mutex);
-        if (nThreads != _nThreads)
-        {
-            rebuild(nThreads);
-        }
-        return _arenas[node];
+        return refresh(policy).used;
+    }
+
+    ArenaPtr arena(int node, daal::NumaPolicy policy)
+    {
+        tbb::spin_mutex::scoped_lock lock(_mutex);
+        return refresh(policy).arenas[node];
     }
 
 private:
+    struct ArenaSet
+    {
+        std::vector<ArenaPtr> arenas;
+        size_t nThreads = 0;
+        int used        = 0;
+    };
+
     // With one node, including the `{-1}` oneTBB returns without `tbbbind`, there are no
     // arenas: `arenaCount()` is 0 and work runs in the caller's arena. Same if an allocation fails.
-    NumaArenas() : _nThreads(0)
+    NumaArenas()
     {
         if (!runtimeSupportsNumaArenas()) return;
         const auto nodes = tbb::info::numa_nodes();
@@ -1065,8 +1073,9 @@ private:
         if (n < 2) return;
         try
         {
-            _arenas.resize(n);
+            for (ArenaSet & set : _sets) set.arenas.resize(n);
             _cumulative.resize(n + 1);
+            _cores.resize(n + 1);
             _nodes.assign(nodes.begin(), nodes.end());
         }
         catch (const std::bad_alloc &)
@@ -1075,37 +1084,59 @@ private:
             return;
         }
         _cumulative[0] = 0;
+        _cores[0]      = 0;
         for (size_t i = 0; i < n; ++i)
         {
-            _cumulative[i + 1] = _cumulative[i] + static_cast<size_t>(tbb::info::default_concurrency(_nodes[i]));
+            const size_t concurrency = static_cast<size_t>(tbb::info::default_concurrency(_nodes[i]));
+            const size_t cores       = static_cast<size_t>(
+                tbb::info::default_concurrency(tbb::task_arena::constraints {}.set_numa_id(_nodes[i]).set_max_threads_per_core(1)));
+            _cumulative[i + 1] = _cumulative[i] + concurrency;
+            _cores[i + 1]      = _cores[i] + std::max<size_t>(1, std::min(cores, concurrency));
         }
     }
 
-    // A node without an arena (share 0, or a failed allocation) runs its work in the caller's arena.
-    void rebuild(size_t nThreads)
+    size_t share(daal::NumaPolicy policy, size_t node, size_t nThreads) const
     {
+        return policy == daal::NumaPolicy::spread ? daal::numa_arena_share(_cumulative.data(), _nodes.size(), node, nThreads) :
+                                                    daal::numa_arena_spill_share(_cumulative.data(), _cores.data(), _nodes.size(), node, nThreads);
+    }
+
+    ArenaSet & refresh(daal::NumaPolicy policy)
+    {
+        ArenaSet & set        = _sets[policy == daal::NumaPolicy::spread ? 1 : 0];
+        const size_t nThreads = daal::threader_env()->getNumberOfThreads();
+        if (nThreads != set.nThreads) rebuild(set, policy, nThreads);
+        return set;
+    }
+
+    // A node without an arena (share 0, or a failed allocation) runs its work in the caller's arena.
+    void rebuild(ArenaSet & set, daal::NumaPolicy policy, size_t nThreads)
+    {
+        set.used = 0;
         for (size_t i = 0; i < _nodes.size(); ++i)
         {
-            const int share = static_cast<int>(daal::numa_arena_share(_cumulative.data(), _nodes.size(), i, nThreads));
-            _arenas[i]      = ArenaPtr();
-            if (!share) continue;
+            const int threads = static_cast<int>(share(policy, i, nThreads));
+            set.arenas[i]     = ArenaPtr();
+            if (!threads) continue;
+            set.used = static_cast<int>(i) + 1;
             try
             {
                 // oneTBB allocates the arena lazily; initializing here keeps a failed allocation out of `execute`.
-                ArenaPtr arena = std::make_shared<tbb::task_arena>(tbb::task_arena::constraints {}.set_numa_id(_nodes[i]).set_max_concurrency(share));
+                ArenaPtr arena =
+                    std::make_shared<tbb::task_arena>(tbb::task_arena::constraints {}.set_numa_id(_nodes[i]).set_max_concurrency(threads));
                 arena->initialize();
-                _arenas[i] = std::move(arena);
+                set.arenas[i] = std::move(arena);
             }
             catch (const std::bad_alloc &)
             {}
         }
-        _nThreads = nThreads;
+        set.nThreads = nThreads;
     }
 
     std::vector<tbb::numa_node_id> _nodes;
     std::vector<size_t> _cumulative;
-    std::vector<ArenaPtr> _arenas;
-    size_t _nThreads;
+    std::vector<size_t> _cores;
+    ArenaSet _sets[2]; // indexed by `NumaPolicy`
     tbb::spin_mutex _mutex;
 };
 
@@ -1120,13 +1151,13 @@ bool isThreadPinned()
 }
 } // namespace
 
-DAAL_EXPORT int _daal_threader_numa_count()
+DAAL_EXPORT int _daal_threader_numa_count(int policy)
 {
     if (isThreadPinned()) return 1;
-    return std::max(1, NumaArenas::instance().arenaCount());
+    return std::max(1, NumaArenas::instance().arenaCount(static_cast<daal::NumaPolicy>(policy)));
 }
 
-DAAL_EXPORT void _daal_threader_execute_in_numa(int node, const void * a, daal::functype_void func)
+DAAL_EXPORT void _daal_threader_execute_in_numa(int node, const void * a, daal::functype_void func, int policy)
 {
     // A pinned thread runs inline before `instance()`, so it never builds the NUMA topology.
     if (isThreadPinned() || node < 0)
@@ -1134,8 +1165,9 @@ DAAL_EXPORT void _daal_threader_execute_in_numa(int node, const void * a, daal::
         func(a);
         return;
     }
-    NumaArenas & arenas              = NumaArenas::instance();
-    const NumaArenas::ArenaPtr arena = node < arenas.arenaCount() ? arenas.arena(node) : NumaArenas::ArenaPtr();
+    const daal::NumaPolicy numaPolicy = static_cast<daal::NumaPolicy>(policy);
+    NumaArenas & arenas               = NumaArenas::instance();
+    const NumaArenas::ArenaPtr arena  = node < arenas.arenaCount(daal::NumaPolicy::spread) ? arenas.arena(node, numaPolicy) : NumaArenas::ArenaPtr();
     if (arena)
     {
         arena->execute([&]() { func(a); });

@@ -148,8 +148,8 @@ typedef void (*_daal_del_task_group_t)(void * taskGroupPtr);
 typedef void (*_daal_run_task_group_t)(void * taskGroupPtr, daal::task * t);
 typedef void (*_daal_wait_task_group_t)(void * taskGroupPtr);
 
-typedef int (*_daal_threader_numa_count_t)();
-typedef void (*_daal_threader_execute_in_numa_t)(int node, const void * a, daal::functype_void func);
+typedef int (*_daal_threader_numa_count_t)(int policy);
+typedef void (*_daal_threader_execute_in_numa_t)(int node, const void * a, daal::functype_void func, int policy);
 
 typedef bool (*_daal_is_in_parallel_t)();
 typedef void (*_daal_threader_isolate_t)(const void *, daal::functype_isolate);
@@ -582,19 +582,19 @@ DAAL_EXPORT void _daal_wait_task_group(void * taskGroupPtr)
     _daal_wait_task_group_ptr(taskGroupPtr);
 }
 
-DAAL_EXPORT int _daal_threader_numa_count()
+DAAL_EXPORT int _daal_threader_numa_count(int policy)
 {
     load_daal_thr_dll();
     static _daal_threader_numa_count_t _daal_threader_numa_count_ptr = (_daal_threader_numa_count_t)load_daal_thr_func("_daal_threader_numa_count");
-    return _daal_threader_numa_count_ptr();
+    return _daal_threader_numa_count_ptr(policy);
 }
 
-DAAL_EXPORT void _daal_threader_execute_in_numa(int node, const void * a, daal::functype_void func)
+DAAL_EXPORT void _daal_threader_execute_in_numa(int node, const void * a, daal::functype_void func, int policy)
 {
     load_daal_thr_dll();
     static _daal_threader_execute_in_numa_t _daal_threader_execute_in_numa_ptr =
         (_daal_threader_execute_in_numa_t)load_daal_thr_func("_daal_threader_execute_in_numa");
-    _daal_threader_execute_in_numa_ptr(node, a, func);
+    _daal_threader_execute_in_numa_ptr(node, a, func, policy);
 }
 
 DAAL_EXPORT bool _daal_is_in_parallel()

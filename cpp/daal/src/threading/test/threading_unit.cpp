@@ -533,23 +533,30 @@ TEST("the conditional loops cover the space and honour inParallel", "[threading]
     }
 }
 
+constexpr NumaPolicy numaPolicies[] = { NumaPolicy::spill, NumaPolicy::spread };
+
 TEST("threader_execute_in_numa runs the callable once, inside or outside the node range", "[threading][unit]")
 {
-    const int nodes = threader_numa_count();
-    REQUIRE(nodes >= 1);
-
-    for (int node = -1; node <= nodes; ++node)
+    for (const NumaPolicy policy : numaPolicies)
     {
-        int calls = 0;
-        threader_execute_in_numa(node, [&]() { ++calls; });
-        REQUIRE(calls == 1);
+        const int nodes = threader_numa_count(policy);
+        REQUIRE(nodes >= 1);
+        REQUIRE(nodes <= threader_numa_count(NumaPolicy::spread));
+
+        for (int node = -1; node <= nodes; ++node)
+        {
+            int calls = 0;
+            threader_execute_in_numa(node, [&]() { ++calls; }, policy);
+            REQUIRE(calls == 1);
+        }
     }
 }
 
 TEST("loops run through threader_execute_in_numa cover their space with arena-relative thread indices", "[threading][unit]")
 {
-    constexpr int64_t n = 200000;
-    const int nodes     = threader_numa_count();
+    const NumaPolicy policy = GENERATE(NumaPolicy::spill, NumaPolicy::spread);
+    constexpr int64_t n     = 200000;
+    const int nodes         = threader_numa_count(policy);
 
     // All nodes at once from a parallel loop, the way a caller spreads work over the arenas.
     std::vector<std::unique_ptr<VisitLog> > logs;
@@ -560,14 +567,17 @@ TEST("loops run through threader_execute_in_numa cover their space with arena-re
     std::atomic<bool> threadIdOutOfRange { false };
 
     threader_for(nodes, 1, [&](int64_t node) {
-        threader_execute_in_numa(static_cast<int>(node), [&]() {
-            ThreadIdLog threads;
-            threader_for(n, 1, [&](int64_t i) {
-                logs[static_cast<size_t>(node)]->mark(i);
-                threads.mark();
-            });
-            if (!threads.inRange()) threadIdOutOfRange.store(true, std::memory_order_relaxed);
-        });
+        threader_execute_in_numa(
+            static_cast<int>(node),
+            [&]() {
+                ThreadIdLog threads;
+                threader_for(n, 1, [&](int64_t i) {
+                    logs[static_cast<size_t>(node)]->mark(i);
+                    threads.mark();
+                });
+                if (!threads.inRange()) threadIdOutOfRange.store(true, std::memory_order_relaxed);
+            },
+            policy);
     });
 
     for (const auto & log : logs)
@@ -617,9 +627,67 @@ TEST("NUMA arena shares add up to the thread count and follow each node's concur
     }
 }
 
+TEST("NUMA spill shares fill the cores node by node before any hyperthread", "[threading][unit]")
+{
+    // concurrency and cores per node; the shares are checked against the prefix sums built here.
+    auto shares = [](const std::vector<size_t> & concurrency, const std::vector<size_t> & cores, size_t nThreads) {
+        std::vector<size_t> cumulative(concurrency.size() + 1, 0), coreSums(concurrency.size() + 1, 0);
+        for (size_t i = 0; i < concurrency.size(); ++i)
+        {
+            cumulative[i + 1] = cumulative[i] + concurrency[i];
+            coreSums[i + 1]   = coreSums[i] + cores[i];
+        }
+        std::vector<size_t> result;
+        for (size_t i = 0; i < concurrency.size(); ++i)
+            result.push_back(numa_arena_spill_share(cumulative.data(), coreSums.data(), concurrency.size(), i, nThreads));
+        return result;
+    };
+    const std::vector<size_t> c4 { 128, 128, 128, 128 }, p4 { 64, 64, 64, 64 };
+    REQUIRE(shares(c4, p4, 1) == std::vector<size_t> { 1, 0, 0, 0 });
+    REQUIRE(shares(c4, p4, 64) == std::vector<size_t> { 64, 0, 0, 0 });
+    REQUIRE(shares(c4, p4, 65) == std::vector<size_t> { 64, 1, 0, 0 });
+    REQUIRE(shares(c4, p4, 192) == std::vector<size_t> { 64, 64, 64, 0 });
+    REQUIRE(shares(c4, p4, 256) == std::vector<size_t> { 64, 64, 64, 64 });
+    // Past the cores, the hyperthreads go to every node, not to node 0 first.
+    REQUIRE(shares(c4, p4, 260) == std::vector<size_t> { 65, 65, 65, 65 });
+    REQUIRE(shares(c4, p4, 1000) == std::vector<size_t> { 128, 128, 128, 128 });
+    // Without hyperthreads it fills the concurrency.
+    REQUIRE(shares({ 10, 6 }, { 10, 6 }, 12) == std::vector<size_t> { 10, 2 });
+    for (const auto & shape : { std::make_pair(std::vector<size_t> { 14, 6, 10 }, std::vector<size_t> { 7, 3, 5 }),
+                                std::make_pair(std::vector<size_t> { 2, 128 }, std::vector<size_t> { 1, 64 }),
+                                std::make_pair(std::vector<size_t> { 4, 4, 4 }, std::vector<size_t> { 4, 4, 4 }) })
+    {
+        const auto & concurrency = shape.first;
+        const auto & cores       = shape.second;
+        size_t total = 0, allCores = 0;
+        for (size_t i = 0; i < concurrency.size(); ++i)
+        {
+            total += concurrency[i];
+            allCores += cores[i];
+        }
+        for (size_t nThreads = 1; nThreads <= total + 2; ++nThreads)
+        {
+            CAPTURE(nThreads);
+            const auto s = shares(concurrency, cores, nThreads);
+            size_t sum   = 0;
+            bool empty   = false;
+            for (size_t i = 0; i < s.size(); ++i)
+            {
+                REQUIRE(s[i] <= (nThreads <= allCores ? cores[i] : concurrency[i]));
+                if (nThreads >= allCores) REQUIRE(s[i] >= cores[i]);
+                // The nodes that get threads come first.
+                if (empty) REQUIRE(s[i] == 0);
+                empty = empty || s[i] == 0;
+                sum += s[i];
+            }
+            REQUIRE(sum == std::min(nThreads, total));
+        }
+    }
+}
+
 TEST("NUMA arenas share the thread count set by setNumberOfThreads", "[threading][unit]")
 {
-    const int nodes = threader_numa_count();
+    const int nodes = threader_numa_count(NumaPolicy::spread);
     if (nodes < 2) return;
 
     const size_t savedThreads = threader_get_threads_number();
@@ -627,7 +695,7 @@ TEST("NUMA arenas share the thread count set by setNumberOfThreads", "[threading
         std::vector<int> result(static_cast<size_t>(nodes));
         for (int node = 0; node < nodes; ++node)
         {
-            threader_execute_in_numa(node, [&]() { result[static_cast<size_t>(node)] = threader_get_max_threads_number(); });
+            threader_execute_in_numa(node, [&]() { result[static_cast<size_t>(node)] = threader_get_max_threads_number(); }, NumaPolicy::spread);
         }
         return result;
     };
@@ -655,9 +723,39 @@ TEST("NUMA arenas share the thread count set by setNumberOfThreads", "[threading
     REQUIRE(restored == initial);
 }
 
+TEST("NUMA spill arenas fill node 0 first and leave the spread arenas alone", "[threading][unit]")
+{
+    const int nodes = threader_numa_count(NumaPolicy::spread);
+    if (nodes < 2) return;
+
+    const size_t savedThreads = threader_get_threads_number();
+    auto arenaThreads         = [&](NumaPolicy policy) {
+        std::vector<int> result(static_cast<size_t>(nodes), 0);
+        for (int node = 0; node < threader_numa_count(policy); ++node)
+        {
+            threader_execute_in_numa(node, [&]() { result[static_cast<size_t>(node)] = threader_get_max_threads_number(); }, policy);
+        }
+        return result;
+    };
+
+    // Two threads fit in node 0's cores, so spill uses one node while spread still gives each node one.
+    services::Environment::getInstance()->setNumberOfThreads(2);
+    const int spillNodes            = threader_numa_count(NumaPolicy::spill);
+    const std::vector<int> spill    = arenaThreads(NumaPolicy::spill);
+    const std::vector<int> spread   = arenaThreads(NumaPolicy::spread);
+    const std::vector<int> spillNow = arenaThreads(NumaPolicy::spill);
+    services::Environment::getInstance()->setNumberOfThreads(savedThreads);
+
+    REQUIRE(spillNodes == 1);
+    REQUIRE(spill[0] == 2);
+    REQUIRE(spread[0] == 1);
+    REQUIRE(spread[1] == 1);
+    REQUIRE(spillNow == spill);
+}
+
 TEST("NUMA arenas can be first entered from a worker whose slot index exceeds their size", "[threading][unit]")
 {
-    const int nodes           = threader_numa_count();
+    const int nodes           = threader_numa_count(NumaPolicy::spread);
     const size_t savedThreads = threader_get_threads_number();
     if (nodes < 2 || savedThreads < 4 * static_cast<size_t>(nodes)) return;
 
@@ -681,7 +779,7 @@ TEST("NUMA arenas can be first entered from a worker whose slot index exceeds th
         if (claimed.exchange(true)) return;
         for (int node = 0; node < nodes; ++node)
         {
-            threader_execute_in_numa(node, [&]() { entered.fetch_add(1); });
+            threader_execute_in_numa(node, [&]() { entered.fetch_add(1); }, NumaPolicy::spread);
         }
     });
     services::Environment::getInstance()->setNumberOfThreads(savedThreads);
@@ -692,7 +790,7 @@ TEST("NUMA arenas can be first entered from a worker whose slot index exceeds th
 
 TEST("a NUMA arena replaced by a new thread count stays alive for the thread still inside it", "[threading][unit]")
 {
-    const int nodes           = threader_numa_count();
+    const int nodes           = threader_numa_count(NumaPolicy::spread);
     const size_t savedThreads = threader_get_threads_number();
     if (nodes < 2 || savedThreads < 2 * static_cast<size_t>(nodes)) return;
 
@@ -702,16 +800,19 @@ TEST("a NUMA arena replaced by a new thread count stays alive for the thread sti
     int before = 0, after = 0;
 
     std::thread worker([&]() {
-        threader_execute_in_numa(0, [&]() {
-            before = threader_get_max_threads_number();
-            {
-                std::unique_lock<std::mutex> lock(m);
-                inside = true;
-                cv.notify_all();
-                cv.wait(lock, [&]() { return rebuilt; });
-            }
-            after = threader_get_max_threads_number();
-        });
+        threader_execute_in_numa(
+            0,
+            [&]() {
+                before = threader_get_max_threads_number();
+                {
+                    std::unique_lock<std::mutex> lock(m);
+                    inside = true;
+                    cv.notify_all();
+                    cv.wait(lock, [&]() { return rebuilt; });
+                }
+                after = threader_get_max_threads_number();
+            },
+            NumaPolicy::spread);
     });
 
     {
@@ -721,7 +822,7 @@ TEST("a NUMA arena replaced by a new thread count stays alive for the thread sti
     // The new count replaces every arena, including the one the worker is executing in.
     services::Environment::getInstance()->setNumberOfThreads(static_cast<size_t>(nodes));
     int replaced = 0;
-    threader_execute_in_numa(0, [&]() { replaced = threader_get_max_threads_number(); });
+    threader_execute_in_numa(0, [&]() { replaced = threader_get_max_threads_number(); }, NumaPolicy::spread);
     {
         std::lock_guard<std::mutex> lock(m);
         rebuilt = true;
@@ -746,7 +847,8 @@ int currentOsNumaNode()
 
 TEST("threader_execute_in_numa keeps each arena's threads on one NUMA node", "[threading][unit]")
 {
-    const int nodes = threader_numa_count();
+    const NumaPolicy policy = GENERATE(NumaPolicy::spill, NumaPolicy::spread);
+    const int nodes         = threader_numa_count(policy);
     if (nodes < 2) return;
 
     // OS node indices need not equal the threading layer's node indices, so each arena is only
@@ -757,14 +859,17 @@ TEST("threader_execute_in_numa keeps each arena's threads on one NUMA node", "[t
 
     for (int node = 0; node < nodes; ++node)
     {
-        threader_execute_in_numa(node, [&]() {
-            const int expected = currentOsNumaNode();
-            threader_for(n, 1, [&](int64_t i) {
-                (void)i;
-                if (currentOsNumaNode() != expected) leftNode.store(true, std::memory_order_relaxed);
-            });
-            osNodeOfArena[static_cast<size_t>(node)] = expected;
-        });
+        threader_execute_in_numa(
+            node,
+            [&]() {
+                const int expected = currentOsNumaNode();
+                threader_for(n, 1, [&](int64_t i) {
+                    (void)i;
+                    if (currentOsNumaNode() != expected) leftNode.store(true, std::memory_order_relaxed);
+                });
+                osNodeOfArena[static_cast<size_t>(node)] = expected;
+            },
+            policy);
     }
 
     REQUIRE(!leftNode.load(std::memory_order_relaxed));
@@ -790,7 +895,7 @@ private:
 
 TEST("threads pinned by enableThreadPinning see one node and run threader_execute_in_numa inline", "[threading][unit]")
 {
-    const int nodes = threader_numa_count();
+    const int nodes = threader_numa_count(NumaPolicy::spread);
     if (nodes < 2) return;
 
     services::Environment::getInstance()->enableThreadPinning(true);
@@ -807,7 +912,7 @@ TEST("threads pinned by enableThreadPinning see one node and run threader_execut
     std::atomic<int64_t> calls { 0 };
     const auto body = [&]() {
         threader_for(n, 1, [&](int64_t) {
-            if (threader_numa_count() != 1) sawManyNodes.store(true, std::memory_order_relaxed);
+            if (threader_numa_count() != 1 || threader_numa_count(NumaPolicy::spread) != 1) sawManyNodes.store(true, std::memory_order_relaxed);
             const std::thread::id caller = std::this_thread::get_id();
             threader_execute_in_numa(nodes - 1, [&]() {
                 if (std::this_thread::get_id() != caller) leftThread.store(true, std::memory_order_relaxed);
@@ -823,7 +928,7 @@ TEST("threads pinned by enableThreadPinning see one node and run threader_execut
     REQUIRE(!leftThread.load(std::memory_order_relaxed));
     REQUIRE(calls.load(std::memory_order_relaxed) == n);
     // Leaving the pinner's arena unpins the thread, so it sees every node again.
-    REQUIRE(threader_numa_count() == nodes);
+    REQUIRE(threader_numa_count(NumaPolicy::spread) == nodes);
 }
 #endif
 
