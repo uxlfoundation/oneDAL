@@ -34,17 +34,6 @@ struct compute_ops_dispatcher<data_parallel_policy, Float, Method, Task> {
             KERNEL_SINGLE_NODE_GPU(backend::compute_kernel_gpu<Float, Method, Task>)>;
         return kernel_dispatcher_t()(ctx, desc, input);
     }
-
-    void operator()(const data_parallel_policy& ctx,
-                    const descriptor_base<Task>& desc,
-                    const table& y0,
-                    const table& y1,
-                    double& res) {
-        using kernel_dispatcher_t = dal::backend::kernel_dispatcher<
-            KERNEL_SINGLE_NODE_CPU(backend::compute_kernel_cpu<Float, Method, Task>),
-            KERNEL_SINGLE_NODE_GPU(backend::compute_kernel_gpu<Float, Method, Task>)>;
-        kernel_dispatcher_t()(ctx, desc, y0, y1, res);
-    }
 };
 
 #define INSTANTIATE(F, M, T) \

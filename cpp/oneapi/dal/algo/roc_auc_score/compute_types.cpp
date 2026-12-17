@@ -39,7 +39,8 @@ using detail::v1::compute_result_impl;
 namespace v1 {
 
 template <typename Task>
-compute_input<Task>::compute_input(const table& y0, const table& y1) : impl_(new compute_input_impl<Task>(y0, y1)) {}
+compute_input<Task>::compute_input(const table& y0, const table& y1)
+        : impl_(new compute_input_impl<Task>(y0, y1)) {}
 
 template <typename Task>
 const table& compute_input<Task>::get_y0() const {

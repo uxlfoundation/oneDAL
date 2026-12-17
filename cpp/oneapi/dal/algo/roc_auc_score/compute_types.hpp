@@ -45,11 +45,17 @@ class compute_input : public base {
 public:
     using task_t = Task;
 
-    /// Creates a new instance of the class with the given y0 and y1.
+    /// Creates a new instance of the class with the given labels and scores.
     compute_input(const table& y0, const table& y1);
 
+    /// An $n \\times 1$ table with the true labels, 0 for the negative class and 1 for the
+    /// positive class.
     /// @remark default = table{}
     const table& get_y0() const;
+
+    /// An $n \\times 1$ table with the predicted scores; a higher score means the positive class
+    /// is more likely.
+    /// @remark default = table{}
     const table& get_y1() const;
 
     auto& set_y0(const table& y0) {
@@ -82,7 +88,8 @@ public:
     /// Creates a new instance of the class with the default property values.
     compute_result();
 
-    /// A double with the roc_auc_score.
+    /// The area under the ROC curve; tied scores count as half-correct pairs.
+    /// @remark default = 0.0
     double get_score() const;
 
     auto& set_score(double value) {

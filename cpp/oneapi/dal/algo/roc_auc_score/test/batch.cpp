@@ -40,7 +40,7 @@ public:
         const table y0 = homogen_table::wrap(labels.data(), row_count, 1);
         const table y1 = homogen_table::wrap(scores.data(), row_count, 1);
         const auto desc = roc_auc_score::descriptor<Float, Method>{};
-        return dal::compute(this->get_policy(), desc, y0, y1).get_score();
+        return this->compute(desc, y0, y1).get_score();
     }
 
     /// Mann-Whitney rank-sum form with average ranks for ties.
@@ -121,6 +121,25 @@ TEMPLATE_LIST_TEST_M(roc_auc_score_batch_test,
 }
 
 TEMPLATE_LIST_TEST_M(roc_auc_score_batch_test,
+                     "roc_auc_score ties positive and negative zero",
+                     "[roc_auc_score][integration][batch]",
+                     roc_auc_types) {
+    SKIP_IF(this->not_float64_friendly());
+    using Float = std::tuple_element_t<0, TestType>;
+    // Positives at +0.0 and negatives at -0.0 score 1.0 instead of 0.5 if the zeros split.
+    const std::int64_t row_count = GENERATE(5, 100003);
+    std::vector<Float> labels(row_count), scores(row_count);
+    for (std::int64_t i = 0; i < row_count; ++i) {
+        labels[i] = Float(i % 2);
+        scores[i] = (i % 2) ? Float(0) : -Float(0);
+    }
+    scores[0] = Float(-1);
+    const double expected = this->reference_score(labels, scores);
+    CAPTURE(row_count, expected);
+    REQUIRE(std::abs(this->compute_score(labels, scores) - expected) < 1e-12);
+}
+
+TEMPLATE_LIST_TEST_M(roc_auc_score_batch_test,
                      "roc_auc_score matches rank-sum reference",
                      "[roc_auc_score][integration][batch]",
                      roc_auc_types) {
@@ -135,7 +154,6 @@ TEMPLATE_LIST_TEST_M(roc_auc_score_batch_test,
                      "[roc_auc_score][integration][batch]",
                      roc_auc_types) {
     SKIP_IF(this->not_float64_friendly());
-    SKIP_IF(!this->get_policy().is_gpu());
     using Float = std::tuple_element_t<0, TestType>;
     const std::vector<Float> labels = { 1, 1, 1 };
     const std::vector<Float> scores = { 0.1, 0.2, 0.3 };

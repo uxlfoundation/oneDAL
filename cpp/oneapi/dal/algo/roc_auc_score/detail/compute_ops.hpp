@@ -28,14 +28,6 @@ struct compute_ops_dispatcher {
     compute_result<Task> operator()(const Context&,
                                     const descriptor_base<Task>& desc,
                                     const compute_input<Task>&) const;
-
-#ifdef ONEDAL_DATA_PARALLEL
-    void operator()(const Context&,
-                    const descriptor_base<Task>& desc,
-                    const table& y0,
-                    const table& y1,
-                    double& res);
-#endif
 };
 
 template <typename Descriptor>
@@ -64,13 +56,6 @@ struct compute_ops {
             compute_ops_dispatcher<Context, float_t, method_t, task_t>()(ctx, desc, input);
         return result;
     }
-
-#ifdef ONEDAL_DATA_PARALLEL
-    template <typename Context>
-    void operator()(const Context& ctx, const Descriptor& desc, const table& y0, const table& y1, double& res) {
-        compute_ops_dispatcher<Context, float_t, method_t, task_t>()(ctx, desc, y0, y1, res);
-    }
-#endif
 };
 
 } // namespace v1

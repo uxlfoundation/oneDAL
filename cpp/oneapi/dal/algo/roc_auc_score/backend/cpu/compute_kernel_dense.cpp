@@ -14,6 +14,8 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <cmath>
+
 #include <daal/include/data_management/data/internal/roc_auc_score.h>
 
 #include "oneapi/dal/algo/roc_auc_score/backend/cpu/compute_kernel.hpp"
@@ -43,6 +45,11 @@ static result_t call_daal_kernel(const context_cpu& ctx,
 
     // rocAucScore takes NumericTablePtr, which is a bit unusual
     double score = daal::data_management::internal::rocAucScore<Float>(daal_y0, daal_y1);
+    // DAAL divides by positives * negatives, so a single class gives a non-finite score.
+    if (!std::isfinite(score)) {
+        throw domain_error(dal::detail::error_messages::
+                               input_responses_contain_only_one_unique_value_expect_two());
+    }
     return result_t().set_score(score);
 }
 
@@ -58,16 +65,6 @@ struct compute_kernel_cpu<Float, method::dense, task::compute> {
                         const input_t& input) const {
         return compute<Float>(ctx, desc, input);
     }
-
-#ifdef ONEDAL_DATA_PARALLEL
-    void operator()(const context_cpu& ctx,
-                    const descriptor_t& desc,
-                    const table& y0,
-                    const table& y1,
-                    double& res) const {
-        throw unimplemented(dal::detail::error_messages::method_not_implemented());
-    }
-#endif
 };
 
 template struct compute_kernel_cpu<float, method::dense, task::compute>;
