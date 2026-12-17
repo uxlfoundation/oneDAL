@@ -228,15 +228,18 @@ TEST("Dense bridge copies a source type without an adapter and honors forced cop
 }
 
 #ifdef ONEDAL_DATA_PARALLEL
-TEST("The DAAL bridge copies USM device tables to host memory", "[interop-model][device]") {
+TEST("The DAAL bridge copies queue-backed dense tables after their input event",
+     "[interop-model][device]") {
     DECLARE_TEST_POLICY(policy);
     auto& queue = policy.get_queue();
+    const auto alloc = GENERATE(sycl::usm::alloc::device, sycl::usm::alloc::shared);
     const float columns[]{ 1.f, 3.f, 5.f, 2.f, 4.f, 6.f };
     dm::NumericTablePtr legacy;
     {
-        auto device_data = array<float>::empty(queue, 6, sycl::usm::alloc::device);
-        queue.memcpy(device_data.get_mutable_data(), columns, sizeof(columns)).wait_and_throw();
-        const auto source = homogen_table::wrap(device_data, 3, 2, data_layout::column_major);
+        auto data = array<float>::empty(queue, 6, alloc);
+        const auto ready = queue.memcpy(data.get_mutable_data(), columns, sizeof(columns));
+        const auto source =
+            homogen_table::wrap(queue, data.get_data(), 3, 2, { ready }, data_layout::column_major);
         legacy = interop::convert_to_daal_table<float>(source);
         REQUIRE(dynamic_cast<dm::HomogenNumericTable<float>*>(legacy.get()) != nullptr);
     }
@@ -246,25 +249,33 @@ TEST("The DAAL bridge copies USM device tables to host memory", "[interop-model]
     check_dense(restored, 3, 2, std::vector<float>{ 1, 2, 3, 4, 5, 6 });
 }
 
-TEST("The DAAL bridge copies USM device CSR data and indices to host memory",
+TEST("The DAAL bridge copies queue-backed CSR tables after all input events",
      "[interop-model][device]") {
     DECLARE_TEST_POLICY(policy);
     auto& queue = policy.get_queue();
+    const auto alloc = GENERATE(sycl::usm::alloc::device, sycl::usm::alloc::shared);
     const sparse_fixture fixture;
     dm::CSRNumericTablePtr legacy;
     {
-        const auto to_device = [&](const auto& host) {
-            using value_t = typename std::decay_t<decltype(host)>::value_type;
-            auto device = array<value_t>::empty(queue, host.size(), sycl::usm::alloc::device);
-            queue.memcpy(device.get_mutable_data(), host.data(), host.size() * sizeof(value_t))
-                .wait_and_throw();
-            return device;
-        };
-        const auto source = csr_table{ to_device(fixture.values),
-                                       to_device(fixture.zero_columns),
-                                       to_device(fixture.zero_offsets),
-                                       fixture.columns,
-                                       sparse_indexing::zero_based };
+        auto data = array<float>::empty(queue, fixture.values.size(), alloc);
+        auto indices = array<std::int64_t>::empty(queue, fixture.zero_columns.size(), alloc);
+        auto offsets = array<std::int64_t>::empty(queue, fixture.zero_offsets.size(), alloc);
+        const auto values_ready =
+            queue.memcpy(data.get_mutable_data(), fixture.values.data(), sizeof(fixture.values));
+        const auto indices_ready = queue.memcpy(indices.get_mutable_data(),
+                                                fixture.zero_columns.data(),
+                                                sizeof(fixture.zero_columns));
+        const auto offsets_ready = queue.memcpy(offsets.get_mutable_data(),
+                                                fixture.zero_offsets.data(),
+                                                sizeof(fixture.zero_offsets));
+        const auto source = csr_table::wrap(queue,
+                                            data.get_data(),
+                                            indices.get_data(),
+                                            offsets.get_data(),
+                                            fixture.rows,
+                                            fixture.columns,
+                                            sparse_indexing::zero_based,
+                                            { values_ready, indices_ready, offsets_ready });
         legacy = interop::convert_to_daal_table<float>(source);
         REQUIRE(dynamic_cast<interop::host_csr_table_adapter<float>*>(legacy.get()) == nullptr);
     }

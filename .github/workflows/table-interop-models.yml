@@ -44,10 +44,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y z3
           curl --fail --location --retry 3 -o lean.tar.zst https://github.com/leanprover/lean4/releases/download/v4.12.0/lean-4.12.0-linux.tar.zst
-          curl --fail --location --retry 3 -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          # TLC 1.7.4 release asset ID keeps the download independent of tag changes.
+          curl --fail --location --retry 3 -H 'Accept: application/octet-stream' -o tla2tools.jar https://api.github.com/repos/tlaplus/tlaplus/releases/assets/184694200
           sha256sum -c <<'SUMS'
           2659fc3bfb3955c118e727346c4d894799c69cfbbc2238f6d625fd4f5ad2d929  lean.tar.zst
-          60f4f0a3d591b159868005c3a00c76859b4cd709a8a7817a414b6e9380f0875f  tla2tools.jar
+          936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  tla2tools.jar
           SUMS
           tar --zstd -xf lean.tar.zst
           echo "$RUNNER_TEMP/lean-4.12.0-linux/bin" >> "$GITHUB_PATH"

@@ -19,7 +19,8 @@
 
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Readers, OmitRetain, EarlyRelease
+CONSTANTS OmitRetain, EarlyRelease, ReleaseOnPublish
+Views == {"values", "columns", "offsets"}
 VARIABLES source, bridge, leases, phase, freed, blockReleases
 vars == <<source, bridge, leases, phase, freed, blockReleases>>
 
@@ -28,47 +29,56 @@ vars == <<source, bridge, leases, phase, freed, blockReleases>>
 Init == /\ source = TRUE /\ bridge = TRUE /\ leases = {}
         /\ phase = "idle" /\ freed = 0 /\ blockReleases = 0
 
-BackingHeld(s, b, l) == s \/ (b /\ ~OmitRetain) \/ l /= {}
+BlockHeld(p) == p \in {"acquired", "published"}
+BackingHeld(s, b, p) == s \/ (b /\ ~OmitRetain) \/ BlockHeld(p)
 
 DropSource ==
     /\ source
     /\ source' = FALSE
-    /\ freed' = IF BackingHeld(FALSE, bridge, leases) THEN freed ELSE freed + 1
+    /\ freed' = IF BackingHeld(FALSE, bridge, phase) THEN freed ELSE freed + 1
     /\ UNCHANGED <<bridge, leases, phase, blockReleases>>
 
 DropBridge ==
     /\ bridge
     /\ bridge' = FALSE
-    /\ freed' = IF BackingHeld(source, FALSE, leases) \/ freed # 0
+    /\ freed' = IF BackingHeld(source, FALSE, phase) \/ freed # 0
                 THEN freed ELSE freed + 1
     /\ UNCHANGED <<source, leases, phase, blockReleases>>
 
-TakeBlock(r) ==
+AcquireBlock ==
     /\ bridge /\ phase = "idle" /\ freed = 0
-    /\ leases' = {r} /\ phase' = "borrowed"
-    /\ UNCHANGED <<source, bridge, freed, blockReleases>>
+    /\ phase' = "acquired"
+    /\ UNCHANGED <<source, bridge, leases, freed, blockReleases>>
 
-ShareBlock(r) ==
-    /\ phase = "borrowed" /\ r \notin leases
-    /\ leases' = leases \cup {r}
-    /\ UNCHANGED <<source, bridge, phase, freed, blockReleases>>
+RejectBlock ==
+    /\ bridge /\ phase = "idle" /\ freed = 0
+    /\ phase' = "rejected"
+    /\ UNCHANGED <<source, bridge, leases, freed, blockReleases>>
+
+PublishViews ==
+    /\ phase = "acquired"
+    /\ phase' = "published"
+    /\ leases' = Views
+    /\ blockReleases' = blockReleases + (IF ReleaseOnPublish THEN 1 ELSE 0)
+    /\ UNCHANGED <<source, bridge, freed>>
 
 DropView(r) ==
     LET remaining == leases \ {r}
+        nextPhase == IF remaining = {} THEN "returned" ELSE phase
         release == remaining = {} \/ EarlyRelease
     IN /\ r \in leases
        /\ leases' = remaining
-       /\ phase' = IF remaining = {} THEN "returned" ELSE phase
+       /\ phase' = nextPhase
        /\ blockReleases' = blockReleases + (IF release THEN 1 ELSE 0)
-       /\ freed' = IF BackingHeld(source, bridge, remaining) \/ freed # 0
+       /\ freed' = IF BackingHeld(source, bridge, nextPhase) \/ freed # 0
                    THEN freed ELSE freed + 1
        /\ UNCHANGED <<source, bridge>>
 
-Next == DropSource \/ DropBridge
-        \/ \E r \in Readers : TakeBlock(r) \/ ShareBlock(r) \/ DropView(r)
+Next == DropSource \/ DropBridge \/ AcquireBlock \/ RejectBlock \/ PublishViews
+        \/ \E r \in Views : DropView(r)
 
 Spec == Init /\ [][Next]_vars
-LiveBacking == (source \/ bridge \/ leases /= {}) => freed = 0
-FinalFree == freed = IF source \/ bridge \/ leases /= {} THEN 0 ELSE 1
+LiveBacking == (source \/ bridge \/ BlockHeld(phase)) => freed = 0
+FinalFree == freed = IF source \/ bridge \/ BlockHeld(phase) THEN 0 ELSE 1
 BlockReturn == blockReleases = IF phase = "returned" THEN 1 ELSE 0
 =============================================================================

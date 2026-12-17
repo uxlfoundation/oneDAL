@@ -40,7 +40,7 @@ fail() {
 check_tlc() {
     local model=$1 configuration=$2 expected=${3-}
     local output=$logs/$configuration.log rc=0
-    java -cp "$tla_jar" tlc2.TLC -workers 1 -noGenerateSpecTE \
+    java -cp "$tla_jar" tlc2.TLC -workers 1 \
         -metadir "$logs/states/$configuration" -config "$configuration.cfg" "$model.tla" \
         > "$output" 2>&1 || rc=$?
     if [[ -n $expected ]]; then
@@ -62,19 +62,24 @@ for model in Ownership Representation; do
     printf 'PASS %s.lean\n' "$model"
 done
 
-for model in BlockBounds CSRRebase; do
-    output=$logs/$model.z3.log
+check_z3() {
+    local model=$1 expected=$2 output=$logs/$1.z3.log
     z3 -T:30 "$model.smt2" > "$output" 2>&1 || fail "$output"
-    [[ $(cat -- "$output") = $'sat\nunsat' ]] || fail "$output"
-    printf 'PASS %s.smt2 (sat, unsat)\n' "$model"
-done
+    [[ $(cat -- "$output") = "$expected" ]] || fail "$output"
+    printf 'PASS %s.smt2 (%s)\n' "$model" "${expected//$'\n'/, }"
+}
+
+check_z3 BlockBounds $'sat\nunsat\nunsat'
+check_z3 CSRRebase $'sat\nunsat'
 
 check_tlc Ownership Ownership
 check_tlc Ownership MissingRetain LiveBacking
 check_tlc Ownership PrematureReturn BlockReturn
+check_tlc Ownership CopiedBlockOwner BlockReturn
 check_tlc Representation Representation
 check_tlc Representation UnshiftedCSR PrefixValues
 check_tlc Representation WrongLayout PrefixValues
 check_tlc Representation MissedCopy Policy
+check_tlc Representation SkippedDependency ReadyAtConversion
 check_tlc RejectedBlock RejectedBlock
 check_tlc RejectedBlock WritableAdapter ReadOnly

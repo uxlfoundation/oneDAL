@@ -27,16 +27,16 @@ same oracles.
 
 | Check | Contract and source |
 | --- | --- |
-| [TLC ownership](Ownership.tla) | A DAAL alias retains the oneAPI buffer after the source handle dies. Reverse views keep the DAAL block and its backing allocation alive. The model tracks up to three views of one acquired block. [Forward capture](../../../cpp/oneapi/dal/backend/interop/daal_object_owner.hpp) and [reverse capture](../../../cpp/oneapi/dal/backend/interop/table_conversion.hpp) |
-| [TLC representation](Representation.tla) | Row-major, column-major and one-based or zero-based CSR input produce the same logical 3 x 3 matrix. The fixture includes an empty row and a nonzero in the last column. A forced copy or a source type without an adapter selects the copy path. [Conversion selection](../../../cpp/oneapi/dal/backend/interop/table_conversion.hpp) and [CSR rebase](../../../cpp/oneapi/dal/table/backend/interop/host_csr_table_adapter.cpp) |
+| [TLC ownership](Ownership.tla) | A DAAL alias retains the oneAPI buffer after the source handle dies. A successful reverse acquisition publishes values, column indices and row offsets. The block is returned once after all three views expire. A rejected acquisition publishes no views and returns no block. [Forward capture](../../../cpp/oneapi/dal/backend/interop/daal_object_owner.hpp) and [reverse capture](../../../cpp/oneapi/dal/backend/interop/table_conversion.hpp) |
+| [TLC representation](Representation.tla) | Row-major, column-major and one-based or zero-based CSR input produce the same logical 3 x 3 matrix. Queue-backed inputs become ready before conversion. The copy path covers queue-backed input, a forced copy and types without an adapter. [Conversion selection](../../../cpp/oneapi/dal/backend/interop/table_conversion.hpp) and [CSR rebase](../../../cpp/oneapi/dal/table/backend/interop/host_csr_table_adapter.cpp) |
 | [TLC reject and retry](RejectedBlock.tla) | Two clients submit an unsupported write to a CSR adapter and then retry with a read-only request. Rejection preserves the data, each acquired block is returned, and under weak fairness every client finishes. [Adapter status](../../../cpp/oneapi/dal/table/backend/interop/host_csr_table_adapter.cpp) |
 | [Lean representation](Representation.lean) and [Lean ownership](Ownership.lean) | Proves bounds and injectivity for both dense layouts, the CSR shift and its inverse, preservation of sparse row membership and length, and the lifetime invariant for any finite sequence of modeled handle/view changes. |
-| [Z3 block bounds](BlockBounds.smt2) and [Z3 CSR offsets](CSRRebase.smt2) | Z3 proves that clipping a DAAL block request to the remaining rows keeps the endpoint in range even for unsigned counts. The CSR model checks the bound needed to shift offsets by one. [DAAL dense block](../../../cpp/daal/include/data_management/data/homogen_numeric_table.h) and [CSR adapter](../../../cpp/oneapi/dal/table/backend/interop/host_csr_table_adapter.cpp) |
+| [Z3 block bounds](BlockBounds.smt2) and [Z3 CSR offsets](CSRRebase.smt2) | Z3 proves that DAAL block clipping keeps the endpoint in range and selects exactly the requested rows that exist in the table. The checks use unsigned 64-bit positions and counts. The CSR model checks the bound needed to shift offsets by one. [DAAL dense block](../../../cpp/daal/include/data_management/data/homogen_numeric_table.h) and [CSR adapter](../../../cpp/oneapi/dal/table/backend/interop/host_csr_table_adapter.cpp) |
 | [Relacy](experiments/memory.cpp) | Models synchronized publication of a CSR snapshot between callers and transfer from one reference to a retained view. The final owner observes both threads' completed work. Weakening publication, weakening the final decrement, and skipping the retain are negative controls. [DAAL SharedPtr](../../../cpp/daal/include/services/daal_shared_ptr.h) |
 | [Linearizability](../../../cpp/oneapi/dal/table/test/table_interop_histories.cpp) | Records overlapping acquisitions, direct handle drops, reads, view drops and observations of the real backing-buffer deleter. A sequential oracle enumerates histories consistent with call intervals. Separate fixtures verify that the oracle rejects an early free and an incorrect read. |
 | [Sequential reference and metamorphic checks](../../../cpp/oneapi/dal/table/test/table_interop_models.cpp) | Compares dense results with a reference matrix, tests CSR offsets and values with both index bases, and checks transposition on a nonsquare matrix. Covers forced copy, a dtype with a copy path but no adapter, and the CPU dispatcher forwarding an argument. [CPU dispatch bridge](../../../cpp/oneapi/dal/backend/interop/common.hpp) |
 | [Recovery and rejection](../../../cpp/oneapi/dal/table/test/table_interop_models.cpp) | Serializes and recovers dense and CSR oneAPI tables with the binary archive, then uses the recovered tables in the bridge. A rejected CSR write maps to `dal::unimplemented` and a read retry returns the original values and offsets. |
-| [Device staging](../../../cpp/oneapi/dal/table/test/table_interop_models.cpp) | Checks that the bridge copies dense and CSR device USM tables to host memory. |
+| [Device staging](../../../cpp/oneapi/dal/table/test/table_interop_models.cpp) | Dense and CSR fixtures pass the SYCL write events to the table constructors. The bridge returns the expected host values and indices from device and shared USM inputs. |
 
 TLC models finite logical transitions. Lean proofs assume their specified
 ownership protocol and mathematical naturals. Z3 isolates arithmetic on
@@ -48,7 +48,7 @@ a machine-checked refinement from C++ to the models are outside its scope.
 
 ## Run
 
-From the repository root with Java, Lean 4.12.0, Z3 and TLC 1.8.0 available:
+From the repository root with Java, Lean 4.12.0, Z3 and TLC 1.7.4 available:
 
 ```sh
 TLA2TOOLS_JAR=/path/to/tla2tools.jar dev/formal/table-interop/check.sh
@@ -65,9 +65,10 @@ bazel test --config=dpc --device=gpu --test_filter='[device]' \
 The [workflow](../../../.github/workflows/table-interop-models.yml) runs the
 formal checks on relevant pull requests. The runner retains logs in the printed
 temporary directory. `TRACE` means TLC reached the expected invariant violation.
-`MissingRetain` and `PrematureReturn` exercise backing and block lifetime.
+`MissingRetain`, `PrematureReturn` and `CopiedBlockOwner` exercise backing and block lifetime.
 `UnshiftedCSR` and `WrongLayout` exercise representation. `MissedCopy` exercises
-the copy policy. `WritableAdapter` exercises rejection. Each control is a deliberate model mutation.
+the copy policy. `SkippedDependency` exercises readiness at conversion.
+`WritableAdapter` exercises rejection. Each control is a deliberate model mutation.
 
 For the standalone memory models, point `RELACY_SOURCE_DIR` to a Relacy
 checkout at `8fa4178d8c1c4106cd941d17da1e26b2cc9e377b`.

@@ -19,12 +19,12 @@
 (declare-const first (_ BitVec 64))
 (declare-const count (_ BitVec 64))
 (declare-const rows (_ BitVec 64))
+(declare-const row (_ BitVec 64))
 (define-fun end () (_ BitVec 64) (bvadd first count))
 (define-fun max64 () (_ BitVec 64) #x7fffffffffffffff)
-(assert (bvule first rows))
-
 ; Checking operands for signed representability alone admits overflow.
 (push)
+(assert (bvule first rows))
 (assert (bvule rows max64))
 (assert (bvule count max64))
 (assert (bvsgt first end))
@@ -33,7 +33,19 @@
 
 ; Clipping the request to the remaining rows also handles unsigned counts.
 (define-fun remaining () (_ BitVec 64) (bvsub rows first))
-(define-fun clipped () (_ BitVec 64) (ite (bvult count remaining) count remaining))
+(define-fun clipped () (_ BitVec 64)
+  (ite (bvuge first rows) #x0000000000000000 (ite (bvult count remaining) count remaining)))
 (define-fun clipped-end () (_ BitVec 64) (bvadd first clipped))
+(push)
+(assert (bvule first rows))
 (assert (or (bvult clipped-end first) (bvugt clipped-end rows)))
+(check-sat)
+(pop)
+
+; Exactly the requested rows that exist in the table belong to the block.
+(define-fun in-request () Bool
+  (and (bvuge row first) (bvult row rows) (bvult (bvsub row first) count)))
+(define-fun in-block () Bool
+  (and (bvuge row first) (bvult (bvsub row first) clipped)))
+(assert (xor in-request in-block))
 (check-sat)

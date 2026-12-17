@@ -19,9 +19,9 @@
 
 EXTENDS Naturals, Sequences
 
-CONSTANTS SkipShift, IgnoreLayout, IgnoreCopy
-VARIABLES layout, kind, base, forceCopy, adapterSupported, row, result, branch
-vars == <<layout, kind, base, forceCopy, adapterSupported, row, result, branch>>
+CONSTANTS SkipShift, IgnoreLayout, IgnoreCopy, IgnoreDependency
+VARIABLES layout, kind, base, forceCopy, adapterSupported, queueBacked, ready, row, result, branch
+vars == <<layout, kind, base, forceCopy, adapterSupported, queueBacked, ready, row, result, branch>>
 
 \* Asymmetric matrix, including an empty CSR row and uneven row boundaries.
 Cells == <<1, 0, 2, 0, 0, 0, 0, 3, 4>>
@@ -45,24 +45,34 @@ SparseAt(r, c) ==
 Init == /\ layout \in {"row", "column"}
         /\ kind \in {"homogen", "csr"} /\ base \in 0..1
         /\ forceCopy \in BOOLEAN /\ adapterSupported \in BOOLEAN
+        /\ queueBacked \in BOOLEAN /\ ready = ~queueBacked
         /\ row = 0 /\ result = <<>>
         /\ branch = "pending"
 
-NeedsCopy == forceCopy \/ ~adapterSupported
+NeedsCopy == forceCopy \/ queueBacked \/ ~adapterSupported
+
+CompleteInput == /\ ~ready /\ branch = "pending"
+                 /\ ready' = TRUE
+                 /\ UNCHANGED <<layout, kind, base, forceCopy, adapterSupported, queueBacked,
+                                row, result, branch>>
 
 Convert == /\ branch = "pending"
+           /\ (ready \/ IgnoreDependency)
            /\ branch' = IF NeedsCopy /\ ~IgnoreCopy THEN "copy"
                         ELSE IF kind = "csr" THEN "csr"
                         ELSE IF layout = "row" THEN "row" ELSE "soa"
-           /\ UNCHANGED <<layout, kind, base, forceCopy, adapterSupported, row, result>>
+           /\ UNCHANGED <<layout, kind, base, forceCopy, adapterSupported, queueBacked, ready,
+                          row, result>>
 
 ReadRow == /\ branch # "pending" /\ row < 3
            /\ row' = row + 1
            /\ result' = result \o [c \in 1..3 |->
                     IF kind = "csr" THEN SparseAt(row', c) ELSE DenseAt(row', c)]
-           /\ UNCHANGED <<layout, kind, base, forceCopy, adapterSupported, branch>>
+           /\ UNCHANGED <<layout, kind, base, forceCopy, adapterSupported, queueBacked, ready,
+                          branch>>
 
-Spec == Init /\ [][Convert \/ ReadRow]_vars
+Spec == Init /\ [][CompleteInput \/ Convert \/ ReadRow]_vars
 Policy == branch # "pending" => (branch = "copy") = NeedsCopy
+ReadyAtConversion == branch # "pending" => ready
 PrefixValues == result = SubSeq(Cells, 1, 3 * row)
 =============================================================================
