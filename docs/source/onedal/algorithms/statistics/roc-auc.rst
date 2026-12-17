@@ -14,19 +14,19 @@
 
 .. default-domain:: cpp
 
-.. _alg_roc_auc_score:
+.. _alg_roc_auc:
 
-=============
-ROC AUC Score
-=============
+=======
+ROC AUC
+=======
 
-.. include::  ../../../includes/statistics/roc-auc-score-introduction.rst
+.. include::  ../../../includes/statistics/roc-auc-introduction.rst
 
 ------------------------
 Mathematical formulation
 ------------------------
 
-.. _roc_auc_score_c_math:
+.. _roc_auc_c_math:
 
 Computing
 ---------
@@ -42,7 +42,7 @@ observation is scored higher than a random negative one, with ties counted as on
 
 Both classes must be present. :math:`+0.0` and :math:`-0.0` are the same score.
 
-.. _roc_auc_score_c_math_dense:
+.. _roc_auc_c_math_dense:
 
 Computation method: *dense*
 ---------------------------
@@ -53,10 +53,10 @@ observations in each group of tied scores.
 Programming Interface
 ---------------------
 
-Refer to :ref:`API Reference: ROC AUC score <api_roc_auc_score>`.
+Refer to :ref:`API Reference: ROC AUC <api_roc_auc>`.
 
 --------
 Examples
 --------
 
-.. include:: ../../../includes/statistics/roc-auc-score-examples.rst
+.. include:: ../../../includes/statistics/roc-auc-examples.rst

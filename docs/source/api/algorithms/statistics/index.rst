@@ -22,4 +22,4 @@ This chapter describes programming interfaces of the statistics algorithms imple
    :titlesonly:
 
    basic-statistics.rst
-   roc-auc-score.rst
+   roc-auc.rst

@@ -53,7 +53,7 @@ The following algorithms are available in oneDAL:
      - :ref:`batch <batch>`, :ref:`distributed <distributed>`
    * - :ref:`alg_basic_statistics`
      - :ref:`batch <batch>`, :ref:`online <online>`, :ref:`distributed <distributed>`
-   * - :ref:`alg_roc_auc_score`
+   * - :ref:`alg_roc_auc`
      - :ref:`batch <batch>`
 
 

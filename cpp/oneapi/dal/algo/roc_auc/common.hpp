@@ -19,7 +19,7 @@
 #include "oneapi/dal/detail/common.hpp"
 #include "oneapi/dal/table/common.hpp"
 
-namespace oneapi::dal::roc_auc_score {
+namespace oneapi::dal::roc_auc {
 
 namespace task {
 namespace v1 {
@@ -122,4 +122,4 @@ public:
 
 using v1::descriptor;
 
-} // namespace oneapi::dal::roc_auc_score
+} // namespace oneapi::dal::roc_auc

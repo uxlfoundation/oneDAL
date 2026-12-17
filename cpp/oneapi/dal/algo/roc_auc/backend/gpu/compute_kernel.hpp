@@ -16,11 +16,11 @@
 
 #pragma once
 
-#include "oneapi/dal/algo/roc_auc_score/compute_types.hpp"
+#include "oneapi/dal/algo/roc_auc/compute_types.hpp"
 #include "oneapi/dal/backend/dispatcher.hpp"
 #include "oneapi/dal/table/homogen.hpp"
 
-namespace oneapi::dal::roc_auc_score::backend {
+namespace oneapi::dal::roc_auc::backend {
 
 template <typename Float, typename Method, typename Task>
 struct compute_kernel_gpu {
@@ -29,4 +29,4 @@ struct compute_kernel_gpu {
                                     const compute_input<Task>& input) const;
 };
 
-} // namespace oneapi::dal::roc_auc_score::backend
+} // namespace oneapi::dal::roc_auc::backend

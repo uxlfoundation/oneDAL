@@ -7,7 +7,7 @@ load(
 package(default_visibility = ["//visibility:public"])
 
 dal_module(
-    name = "roc_auc_score",
+    name = "roc_auc",
     auto = True,
     dal_deps = [
         "@onedal//cpp/oneapi/dal:core",
@@ -24,7 +24,7 @@ dal_test_suite(
         "test/*.cpp",
     ]),
     dal_deps = [
-        ":roc_auc_score",
+        ":roc_auc",
     ],
     framework = "catch2",
 )

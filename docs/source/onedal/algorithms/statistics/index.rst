@@ -20,12 +20,12 @@ Statistics
    :titlesonly:
 
    basic-statistics.rst
-   roc-auc-score.rst
+   roc-auc.rst
 
 .. rubric:: Examples: Basic statistics
 
 .. include::  ../../../includes/statistics/basic-statistics-examples.rst
 
-.. rubric:: Examples: ROC AUC score
+.. rubric:: Examples: ROC AUC
 
-.. include::  ../../../includes/statistics/roc-auc-score-examples.rst
+.. include::  ../../../includes/statistics/roc-auc-examples.rst

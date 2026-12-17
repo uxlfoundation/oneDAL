@@ -20,7 +20,7 @@
 #define ONEDAL_DATA_PARALLEL
 #endif
 
-#include "oneapi/dal/algo/roc_auc_score.hpp"
+#include "oneapi/dal/algo/roc_auc.hpp"
 #include "oneapi/dal/io/csv.hpp"
 
 #include "example_util/utils.hpp"
@@ -28,17 +28,17 @@
 namespace dal = oneapi::dal;
 
 void run(sycl::queue &q) {
-    const auto labels_file_name = get_data_path("data/roc_auc_score_labels.csv");
-    const auto scores_file_name = get_data_path("data/roc_auc_score_scores.csv");
+    const auto labels_file_name = get_data_path("data/roc_auc_labels.csv");
+    const auto scores_file_name = get_data_path("data/roc_auc_scores.csv");
 
     const auto labels = dal::read<dal::table>(q, dal::csv::data_source{ labels_file_name });
     const auto scores = dal::read<dal::table>(q, dal::csv::data_source{ scores_file_name });
 
-    const auto auc_desc = dal::roc_auc_score::descriptor{};
+    const auto auc_desc = dal::roc_auc::descriptor{};
 
     const auto result = dal::compute(q, auc_desc, labels, scores);
 
-    std::cout << "ROC AUC score: " << result.get_score() << std::endl;
+    std::cout << "ROC AUC: " << result.get_score() << std::endl;
 }
 
 int main(int argc, char const *argv[]) {

@@ -16,16 +16,17 @@
 
 #pragma once
 
-#include "oneapi/dal/algo/roc_auc_score/compute_types.hpp"
-#include "oneapi/dal/algo/roc_auc_score/detail/compute_ops.hpp"
-#include "oneapi/dal/compute.hpp"
+#include "oneapi/dal/algo/roc_auc/compute_types.hpp"
+#include "oneapi/dal/backend/dispatcher.hpp"
+#include "oneapi/dal/table/homogen.hpp"
 
-namespace oneapi::dal::detail {
-namespace v1 {
+namespace oneapi::dal::roc_auc::backend {
 
-template <typename Descriptor>
-struct compute_ops<Descriptor, dal::roc_auc_score::detail::descriptor_tag>
-        : dal::roc_auc_score::detail::compute_ops<Descriptor> {};
+template <typename Float, typename Method, typename Task>
+struct compute_kernel_cpu {
+    compute_result<Task> operator()(const dal::backend::context_cpu& ctx,
+                                    const detail::descriptor_base<Task>& params,
+                                    const compute_input<Task>& input) const;
+};
 
-} // namespace v1
-} // namespace oneapi::dal::detail
+} // namespace oneapi::dal::roc_auc::backend

@@ -206,7 +206,7 @@ ONEAPI.ALGOS :=          \
     polynomial_kernel    \
     sigmoid_kernel       \
     rbf_kernel           \
-    roc_auc_score        \
+    roc_auc              \
     svm                  \
     jaccard              \
     triangle_counting    \

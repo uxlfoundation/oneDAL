@@ -14,12 +14,12 @@
 * limitations under the License.
 *******************************************************************************/
 
-#include "oneapi/dal/algo/roc_auc_score/backend/cpu/compute_kernel.hpp"
-#include "oneapi/dal/algo/roc_auc_score/backend/gpu/compute_kernel.hpp"
-#include "oneapi/dal/algo/roc_auc_score/detail/compute_ops.hpp"
+#include "oneapi/dal/algo/roc_auc/backend/cpu/compute_kernel.hpp"
+#include "oneapi/dal/algo/roc_auc/backend/gpu/compute_kernel.hpp"
+#include "oneapi/dal/algo/roc_auc/detail/compute_ops.hpp"
 #include "oneapi/dal/backend/dispatcher.hpp"
 
-namespace oneapi::dal::roc_auc_score::detail {
+namespace oneapi::dal::roc_auc::detail {
 namespace v1 {
 
 using dal::detail::data_parallel_policy;
@@ -43,4 +43,4 @@ INSTANTIATE(float, method::dense, task::compute)
 INSTANTIATE(double, method::dense, task::compute)
 
 } // namespace v1
-} // namespace oneapi::dal::roc_auc_score::detail
+} // namespace oneapi::dal::roc_auc::detail

@@ -14,7 +14,7 @@
 * limitations under the License.
 *******************************************************************************/
 
-#include "oneapi/dal/algo/roc_auc_score/backend/gpu/compute_kernel.hpp"
+#include "oneapi/dal/algo/roc_auc/backend/gpu/compute_kernel.hpp"
 #include "oneapi/dal/detail/error_messages.hpp"
 #include "oneapi/dal/exceptions.hpp"
 
@@ -24,7 +24,7 @@
 
 #include "oneapi/dal/detail/profiler.hpp"
 
-namespace oneapi::dal::roc_auc_score::backend {
+namespace oneapi::dal::roc_auc::backend {
 
 namespace bk = dal::backend;
 namespace pr = dal::backend::primitives;
@@ -198,8 +198,8 @@ sycl::event pull_sort_keys(sycl::queue& queue, const table& scores, pr::ndarray<
 }
 
 template <typename Float>
-double compute_roc_auc_score(sycl::queue& queue, const table& y0_table, const table& y1_table) {
-    ONEDAL_PROFILER_TASK(roc_auc_score.compute, queue);
+double compute_roc_auc(sycl::queue& queue, const table& y0_table, const table& y1_table) {
+    ONEDAL_PROFILER_TASK(roc_auc.compute, queue);
     using summary_t = auc_summary<Float>;
     using msg = dal::detail::error_messages;
 
@@ -286,12 +286,11 @@ struct compute_kernel_gpu<Float, method::dense, task::compute> {
                         const descriptor_t& desc,
                         const input_t& input) const {
         auto& queue = ctx.get_queue();
-        return result_t{}.set_score(
-            compute_roc_auc_score<Float>(queue, input.get_y0(), input.get_y1()));
+        return result_t{}.set_score(compute_roc_auc<Float>(queue, input.get_y0(), input.get_y1()));
     }
 };
 
 template struct compute_kernel_gpu<float, method::dense, task::compute>;
 template struct compute_kernel_gpu<double, method::dense, task::compute>;
 
-} // namespace oneapi::dal::roc_auc_score::backend
+} // namespace oneapi::dal::roc_auc::backend

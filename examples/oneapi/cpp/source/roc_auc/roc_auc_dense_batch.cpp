@@ -14,19 +14,25 @@
 * limitations under the License.
 *******************************************************************************/
 
-#pragma once
+#include "oneapi/dal/algo/roc_auc.hpp"
+#include "oneapi/dal/io/csv.hpp"
 
-#include "oneapi/dal/algo/roc_auc_score/compute_types.hpp"
-#include "oneapi/dal/backend/dispatcher.hpp"
-#include "oneapi/dal/table/homogen.hpp"
+#include "example_util/utils.hpp"
 
-namespace oneapi::dal::roc_auc_score::backend {
+namespace dal = oneapi::dal;
 
-template <typename Float, typename Method, typename Task>
-struct compute_kernel_cpu {
-    compute_result<Task> operator()(const dal::backend::context_cpu& ctx,
-                                    const detail::descriptor_base<Task>& params,
-                                    const compute_input<Task>& input) const;
-};
+int main(int argc, char const *argv[]) {
+    const auto labels_file_name = get_data_path("data/roc_auc_labels.csv");
+    const auto scores_file_name = get_data_path("data/roc_auc_scores.csv");
 
-} // namespace oneapi::dal::roc_auc_score::backend
+    const auto labels = dal::read<dal::table>(dal::csv::data_source{ labels_file_name });
+    const auto scores = dal::read<dal::table>(dal::csv::data_source{ scores_file_name });
+
+    const auto auc_desc = dal::roc_auc::descriptor{};
+
+    const auto result = dal::compute(auc_desc, labels, scores);
+
+    std::cout << "ROC AUC: " << result.get_score() << std::endl;
+
+    return 0;
+}

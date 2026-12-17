@@ -14,62 +14,62 @@
 
 .. default-domain:: cpp
 
-.. _api_roc_auc_score:
+.. _api_roc_auc:
 
-=============
-ROC AUC Score
-=============
+=======
+ROC AUC
+=======
 
-.. include::  ../../../includes/statistics/roc-auc-score-introduction.rst
+.. include::  ../../../includes/statistics/roc-auc-introduction.rst
 
 ------------------------
 Mathematical formulation
 ------------------------
 
-Refer to :ref:`Developer Guide: ROC AUC score <alg_roc_auc_score>`.
+Refer to :ref:`Developer Guide: ROC AUC <alg_roc_auc>`.
 
 ---------------------
 Programming Interface
 ---------------------
 All types and functions in this section are declared in the
-``oneapi::dal::roc_auc_score`` namespace and are available via inclusion of the
-``oneapi/dal/algo/roc_auc_score.hpp`` header file.
+``oneapi::dal::roc_auc`` namespace and are available via inclusion of the
+``oneapi/dal/algo/roc_auc.hpp`` header file.
 
 Descriptor
 ----------
-.. onedal_class:: oneapi::dal::roc_auc_score::descriptor
+.. onedal_class:: oneapi::dal::roc_auc::descriptor
 
 Method tags
 ~~~~~~~~~~~
-.. onedal_tags_namespace:: oneapi::dal::roc_auc_score::method
+.. onedal_tags_namespace:: oneapi::dal::roc_auc::method
 
 Task tags
 ~~~~~~~~~
-.. onedal_tags_namespace:: oneapi::dal::roc_auc_score::task
+.. onedal_tags_namespace:: oneapi::dal::roc_auc::task
 
-.. _roc_auc_score_c_api:
+.. _roc_auc_c_api:
 
 Computing :expr:`compute(...)`
 ------------------------------
-.. _roc_auc_score_c_api_input:
+.. _roc_auc_c_api_input:
 
 Input
 ~~~~~
-.. onedal_class:: oneapi::dal::roc_auc_score::compute_input
+.. onedal_class:: oneapi::dal::roc_auc::compute_input
 
-.. _roc_auc_score_c_api_result:
+.. _roc_auc_c_api_result:
 
 Result
 ~~~~~~
-.. onedal_class:: oneapi::dal::roc_auc_score::compute_result
+.. onedal_class:: oneapi::dal::roc_auc::compute_result
 
 Operation
 ~~~~~~~~~
 .. function:: template <typename Descriptor> \
-              roc_auc_score::compute_result compute(const Descriptor& desc, \
-                                      const roc_auc_score::compute_input& input)
+              roc_auc::compute_result compute(const Descriptor& desc, \
+                                      const roc_auc::compute_input& input)
 
-   :param desc: ROC AUC score algorithm descriptor :expr:`roc_auc_score::descriptor`
+   :param desc: ROC AUC algorithm descriptor :expr:`roc_auc::descriptor`
    :param input: Input data for the computing operation
 
    Preconditions

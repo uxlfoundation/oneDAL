@@ -14,6 +14,21 @@
 * limitations under the License.
 *******************************************************************************/
 
-#pragma once
+#include "oneapi/dal/algo/roc_auc/common.hpp"
+#include "oneapi/dal/exceptions.hpp"
 
-#include "oneapi/dal/algo/roc_auc_score/compute.hpp"
+namespace oneapi::dal::roc_auc::detail {
+namespace v1 {
+
+template <typename Task>
+class descriptor_impl : public base {
+public:
+};
+
+template <typename Task>
+descriptor_base<Task>::descriptor_base() : impl_(new descriptor_impl<Task>{}) {}
+
+template class ONEDAL_EXPORT descriptor_base<task::compute>;
+
+} // namespace v1
+} // namespace oneapi::dal::roc_auc::detail

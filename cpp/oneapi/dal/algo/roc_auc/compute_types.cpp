@@ -14,10 +14,10 @@
 * limitations under the License.
 *******************************************************************************/
 
-#include "oneapi/dal/algo/roc_auc_score/compute_types.hpp"
+#include "oneapi/dal/algo/roc_auc/compute_types.hpp"
 #include "oneapi/dal/detail/common.hpp"
 
-namespace oneapi::dal::roc_auc_score {
+namespace oneapi::dal::roc_auc {
 
 template <typename Task>
 class detail::v1::compute_input_impl : public base {
@@ -80,4 +80,4 @@ void compute_result<Task>::set_score_impl(double value) {
 template class ONEDAL_EXPORT compute_result<task::compute>;
 
 } // namespace v1
-} // namespace oneapi::dal::roc_auc_score
+} // namespace oneapi::dal::roc_auc

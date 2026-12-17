@@ -14,11 +14,9 @@
 * limitations under the License.
 *******************************************************************************/
 
-#include <cmath>
-
 #include <daal/include/data_management/data/internal/roc_auc_score.h>
 
-#include "oneapi/dal/algo/roc_auc_score/backend/cpu/compute_kernel.hpp"
+#include "oneapi/dal/algo/roc_auc/backend/cpu/compute_kernel.hpp"
 #include "oneapi/dal/backend/interop/common.hpp"
 #include "oneapi/dal/backend/interop/error_converter.hpp"
 #include "oneapi/dal/backend/interop/table_conversion.hpp"
@@ -26,7 +24,7 @@
 
 #include "oneapi/dal/table/row_accessor.hpp"
 
-namespace oneapi::dal::roc_auc_score::backend {
+namespace oneapi::dal::roc_auc::backend {
 
 using dal::backend::context_cpu;
 using input_t = compute_input<task::compute>;
@@ -45,11 +43,6 @@ static result_t call_daal_kernel(const context_cpu& ctx,
 
     // rocAucScore takes NumericTablePtr, which is a bit unusual
     double score = daal::data_management::internal::rocAucScore<Float>(daal_y0, daal_y1);
-    // DAAL divides by positives * negatives, so a single class gives a non-finite score.
-    if (!std::isfinite(score)) {
-        throw domain_error(dal::detail::error_messages::
-                               input_responses_contain_only_one_unique_value_expect_two());
-    }
     return result_t().set_score(score);
 }
 
@@ -70,4 +63,4 @@ struct compute_kernel_cpu<Float, method::dense, task::compute> {
 template struct compute_kernel_cpu<float, method::dense, task::compute>;
 template struct compute_kernel_cpu<double, method::dense, task::compute>;
 
-} // namespace oneapi::dal::roc_auc_score::backend
+} // namespace oneapi::dal::roc_auc::backend

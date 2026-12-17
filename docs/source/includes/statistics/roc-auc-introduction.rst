@@ -12,16 +12,5 @@
 .. See the License for the specific language governing permissions and
 .. limitations under the License.
 
-.. tabs::
-
-  .. group-tab:: oneAPI DPC++
-
-    Batch Processing:
-
-    - :ref:`dpc_roc_auc_score_dense_batch.cpp`
-
-  .. group-tab:: oneAPI C++
-
-    Batch Processing:
-
-    - :ref:`cpp_roc_auc_score_dense_batch.cpp`
+ROC AUC algorithm computes the area under the receiver operating characteristic (ROC) curve
+of a binary classifier from the true labels and the predicted scores.

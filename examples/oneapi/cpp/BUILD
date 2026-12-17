@@ -108,7 +108,7 @@ dal_algo_example_suite(
         "pca",
         "polynomial_kernel",
         "rbf_kernel",
-        "roc_auc_score",
+        "roc_auc",
         "shortest_paths",
         "sigmoid_kernel",
         "subgraph_isomorphism",

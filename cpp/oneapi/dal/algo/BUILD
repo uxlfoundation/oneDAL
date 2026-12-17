@@ -25,7 +25,7 @@ ALGOS = [
     "hdbscan",
     "decision_tree",
     "finiteness_checker",
-    "roc_auc_score",
+    "roc_auc",
     "jaccard",
     "kmeans",
     "kmeans_init",

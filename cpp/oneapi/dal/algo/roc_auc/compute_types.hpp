@@ -16,9 +16,9 @@
 
 #pragma once
 
-#include "oneapi/dal/algo/roc_auc_score/common.hpp"
+#include "oneapi/dal/algo/roc_auc/common.hpp"
 
-namespace oneapi::dal::roc_auc_score {
+namespace oneapi::dal::roc_auc {
 
 namespace detail {
 namespace v1 {
@@ -109,4 +109,4 @@ private:
 using v1::compute_input;
 using v1::compute_result;
 
-} // namespace oneapi::dal::roc_auc_score
+} // namespace oneapi::dal::roc_auc

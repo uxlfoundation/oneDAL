@@ -16,11 +16,11 @@
 
 #pragma once
 
-#include "oneapi/dal/algo/roc_auc_score/compute_types.hpp"
+#include "oneapi/dal/algo/roc_auc/compute_types.hpp"
 #include "oneapi/dal/detail/error_messages.hpp"
 #include "oneapi/dal/table/homogen.hpp"
 
-namespace oneapi::dal::roc_auc_score::detail {
+namespace oneapi::dal::roc_auc::detail {
 namespace v1 {
 
 template <typename Context, typename Float, typename Method, typename Task, typename... Options>
@@ -62,4 +62,4 @@ struct compute_ops {
 
 using v1::compute_ops;
 
-} // namespace oneapi::dal::roc_auc_score::detail
+} // namespace oneapi::dal::roc_auc::detail
