@@ -17,9 +17,9 @@
 
 # ABI gate
 
-`LinuxAbicheckScan` checks the five public Linux AVX2 shared libraries built by `LinuxMakeDPCPP`. Binary and source breaks fail the job unless the PR carries the `API/ABI breaking change` label. Each job uploads Markdown and JSON reports to `abicheck-<reference>-report`.
+`LinuxAbicheckScan` checks the five public Linux AVX2 shared libraries built by `LinuxMakeDPCPP`. Binary and source breaks fail the job unless the PR currently carries the `API/ABI breaking change` label. Re-running the job reads the current labels. Each job uploads Markdown and JSON reports to `abicheck-<reference>-report`.
 
-| Reference | CPU headers (four libraries) | SYCL headers (two libraries) |
+| Reference | CPU headers (three libraries) | SYCL headers (two libraries) |
 |---|---|---|
 | Release, `native-gcc` | Native GCC 13 | `icpx -fsycl` |
 | Release, `native-clang` | Clang 18 | `icpx -fsycl` |
@@ -27,7 +27,7 @@
 
 The baseline is a GitHub release asset. The [2026.0.0 archive](https://github.com/uxlfoundation/oneDAL/releases/download/2026.0.0/abicheck-baseline-linux-x86_64-icx-avx2-gen7.zip) contains `native-gcc.bundlefacts.zip` and `native-clang.bundlefacts.zip`, captured from the same SDK. CI verifies the downloaded archive against the SHA-256 recorded in `baselines.sha256`.
 
-The `compare-clients` action checks both release profiles in one job and reuses the two candidate SYCL captures between profiles. Each client report includes all five libraries and cross-library findings. The `main` job checks the CastXML/Clang profile against the first parent of the tested merge commit. It restores the SDK for that SHA or builds it on a cache miss.
+The `compare-clients` action checks both release profiles in one job and reuses the two candidate SYCL captures between profiles. Each client report includes all five libraries and cross-library findings. The `main` job checks the CastXML/Clang profile against the first parent of the tested merge commit. It restores the captured baseline for that SHA and capture configuration. On a miss, it restores or rebuilds the SDK and caches the new baseline. GitHub scopes caches written by a PR to its merge ref.
 
 `.abicheck.yml` defines the DAAL and oneDAL public headers for each library and sets `ONEDAL_DATA_PARALLEL=1` for SYCL. The GCC client uses the native plugin built for GCC 13.
 
@@ -46,11 +46,13 @@ both sides. It never parses the headers.
 
 ## Rotate
 
-1. Update `release.libraries` or `profiles` when the shipped interfaces change. When replacing the baseline on the same release tag, increment the generation in the asset name in both workflows.
-2. Run `gh workflow run abicheck-baseline.yml -f baseline_tag=<tag>` to build that release and upload its compressed bundle facts. Publishing a GitHub release also triggers the workflow. Each asset name is immutable.
-3. Update `ABICHECK_BASELINE_TAG` and `RELEASE_BASELINE` in `ci.yml`, then put the archive SHA-256 line from the publisher in `baselines.sha256`. Remove obsolete policy rules after checking the comparison report.
+1. Update `release.libraries` or `profiles` when the shipped interfaces change. When replacing the baseline on the same release tag, choose a new generation in the asset filename.
+2. Run `gh workflow run abicheck-baseline.yml -f baseline_tag=<tag> -f asset_name=<new-filename.zip>` to build that release and upload its compressed bundle facts. Publishing a GitHub release also triggers the workflow. Each asset name is immutable.
+3. Update `ABICHECK_BASELINE_TAG` in `ci.yml`, then put the archive SHA-256 line from the publisher in `baselines.sha256`. Remove obsolete policy rules after checking the comparison report.
 
 ## Rules
+
+Only the release comparison applies these exceptions. The main comparison uses the default policy.
 
 Three rules classify WEAK finding kinds as `risk`. Five named WEAK symbols retain this classification when native GCC recognizes their template instantiations. Other rules cover header-only `detail` helpers. Other GLOBAL removals block.
 
@@ -59,7 +61,7 @@ Three rules classify WEAK finding kinds as `risk`. Five named WEAK symbols retai
 | `func_removed_elf_only` | weak | risk | #3604 `-fvisibility-inlines-hidden` hides WEAK inline and template functions (2026.1.0+). |
 | `func_visibility_changed` | weak | risk | Same: default to hidden on WEAK inline functions. |
 | `var_removed_elf_only` | weak | risk | Same: WEAK template static data members. |
-| `instantiation_missing_from_binary` | weak, five exact symbols | #3604 hid the inline `AlgorithmImpl<batch>` destructor variants and three protected inline `HomogenNumericTable<float>` constructors. Release-built clients with an undefined reference to these exports can still be affected. |
+| `instantiation_missing_from_binary` | weak, five exact symbols | risk | #3604 hid the inline `AlgorithmImpl<batch>` destructor variants and three protected inline `HomogenNumericTable<float>` constructors. Release-built clients with an undefined reference to these exports can still be affected. |
 | `header_only_function_params_changed`, `inline_function_removed`, `func_variadic_added` on named `detail` helpers | any | risk | #3471, #3702, #3950 changed header-only `oneapi::dal::detail` functions; nothing exported changed. |
 
 * `symbol_pattern` is a full match; `'.*'` is required (abicheck refuses a weak-binding rule with no selector).

@@ -24,21 +24,24 @@ on:
         description: "oneDAL release tag to publish as the abicheck baseline"
         required: true
         default: "2026.0.0"
+      asset_name:
+        description: "New immutable ZIP filename (defaults to the checksum manifest entry)"
+        required: false
   release:
     types: [published]
 
 permissions:
-  contents: write   # gh release upload only
+  contents: read
 
 env:
   TAG: ${{ inputs.baseline_tag || github.event.release.tag_name }}
 
 jobs:
-  PublishBaseline:
+  CaptureBaseline:
     # Forks may dispatch it to publish onto their own releases.
     if: github.repository == 'uxlfoundation/oneDAL' || github.event_name == 'workflow_dispatch'
-    env:
-      ASSET: abicheck-baseline-linux-x86_64-icx-avx2-gen7.zip
+    outputs:
+      asset: ${{ steps.asset.outputs.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -48,6 +51,26 @@ jobs:
         with:
           ref: ${{ env.TAG }}
           persist-credentials: false
+      - name: Checkout the ABI configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
+          path: __abicheck_cfg
+          sparse-checkout: |
+            .github/abicheck
+            .ci/scripts
+          persist-credentials: false
+      - name: Select the release asset name
+        id: asset
+        env:
+          REQUESTED: ${{ inputs.asset_name }}
+        run: |
+          name=$REQUESTED
+          if [[ -z "$name" ]]; then
+            name=$(awk 'NF == 2 && $1 !~ /^#/ {print $2}' __abicheck_cfg/.github/abicheck/baselines.sha256)
+          fi
+          [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$ ]]
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - name: Install DPC++
         run: .ci/env/apt.sh dpcpp
       - name: Install MKL
@@ -59,7 +82,7 @@ jobs:
           set -eo pipefail
           source /opt/intel/oneapi/setvars.sh
           for c in compiler:intel-oneapi-compiler-dpcpp-cpp mkl:intel-oneapi-mkl-devel tbb:intel-oneapi-tbb-devel; do
-            v=$(sed -n "s/.*${c#*:}=\([0-9]*\.[0-9]*\)\..*/\1/p" .ci/env/apt.sh | head -1)
+            v=$(__abicheck_cfg/.ci/scripts/oneapi_pin.sh .ci/env/apt.sh "${c#*:}")
             source "/opt/intel/oneapi/${c%%:*}/${v:?no pin for $c}/env/vars.sh"
           done
           dirname "$(command -v icpx)" >> "$GITHUB_PATH"
@@ -68,13 +91,6 @@ jobs:
             rm -rf __work
           done
 
-      - name: Checkout the ABI configuration
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
-          path: __abicheck_cfg
-          sparse-checkout: .github/abicheck
-          persist-credentials: false
       - name: Exclude the internal threading library from ABI discovery
         run: find __release_lnx -name 'libonedal_thread.so*' -delete
       - name: Capture the host and SYCL interfaces
@@ -83,10 +99,28 @@ jobs:
           sdk: __release_lnx/daal/latest
           matrix: __abicheck_cfg/.github/abicheck/release-clients.yml
           label: ${{ env.TAG }}
-          output: ${{ env.ASSET }}
+          output: baseline.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-baseline
+          path: baseline.zip
+          if-no-files-found: error
+
+  PublishBaseline:
+    needs: CaptureBaseline
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-baseline
       - name: Publish the immutable baseline and record its digest
         env:
+          ASSET: ${{ needs.CaptureBaseline.outputs.asset }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          [[ "$ASSET" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$ ]]
+          if [[ "$ASSET" != baseline.zip ]]; then mv baseline.zip "$ASSET"; fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$ASSET"
           sha256sum "$ASSET" >> "$GITHUB_STEP_SUMMARY"
