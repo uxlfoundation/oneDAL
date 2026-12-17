@@ -1,8 +1,10 @@
-package(default_visibility = ["//visibility:public"])
-load("@onedal//dev/bazel:dal.bzl",
+load(
+    "@onedal//dev/bazel:dal.bzl",
     "dal_module",
     "dal_test_suite",
 )
+
+package(default_visibility = ["//visibility:public"])
 
 dal_module(
     name = "roc_auc_score",
@@ -13,18 +15,18 @@ dal_module(
     ],
     extra_deps = [
         "@onedal//cpp/daal:data_management",
-    ]
+    ],
 )
 
 dal_test_suite(
     name = "interface_tests",
-    framework = "catch2",
     srcs = glob([
         "test/*.cpp",
     ]),
     dal_deps = [
         ":roc_auc_score",
     ],
+    framework = "catch2",
 )
 
 dal_test_suite(

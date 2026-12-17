@@ -316,6 +316,18 @@ nitpick_ignore = [
     ('cpp:identifier', 'oneapi::dal::basic_statistics::method'),
     ('cpp:identifier', 'oneapi::dal::basic_statistics::method::v1'),
     ('cpp:identifier', 'oneapi::dal::basic_statistics::method::v1::dense'),
+    # roc auc score
+    ('cpp:identifier', 'roc_auc_score'),
+    ('cpp:identifier', 'roc_auc_score::descriptor'),
+    ('cpp:identifier', 'roc_auc_score::compute_result'),
+    ('cpp:identifier', 'roc_auc_score::compute_input'),
+    ('cpp:identifier', 'oneapi::dal::roc_auc_score'),
+    ('cpp:identifier', 'oneapi::dal::roc_auc_score::task'),
+    ('cpp:identifier', 'oneapi::dal::roc_auc_score::task::v1'),
+    ('cpp:identifier', 'oneapi::dal::roc_auc_score::task::v1::compute'),
+    ('cpp:identifier', 'oneapi::dal::roc_auc_score::method'),
+    ('cpp:identifier', 'oneapi::dal::roc_auc_score::method::v1'),
+    ('cpp:identifier', 'oneapi::dal::roc_auc_score::method::v1::dense'),
     # dbscan
     ('cpp:identifier', 'dbscan'),
     ('cpp:identifier', 'dbscan::descriptor'),
