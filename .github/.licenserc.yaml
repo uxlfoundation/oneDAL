@@ -57,6 +57,7 @@ header:
     - '**/*.csv'
     # All Doxygen files and something from docs/
     - 'docs/doxygen/**'
+    - 'docs/llms.txt'
     - 'docs/requirements.txt'
     - 'docs/source/_static/style.css'
     - 'docs/source/_templates/layout.html'

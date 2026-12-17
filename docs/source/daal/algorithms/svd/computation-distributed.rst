@@ -69,7 +69,7 @@ Step 1 - on Local Nodes
 
 .. figure:: images/svd-distributed-step-1.png
     :width: 800
-    :alt:
+    :alt: Each local node computes a partial decomposition, sends one factor to the master, and keeps the other factor for step 3.
 
     Singular Value Decomposition: Distributed Processing, Step 1 - on Local Nodes
 
@@ -122,7 +122,7 @@ Step 2 - on Master Node
 
 .. figure:: images/svd-distributed-step-2.png
     :width: 800
-    :alt:
+    :alt: The master combines the local factors, produces singular values and right singular vectors, and sends an auxiliary block back to each local node.
 
     Singular Value Decomposition: Distributed Processing, Step 2 - on Master Node
 
@@ -203,9 +203,9 @@ For more details, see :ref:`algorithms`.
 Step 3 - on Local Nodes
 ***********************
 
-.. figure:: images/svd-distributed-step-2.png
+.. figure:: images/svd-distributed-step-3.png
     :width: 800
-    :alt:
+    :alt: Each local node combines its retained factor from step 1 with its block from the master to obtain its rows of the left singular vectors.
 
     Singular Value Decomposition: Distributed Processing, Step 3 - on Local Nodes
 

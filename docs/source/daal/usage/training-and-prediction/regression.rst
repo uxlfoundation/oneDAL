@@ -30,7 +30,7 @@ Training Stage
 
 .. figure:: images/training-stage-regression.png
     :width: 600
-    :alt:
+    :alt: Training consumes numeric tables of feature rows and observed responses and returns a fitted regression model.
 
     Regression Usage Model: Training Stage
 
@@ -77,7 +77,7 @@ Prediction Stage
 
 .. figure:: images/prediction-stage-regression.png
     :width: 600
-    :alt:
+    :alt: Prediction uses the trained model and feature rows to return a numeric table of predicted responses.
 
     Regression Usage Model: Prediction Stage
 

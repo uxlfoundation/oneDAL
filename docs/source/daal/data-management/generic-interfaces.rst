@@ -34,7 +34,7 @@ names and respective arguments.
 
 .. figure:: images/numeric-table-lifecycle.png
   :width: 400
-  :alt:
+  :alt: The table lifecycle shows construction with caller-owned or allocated memory, block access and release, and cleanup.
 
   Numeric Table Lifecycle
 

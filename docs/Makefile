@@ -38,7 +38,7 @@ parse-doxygen: doxygen
 	mkdir -p build
 	python -m dalapi.doxypy.cli doxygen/oneapi/doxygen/xml --compact > build/tree.yaml
 
-.PHONY: help Makefile create_rst_examples doxygen parse-doxygen
+.PHONY: help Makefile create_rst_examples doxygen parse-doxygen html html-github html-publish
 
 # Catch-all target: route all unknown targets to Sphinx using the new
 # "make mode" option.  $(O) is meant as a shortcut for $(SPHINXOPTS).
@@ -47,6 +47,9 @@ html: create_rst_examples Makefile
 
 html-github: create_rst_examples Makefile
 	@$(SPHINXBUILD) -W --keep-going -w docbuild-log.txt -n -b html "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O)
+
+html-publish: html
+	python3 export_markdown.py "$(BUILDDIR)"
 
 html-test: create_rst_examples Makefile
 	@$(SPHINXBUILD) -W --keep-going -w docbuild-log.txt -n -b $@ "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O)

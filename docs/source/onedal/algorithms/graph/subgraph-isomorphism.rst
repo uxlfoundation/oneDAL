@@ -58,7 +58,7 @@ while non-induced subgraph isomorphism preserves only adjacency relationship.
 .. figure:: images/subgraph-isomorphism-target-pattern.png
     :width: 600
     :align: center
-    :alt:
+    :alt: Target G has seven vertices and pattern H has six. Each has a four-vertex square with a diagonal and one leaf on each lower corner. G adds a vertex adjacent to two vertices on the left of the square.
 
 For the example above, the mappings for subgraph :math:`H` in graph :math:`G` are:
 

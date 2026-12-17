@@ -30,7 +30,7 @@ Training Stage
 
 .. figure:: images/training-stage-recommendation-systems.png
     :width: 600
-    :alt:
+    :alt: Training passes the input ratings table to the algorithm and returns a fitted recommendation model.
 
     Recommendation Systems Usage Model: Training Stage
 
@@ -75,7 +75,7 @@ Prediction Stage
 
 .. figure:: images/prediction-stage-recommendation-systems.png
     :width: 600
-    :alt:
+    :alt: Prediction uses the trained recommendation model and working data to return a table of predicted ratings.
 
     Recommendation Systems Usage Model: Prediction Stage
 

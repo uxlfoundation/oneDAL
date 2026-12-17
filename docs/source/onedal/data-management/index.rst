@@ -54,7 +54,7 @@ and prepared.
 
 .. figure:: _static/data_management_flow.png
   :width: 800
-  :alt: Typical data management flow
+  :alt: Acquire raw data, prepare it by converting, filtering, normalizing, or compressing it, then stream in-memory data to algorithms.
 
   Data Management Flow in oneDAL
 
@@ -75,7 +75,7 @@ The main data-related concept that |short_name| works with is a
 
 .. figure:: _static/dataset.png
   :width: 400
-  :alt: Dataset
+  :alt: Dataset rows are observations and columns are features. All feature values in one row form the observation's feature vector.
 
 The dataset is used across all stages of the data analytics pipeline. For
 example:
@@ -221,7 +221,7 @@ of these concepts, which are highlighted by colors:
 
 .. figure:: _static/table_accessor_usage_example.png
   :width: 800
-  :alt: Sequence diagram of accessor-builder-table relations
+  :alt: The user creates a table and its metadata, reads properties, constructs a row accessor, then calls pull() to retrieve a block of data.
 
   Sequence diagram of accessor-builder-table relations
 
