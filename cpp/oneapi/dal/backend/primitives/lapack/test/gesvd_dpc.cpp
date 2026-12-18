@@ -60,15 +60,8 @@ public:
         auto u = ndarray<Float, 2>::empty(q, { dim, dim }, sycl::usm::alloc::device);
         auto vt = ndarray<Float, 2>::empty(q, { 1, 1 }, sycl::usm::alloc::device);
 
-        auto gesvd_event = gesvd<mkl::jobsvd::somevec,
-                                 mkl::jobsvd::novec>(q, dim, dim, data, dim, s, u, dim, vt, 1, {});
-
-        // `gesvd` frees its own scratchpad, so the event it returns must be complete.
-        const auto status =
-            gesvd_event.template get_info<sycl::info::event::command_execution_status>();
-        REQUIRE(status == sycl::info::event_command_status::complete);
-
-        gesvd_event.wait_and_throw();
+        gesvd<mkl::jobsvd::somevec,
+              mkl::jobsvd::novec>(q, dim, dim, data, dim, s, u, dim, vt, 1, {});
 
         return la::matrix<Float>::wrap_nd(s.to_host(q));
     }

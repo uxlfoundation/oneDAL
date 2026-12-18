@@ -45,24 +45,15 @@ sycl::event distance<Float, squared_l2_metric<Float>>::operator()(
 
 template <typename Float>
 template <ndorder order1, ndorder order2>
-sycl::event distance<Float, squared_l2_metric<Float>>::operator()(
-    const ndview<Float, 2, order1>& inp1,
-    const ndview<Float, 2, order2>& inp2,
-    ndview<Float, 2>& out,
-    const event_vector& deps) const {
+void distance<Float, squared_l2_metric<Float>>::operator()(const ndview<Float, 2, order1>& inp1,
+                                                           const ndview<Float, 2, order2>& inp2,
+                                                           ndview<Float, 2>& out,
+                                                           const event_vector& deps) const {
     auto [norms1_array, norms1_event] = get_norms(inp1, deps);
     auto [norms2_array, norms2_event] = get_norms(inp2, deps);
-    auto last_event = this->operator()(inp1,
-                                       inp2,
-                                       out,
-                                       norms1_array,
-                                       norms2_array,
-                                       { norms1_event, norms2_event });
-
     // The norms are freed on return and `sycl::free` does not wait for `scatter_2d`.
-    last_event.wait_and_throw();
-
-    return last_event;
+    this->operator()(inp1, inp2, out, norms1_array, norms2_array, { norms1_event, norms2_event })
+        .wait_and_throw();
 }
 
 #define INSTANTIATE(F, A, B)                                                                       \
@@ -72,10 +63,10 @@ sycl::event distance<Float, squared_l2_metric<Float>>::operator()(
                                                                        const ndview<F, 1>&,        \
                                                                        const ndview<F, 1>&,        \
                                                                        const event_vector&) const; \
-    template sycl::event distance<F, squared_l2_metric<F>>::operator()(const ndview<F, 2, A>&,     \
-                                                                       const ndview<F, 2, B>&,     \
-                                                                       ndview<F, 2>&,              \
-                                                                       const event_vector&) const;
+    template void distance<F, squared_l2_metric<F>>::operator()(const ndview<F, 2, A>&,            \
+                                                                const ndview<F, 2, B>&,            \
+                                                                ndview<F, 2>&,                     \
+                                                                const event_vector&) const;
 
 #define INSTANTIATE_B(F, A)                                                                       \
     INSTANTIATE(F, A, ndorder::c)                                                                 \

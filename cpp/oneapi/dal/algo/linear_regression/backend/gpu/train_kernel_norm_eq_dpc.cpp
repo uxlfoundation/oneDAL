@@ -193,16 +193,16 @@ static train_result<Task> call_dual_kernel(const context_gpu& ctx,
     // The rounding noise in the eigenvalues of Xc * Xc^t grows with its size.
     // Unpenalized centered Xc * Xc^t is singular, so Cholesky is skipped.
     const bool skip_cholesky = compute_intercept && alpha == 0.0;
-    auto solve_event = pr::solve_system<uplo, false>(queue,
-                                                     xxt,
-                                                     yc.t(),
-                                                     unused_xxt,
-                                                     dual_ext,
-                                                     Float(sample_count),
-                                                     skip_cholesky,
-                                                     { xxt_event, center_y_event });
+    pr::solve_system<uplo, false>(queue,
+                                  xxt,
+                                  yc.t(),
+                                  unused_xxt,
+                                  dual_ext,
+                                  Float(sample_count),
+                                  skip_cholesky,
+                                  { xxt_event, center_y_event });
 
-    auto coefs_event = pr::gemm(queue, dual, xc, coefs, { solve_event });
+    auto coefs_event = pr::gemm(queue, dual, xc, coefs, Float(1), Float(0));
 
     if (compute_intercept) {
         // intercept = y_means - coefs * x_means
@@ -305,9 +305,7 @@ static train_result<Task> call_dal_kernel(const context_gpu& ctx,
 
     auto nxtx = pr::ndarray<Float, 2>::empty(queue, xtx_shape, alloc);
     auto nxty = pr::ndview<Float, 2>::wrap_mutable(betas_arr, betas_shape);
-    auto solve_event =
-        pr::solve_system<uplo>(queue, compute_intercept, xtx, xty, nxtx, nxty, solve_deps);
-    sycl::event::wait_and_throw({ solve_event });
+    pr::solve_system<uplo>(queue, compute_intercept, xtx, xty, nxtx, nxty, solve_deps);
 
     return make_train_result<Float, Task>(queue, desc, betas_arr, response_count, feature_count);
 }

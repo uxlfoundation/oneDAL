@@ -31,17 +31,13 @@ namespace bk = dal::backend;
 namespace pr = dal::backend::primitives;
 
 template <typename Float, typename Index>
-inline sycl::event sort_inplace(sycl::queue& queue_,
-                                pr::ndarray<Float, 1>& src,
-                                const bk::event_vector& deps = {}) {
+inline void sort_inplace(sycl::queue& queue_,
+                         pr::ndarray<Float, 1>& src,
+                         const bk::event_vector& deps = {}) {
     ONEDAL_ASSERT(src.get_count() > 0);
     auto src_ind = pr::ndarray<Index, 1>::empty(queue_, { src.get_count() });
-    auto sort_event = pr::radix_sort_indices_inplace_dpl<Float, Index>(queue_, src, src_ind, deps);
-
     // `src_ind` is freed on return and `sycl::free` does not wait for the sort.
-    sort_event.wait_and_throw();
-
-    return sort_event;
+    pr::radix_sort_indices_inplace_dpl<Float, Index>(queue_, src, src_ind, deps).wait_and_throw();
 }
 
 template <typename Float, typename Bin, typename Index>
@@ -279,11 +275,11 @@ indexed_features<Float, Bin, Index>::gather_bin_borders_distr(
     }
 
     if (comm_.is_root_rank()) {
-        last_event = sort_inplace<Float, Index>(queue_, com_bin_brd, { last_event });
+        sort_inplace<Float, Index>(queue_, com_bin_brd, { last_event });
 
         // filter out fin bin set
         auto [fin_borders_nd_device_temp, fin_bin_count_temp, event] =
-            gather_bin_borders(com_bin_brd, com_bin_count, { last_event });
+            gather_bin_borders(com_bin_brd, com_bin_count);
         event.wait_and_throw();
 
         bin_borders_nd_device = fin_borders_nd_device_temp;

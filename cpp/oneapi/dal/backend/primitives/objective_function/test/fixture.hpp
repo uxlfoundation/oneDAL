@@ -247,20 +247,13 @@ public:
                                                     out_logloss,
                                                     fit_intercept,
                                                     { out_e });
-        sycl::event logloss_reg_event = add_regularization_loss(this->get_queue(),
-                                                                params_gpu,
-                                                                out_logloss,
-                                                                L1,
-                                                                L2,
-                                                                fit_intercept,
-                                                                { logloss_event });
-
-        // `add_regularization_loss` frees its scratch, so the returned event must be complete.
-        REQUIRE(
-            logloss_reg_event.template get_info<sycl::info::event::command_execution_status>() ==
-            sycl::info::event_command_status::complete);
-
-        logloss_reg_event.wait_and_throw();
+        add_regularization_loss(this->get_queue(),
+                                params_gpu,
+                                out_logloss,
+                                L1,
+                                L2,
+                                fit_intercept,
+                                { logloss_event });
 
         const float_t val_logloss1 = out_logloss.to_host(this->get_queue(), {}).at(0);
         IS_CLOSE(float_t, val_logloss1, logloss, rtol, atol);
@@ -276,21 +269,14 @@ public:
                                                           out_derivative,
                                                           fit_intercept,
                                                           { fill_event, out_der_e });
-        auto regul_logloss_and_der_event = add_regularization_gradient_loss(this->get_queue(),
-                                                                            params_gpu,
-                                                                            out_logloss,
-                                                                            out_derivative,
-                                                                            L1,
-                                                                            L2,
-                                                                            fit_intercept,
-                                                                            { logloss_event_der });
-
-        // Same contract for the gradient-and-loss variant.
-        REQUIRE(regul_logloss_and_der_event
-                    .template get_info<sycl::info::event::command_execution_status>() ==
-                sycl::info::event_command_status::complete);
-
-        regul_logloss_and_der_event.wait_and_throw();
+        add_regularization_gradient_loss(this->get_queue(),
+                                         params_gpu,
+                                         out_logloss,
+                                         out_derivative,
+                                         L1,
+                                         L2,
+                                         fit_intercept,
+                                         { logloss_event_der });
         auto out_derivative_host = out_derivative.to_host(this->get_queue());
 
         const float_t val_logloss2 = out_logloss.to_host(this->get_queue(), {}).at(0);

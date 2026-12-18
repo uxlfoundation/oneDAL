@@ -55,10 +55,10 @@ static result_t compute(const context_gpu& ctx, const descriptor_t& desc, const 
 
     // Use correlation distance primitive
     pr::correlation_distance<Float> distance(queue);
-    auto distance_event = distance(x_nd, y_nd, res_nd);
+    distance(x_nd, y_nd, res_nd);
 
     // Convert result back to table format
-    const auto res_array = res_nd.flatten(queue, { distance_event });
+    const auto res_array = res_nd.flatten(queue);
     auto res_table = homogen_table::wrap(res_array, x_row_count, y_row_count);
 
     return result_t{}.set_values(res_table);
@@ -94,8 +94,7 @@ struct compute_kernel_gpu<Float, method::dense, task::compute> {
 
         // Use correlation distance primitive
         pr::correlation_distance<Float> distance(queue);
-        // `x_nd` and `y_nd` are freed on return and `sycl::free` does not wait for the distance.
-        distance(x_nd, y_nd, res_nd).wait_and_throw();
+        distance(x_nd, y_nd, res_nd);
     }
 #endif
 };
