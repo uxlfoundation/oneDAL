@@ -40,7 +40,7 @@ jobs:
     # Forks may dispatch it to publish onto their own releases.
     if: github.repository == 'uxlfoundation/oneDAL' || github.event_name == 'workflow_dispatch'
     outputs:
-      asset: ${{ steps.asset.outputs.name }}
+      asset: ${{ inputs.asset_name || steps.manifest.outputs.asset }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -59,17 +59,10 @@ jobs:
             .github/abicheck
             .ci/scripts
           persist-credentials: false
-      - name: Select the release asset name
-        id: asset
-        env:
-          REQUESTED: ${{ inputs.asset_name }}
-        run: |
-          name=$REQUESTED
-          if [[ -z "$name" ]]; then
-            name=$(awk 'NF == 2 && $1 !~ /^#/ {print $2}' __abicheck_cfg/.github/abicheck/baselines.sha256)
-          fi
-          [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$ ]]
-          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Read the release baseline manifest
+        id: manifest
+        working-directory: __abicheck_cfg
+        run: .ci/scripts/abi_release_manifest.sh .github/abicheck/baselines.sha256 >> "$GITHUB_OUTPUT"
       - name: Install DPC++
         run: .ci/env/apt.sh dpcpp
       - name: Install MKL
