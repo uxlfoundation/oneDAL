@@ -117,11 +117,12 @@ public:
 private:
     services::Status grow()
     {
-        int result = 0;
-        _capacity  = (_capacity == 0 ? defaultSize : _capacity * 2);
+        int result               = 0;
+        const size_t newCapacity = (_capacity == 0 ? defaultSize : _capacity * 2);
 
-        T * const newData = daal::services::internal::service_malloc<T, cpu>(_capacity);
+        T * const newData = daal::services::internal::service_malloc<T, cpu>(newCapacity);
         DAAL_CHECK_MALLOC(newData);
+        _capacity = newCapacity;
 
         if (_data != nullptr)
         {
@@ -189,10 +190,11 @@ public:
 private:
     services::Status grow()
     {
-        int result        = 0;
-        _capacity         = (_capacity == 0 ? defaultSize : _capacity * 2);
-        T * const newData = static_cast<T *>(services::internal::service_calloc<T, cpu>(_capacity * sizeof(T)));
+        int result               = 0;
+        const size_t newCapacity = (_capacity == 0 ? defaultSize : _capacity * 2);
+        T * const newData        = static_cast<T *>(services::internal::service_calloc<T, cpu>(newCapacity * sizeof(T)));
         DAAL_CHECK_MALLOC(newData);
+        _capacity = newCapacity;
 
         if (_data != nullptr)
         {
@@ -245,7 +247,7 @@ public:
     {
         if (_size >= _capacity)
         {
-            auto res = grow();
+            auto res = grow(_size + 1);
             if (res)
             {
                 return res;
@@ -261,15 +263,8 @@ public:
 
     int allocateNewEntries(size_t size)
     {
-        size_t requiredSize = _size + size;
-        int result          = 0;
-
-        while (_capacity < requiredSize)
-        {
-            result += grow();
-        }
-
-        return result;
+        const size_t requiredSize = _size + size;
+        return (_capacity < requiredSize) ? grow(requiredSize) : 0;
     }
 
     // allocateNewEntries() should be called
@@ -288,19 +283,22 @@ public:
 
     FPType weight() const { return _weight; }
 
-private:
-    int grow()
-    {
-        size_t scale = 2;
-        scale        = _capacity < 128 ? 64 : scale;
+    size_t capacity() const { return _capacity; }
 
-        _capacity                = (_capacity == 0 ? defaultSize : _capacity * scale);
-        size_t * const newValues = daal::services::internal::service_scalable_malloc<size_t, cpu>(_capacity);
+private:
+    // Doubles the capacity, or takes minCapacity if that is larger. Returns nonzero
+    // on failure and then leaves the neighborhood unchanged.
+    int grow(size_t minCapacity)
+    {
+        const size_t doubled     = (_capacity == 0 ? defaultSize : _capacity * 2);
+        const size_t newCapacity = services::internal::max<cpu, size_t>(doubled, minCapacity);
+        size_t * const newValues = daal::services::internal::service_scalable_malloc<size_t, cpu>(newCapacity);
 
         if (!newValues)
         {
-            return false;
+            return 1;
         }
+        _capacity = newCapacity;
 
         int result = 0;
         if (_values != nullptr)
@@ -657,10 +655,15 @@ private:
             {
                 for (size_t i = 0; i < n; i++)
                 {
-                    size_t localSize = localNeighs[i].size();
+                    const size_t localSize = localNeighs[i].size();
+                    if (neighs[i].allocateNewEntries(localSize))
+                    {
+                        s |= services::Status(services::ErrorMemoryAllocationFailed);
+                        return;
+                    }
                     for (size_t j = 0; j < localSize; j++)
                     {
-                        neighs[i].add(localNeighs[i].get(j), 0);
+                        neighs[i].fastAdd(localNeighs[i].get(j), 0);
                     }
                     neighs[i].addWeight(localNeighs[i].weight());
                 }
