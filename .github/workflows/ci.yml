@@ -322,10 +322,30 @@ jobs:
         with:
           path: ${{ steps.bazel-disk.outputs.dir }}/bazel-repo
           key: bazel-repo-linux-nocompiler-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'dev/bazel/deps/*.bzl') }}
-      - name: Bazel tests
-        run: bazel test --cpu=avx2 //cpp/oneapi/dal/algo/pca:tests
-      - name: Bazel example
-        run: bazel test --cpu=avx2 //examples/oneapi/cpp:pca
+      # Default pca test and example first; then each subset builds the DAAL core with only its
+      # algorithms (--//dev/bazel/config:algorithms, Make's CORE.ALGORITHMS.CUSTOM), checked in its archive.
+      - name: Bazel algorithm tests and subsets
+        run: |
+          bazel test --cpu=avx2 //cpp/oneapi/dal/algo/pca:tests //examples/oneapi/cpp:pca
+          # grep on the mangled names, not nm: the image has no binutils.
+          check_subset() {
+            local subset=$1 present=$2 other
+            shift 2
+            bazel build --cpu=avx2 --//dev/bazel/config:algorithms="${subset}" //cpp/daal:core_static
+            grep -a -q "${present}" bazel-bin/cpp/daal/libonedal_core.a || {
+              echo "${subset}: no ${present} symbols in the core" >&2
+              exit 1
+            }
+            for other in "$@"; do
+              if grep -a -q "${other}" bazel-bin/cpp/daal/libonedal_core.a; then
+                echo "${subset}: ${other} symbols are in the core" >&2
+                exit 1
+              fi
+            done
+          }
+          check_subset pca 10algorithms3pca 10algorithms6kmeans 10algorithms15decision_forest
+          check_subset kmeans 10algorithms6kmeans 10algorithms3pca 10algorithms15decision_forest
+          check_subset dtrees/forest 10algorithms15decision_forest 10algorithms3pca 10algorithms6kmeans
       # `shutdown` runs the disk-cache GC; when the server does not stop in time (exit 36) the
       # cache is saved without that pass, which the next run tolerates.
       - name: Trim the Bazel disk cache
