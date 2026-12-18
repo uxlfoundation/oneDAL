@@ -42,4 +42,33 @@ TEST("DBSCAN neighborhood reports a failed allocation and stays usable", "[unit]
     REQUIRE(neighborhood.get(entries) == entries - 1);
     REQUIRE(neighborhood.weight() == double(entries + 1));
 }
+
+TEST("DBSCAN neighborhood grows by doubling, not by 64x", "[unit]")
+{
+    Neighborhood<double, DAAL_BASE_CPU> neighborhood;
+    for (size_t i = 0; i < 65; ++i)
+    {
+        REQUIRE(neighborhood.add(i, 1.0) == 0);
+    }
+    REQUIRE(neighborhood.capacity() == 128);
+    for (size_t i = 0; i < 65; ++i)
+    {
+        REQUIRE(neighborhood.get(i) == i);
+    }
+}
+
+TEST("DBSCAN neighborhood reserves a batch of entries in one step", "[unit]")
+{
+    Neighborhood<double, DAAL_BASE_CPU> neighborhood;
+    REQUIRE(neighborhood.allocateNewEntries(1000) == 0);
+    REQUIRE(neighborhood.capacity() == 1000);
+
+    for (size_t i = 0; i < 1000; ++i)
+    {
+        neighborhood.fastAdd(i, 1.0);
+    }
+    REQUIRE(neighborhood.allocateNewEntries(1) == 0);
+    REQUIRE(neighborhood.capacity() == 2000);
+    REQUIRE(neighborhood.get(999) == 999);
+}
 } // namespace daal::algorithms::dbscan::internal
