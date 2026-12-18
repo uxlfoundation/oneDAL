@@ -270,6 +270,12 @@ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTab
     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters * p, sizeof(algorithmFPType));
     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, p, sizeof(algorithmFPType));
 
+    TArray<algorithmFPType, cpu> catCoef;
+    if (method == defaultDense)
+    {
+        DAAL_CHECK_STATUS(s, (kmeansMixedDistanceCoefficients<algorithmFPType, cpu>(ntData, (algorithmFPType)par->gamma, catCoef)));
+    }
+
     TArray<int, cpu> clusterS0(nClusters);
     TArray<algorithmFPType, cpu> clusterS1(nClusters * p);
     TArray<bool, cpu> clusterReplaced(nClusters);
@@ -340,8 +346,8 @@ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTab
         {
             DAAL_PROFILER_TASK(addNTToTaskThreaded);
             /* For the last iteration we do not need to recount of assignmets */
-            s = task->template addNTToTaskThreaded<method>(ntData, nullptr, blockSize, assignmetsNT && (kIter == nIter - 1) ? assignmetsNT : nullptr,
-                                                           pointAssignments);
+            s = task->template addNTToTaskThreaded<method>(ntData, catCoef.get(), blockSize,
+                                                           assignmetsNT && (kIter == nIter - 1) ? assignmetsNT : nullptr, pointAssignments);
         }
 
         if (!s)
@@ -420,8 +426,8 @@ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTab
 
     if (par->resultsToEvaluate & computeAssignments || par->assignFlag || par->resultsToEvaluate & computeExactObjectiveFunction)
     {
-        DAAL_CHECK_STATUS(
-            s, (PostProcessing<method, algorithmFPType, cpu>::computeAssignments(p, nClusters, clusters, ntData, nullptr, assignmetsNT, blockSize)));
+        DAAL_CHECK_STATUS(s, (PostProcessing<method, algorithmFPType, cpu>::computeAssignments(p, nClusters, clusters, ntData, catCoef.get(),
+                                                                                               assignmetsNT, blockSize)));
     }
 
     if (par->resultsToEvaluate & computeExactObjectiveFunction)
@@ -429,8 +435,8 @@ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTab
         WriteOnlyRows<algorithmFPType, cpu> mtTarget(*const_cast<NumericTable *>(r[2]), 0, 1);
         DAAL_CHECK_BLOCK_STATUS(mtTarget);
         algorithmFPType exactTargetFunc = algorithmFPType(0);
-        DAAL_CHECK_STATUS(s, (PostProcessing<method, algorithmFPType, cpu>::computeExactObjectiveFunction(p, nClusters, clusters, ntData, nullptr,
-                                                                                                          assignmetsNT, exactTargetFunc, blockSize)));
+        DAAL_CHECK_STATUS(s, (PostProcessing<method, algorithmFPType, cpu>::computeExactObjectiveFunction(
+                                 p, nClusters, clusters, ntData, catCoef.get(), assignmetsNT, exactTargetFunc, blockSize)));
 
         *mtTarget.get() = exactTargetFunc;
     }

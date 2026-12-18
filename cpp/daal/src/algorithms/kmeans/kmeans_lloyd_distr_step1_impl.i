@@ -94,33 +94,10 @@ Status KMeansDistributedStep1Kernel<method, algorithmFPType, cpu>::compute(size_
     algorithmFPType * cCentroids = mtCCentroids.get();
 
     /* Categorial variables check and support: begin */
-    int catFlag = 0;
-    for (size_t i = 0; i < p; i++)
+    TArray<algorithmFPType, cpu> catCoef;
     {
-        if (ntData->getFeatureType(i) == features::DAAL_CATEGORICAL)
-        {
-            catFlag = 1;
-            break;
-        }
-    }
-
-    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, p, sizeof(algorithmFPType));
-
-    TArray<algorithmFPType, cpu> catCoef(catFlag ? p : 0);
-    if (catFlag)
-    {
-        DAAL_CHECK(catCoef.get(), services::ErrorMemoryAllocationFailed);
-        for (size_t i = 0; i < p; i++)
-        {
-            if (ntData->getFeatureType(i) == features::DAAL_CATEGORICAL)
-            {
-                catCoef[i] = par->gamma;
-            }
-            else
-            {
-                catCoef[i] = (algorithmFPType)1.0;
-            }
-        }
+        const Status catStatus = kmeansMixedDistanceCoefficients<algorithmFPType, cpu>(ntData, (algorithmFPType)par->gamma, catCoef);
+        DAAL_CHECK_STATUS_VAR(catStatus);
     }
 
     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nClusters, sizeof(size_t));
