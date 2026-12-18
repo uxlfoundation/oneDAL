@@ -241,7 +241,7 @@ It is possible to build oneDAL libraries with selected set of algorithms and/or 
 
             make -f makefile daal PLAT=win32e CORE.ALGORITHMS.CUSTOM=low_order_moments REQCPU=avx2 -j16
 
-On **Linux\*** it is possible to build debug version of oneDAL or the version that allows to do kernel profiling using <ittnotify.h>.
+On **Linux\*** it is possible to build debug version of oneDAL.
 
 - To build debug version of oneDAL (including debug symbols and asserts), run:
 
@@ -293,20 +293,6 @@ It is possible to integrate various sanitizers by specifying the REQSAN flag, av
     See [Recovering coverage data](https://github.com/uxlfoundation/oneDAL/blob/main/dev/bazel/README.md#recovering-coverage-data)
     for where those files land, and for why this flag is unrelated to Bazel's
     own `--collect_code_coverage` machinery.
-
-- To build oneDAL with kernel profiling information (`REQPROFILE=yes`):
-
-    _Note: if you used the general oneAPI setvars script from a Base Toolkit installation, those steps will not be necessary as Intel(R) VTune(TM) Profiler will already have been set up._
-
-    - Download and install [Intel(R) VTune(TM) Profiler](https://www.intel.com/content/www/us/en/developer/tools/oneapi/vtune-profiler-download.html).
-
-    - Set the environment variables for Intel(R) VTune(TM) Profiler. For example:
-
-            source /opt/intel/oneapi/vtune/latest/vtune-vars.sh
-
-    - Run `make` to build oneDAL:
-
-            make -f makefile daal oneapi_c PLAT=lnx32e REQPROFILE=yes
 
 ---
 **NOTE:** Built libraries are located in the `__release_{os_name}[_{compiler_name}]/daal` directory.
