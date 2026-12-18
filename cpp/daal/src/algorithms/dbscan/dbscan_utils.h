@@ -247,7 +247,7 @@ public:
     {
         if (_size >= _capacity)
         {
-            auto res = grow();
+            auto res = grow(_size + 1);
             if (res)
             {
                 return res;
@@ -264,17 +264,7 @@ public:
     int allocateNewEntries(size_t size)
     {
         const size_t requiredSize = _size + size;
-
-        while (_capacity < requiredSize)
-        {
-            const int result = grow();
-            if (result)
-            {
-                return result;
-            }
-        }
-
-        return 0;
+        return (_capacity < requiredSize) ? grow(requiredSize) : 0;
     }
 
     // allocateNewEntries() should be called
@@ -293,14 +283,15 @@ public:
 
     FPType weight() const { return _weight; }
 
-private:
-    // Returns nonzero on failure and then leaves the neighborhood unchanged.
-    int grow()
-    {
-        size_t scale = 2;
-        scale        = _capacity < 128 ? 64 : scale;
+    size_t capacity() const { return _capacity; }
 
-        const size_t newCapacity = (_capacity == 0 ? defaultSize : _capacity * scale);
+private:
+    // Doubles the capacity, or takes minCapacity if that is larger. Returns nonzero
+    // on failure and then leaves the neighborhood unchanged.
+    int grow(size_t minCapacity)
+    {
+        const size_t doubled     = (_capacity == 0 ? defaultSize : _capacity * 2);
+        const size_t newCapacity = services::internal::max<cpu, size_t>(doubled, minCapacity);
         size_t * const newValues = daal::services::internal::service_scalable_malloc<size_t, cpu>(newCapacity);
 
         if (!newValues)
