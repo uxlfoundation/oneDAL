@@ -41,7 +41,7 @@ jobs:
     if: github.repository == 'uxlfoundation/oneDAL' || github.event_name == 'workflow_dispatch'
     outputs:
       asset: ${{ inputs.asset_name || steps.manifest.outputs.asset }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
       # Capture provenance from the release checkout at the workspace root.
@@ -100,7 +100,7 @@ jobs:
 
   PublishBaseline:
     needs: CaptureBaseline
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
