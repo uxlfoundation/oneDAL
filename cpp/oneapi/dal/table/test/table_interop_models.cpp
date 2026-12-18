@@ -91,6 +91,79 @@ void check_dense_conversions() {
     }
 }
 
+template <typename Source, typename Target>
+void check_dense_storage() {
+    constexpr std::int64_t rows = 2;
+    constexpr std::int64_t columns = 3;
+    constexpr std::int64_t count = rows * columns;
+    const std::array<Source, count> row_major{ Source{ 19 }, Source{ -7 }, Source{ 0 },
+                                               Source{ 2 },  Source{ 33 }, Source{ -4 } };
+    const std::vector<Target> expected(row_major.begin(), row_major.end());
+    const auto source_type = dm::features::internal::getIndexNumType<Source>();
+    const auto target_type = dm::features::internal::getIndexNumType<Target>();
+
+    for (const auto layout : { data_layout::row_major, data_layout::column_major }) {
+        for (const bool force_copy : { false, true }) {
+            const bool copy_expected = force_copy || std::is_same_v<Source, std::int64_t>;
+            CAPTURE(source_type, target_type, layout, force_copy, copy_expected);
+            int original_frees = 0;
+            dm::NumericTablePtr legacy;
+            {
+                const array<Source> owned{ new Source[count], count, [&](Source* data) {
+                                              delete[] data;
+                                              ++original_frees;
+                                          } };
+                auto* data = owned.get_mutable_data();
+                for (std::int64_t row = 0; row < rows; ++row) {
+                    for (std::int64_t col = 0; col < columns; ++col) {
+                        const auto index = layout == data_layout::row_major ? row * columns + col
+                                                                            : col * rows + row;
+                        data[index] = row_major[row * columns + col];
+                    }
+                }
+
+                const auto source = homogen_table::wrap(owned, rows, columns, layout);
+                legacy = interop::convert_to_daal_table<Target>(source, force_copy);
+                REQUIRE(legacy.get() != nullptr);
+                const auto daal_layout = !copy_expected && layout == data_layout::column_major
+                                             ? dm::NumericTableIface::soa
+                                             : dm::NumericTableIface::aos;
+                REQUIRE(legacy->getDataLayout() == daal_layout);
+                const auto dictionary = legacy->getDictionarySharedPtr();
+                REQUIRE(dictionary.get() != nullptr);
+                const auto dtype = copy_expected ? target_type : source_type;
+                for (std::int64_t col = 0; col < columns; ++col) {
+                    REQUIRE((*dictionary)[col].getIndexType() == dtype);
+                }
+
+                if (copy_expected) {
+                    const auto* copy = dynamic_cast<dm::HomogenNumericTable<Target>*>(legacy.get());
+                    REQUIRE(copy != nullptr);
+                    REQUIRE(static_cast<const void*>(copy->getArray()) != data);
+                }
+                else if (layout == data_layout::row_major) {
+                    const auto* alias =
+                        dynamic_cast<interop::host_homogen_table_adapter<Source>*>(legacy.get());
+                    REQUIRE(alias != nullptr);
+                    REQUIRE(alias->getArray() == data);
+                }
+                else {
+                    auto* alias = dynamic_cast<interop::host_soa_table_adapter*>(legacy.get());
+                    REQUIRE(alias != nullptr);
+                    for (std::int64_t col = 0; col < columns; ++col) {
+                        REQUIRE(alias->getArray(col) == data + col * rows);
+                    }
+                }
+            }
+
+            REQUIRE(original_frees == (copy_expected ? 1 : 0));
+            check_dense(interop::convert_from_daal_table<Target>(legacy), rows, columns, expected);
+            legacy.reset();
+            REQUIRE(original_frees == 1);
+        }
+    }
+}
+
 struct sparse_fixture {
     static constexpr std::int64_t rows = 4;
     static constexpr std::int64_t columns = 5;
@@ -198,33 +271,12 @@ TEST("CSR index rebasing preserves all values and empty rows", "[interop-model]"
     }
 }
 
-TEST("Dense bridge copies a source type without an adapter and honors forced copy",
-     "[interop-model]") {
-    dm::NumericTablePtr copy;
-    {
-        const std::int32_t row_major[]{ 1, 2, 3, 4, 5, 6 };
-        const auto source = homogen_table::wrap(row_major, 2, 3);
-        const auto alias = interop::convert_to_daal_table<float>(source, false);
-        REQUIRE(dynamic_cast<interop::host_homogen_table_adapter<std::int32_t>*>(alias.get()) !=
-                nullptr);
-        copy = interop::convert_to_daal_table<float>(source, true);
-        REQUIRE(dynamic_cast<dm::HomogenNumericTable<float>*>(copy.get()) != nullptr);
-    }
-
-    const std::int64_t wide_integers[]{ 1, 2, 3, 4, 5, 6 };
-    const auto wide_table = homogen_table::wrap(wide_integers, 2, 3);
-    const auto widened = interop::convert_to_daal_table<float>(wide_table);
-    REQUIRE(dynamic_cast<dm::HomogenNumericTable<float>*>(widened.get()) != nullptr);
-    check_dense(interop::convert_from_daal_table<float>(widened),
-                2,
-                3,
-                std::vector<float>{ 1, 2, 3, 4, 5, 6 });
-
-    // A forced host copy owns its data even when the caller's buffer goes away.
-    check_dense(interop::convert_from_daal_table<float>(copy),
-                2,
-                3,
-                std::vector<float>{ 1, 2, 3, 4, 5, 6 });
+TEST("Dense bridge preserves alias types and owns copies independently", "[interop-model]") {
+    check_dense_storage<float, float>();
+    check_dense_storage<float, double>();
+    check_dense_storage<double, float>();
+    check_dense_storage<std::int32_t, float>();
+    check_dense_storage<std::int64_t, float>();
 }
 
 #ifdef ONEDAL_DATA_PARALLEL
@@ -233,15 +285,19 @@ TEST("The DAAL bridge copies queue-backed dense tables after their input event",
     DECLARE_TEST_POLICY(policy);
     auto& queue = policy.get_queue();
     const auto alloc = GENERATE(sycl::usm::alloc::device, sycl::usm::alloc::shared);
+    const auto layout = GENERATE(data_layout::row_major, data_layout::column_major);
+    const float rows[]{ 1.f, 2.f, 3.f, 4.f, 5.f, 6.f };
     const float columns[]{ 1.f, 3.f, 5.f, 2.f, 4.f, 6.f };
+    const auto* values = layout == data_layout::row_major ? rows : columns;
     dm::NumericTablePtr legacy;
     {
         auto data = array<float>::empty(queue, 6, alloc);
-        const auto ready = queue.memcpy(data.get_mutable_data(), columns, sizeof(columns));
-        const auto source =
-            homogen_table::wrap(queue, data.get_data(), 3, 2, { ready }, data_layout::column_major);
+        const auto ready = queue.memcpy(data.get_mutable_data(), values, sizeof(rows));
+        const auto source = homogen_table::wrap(queue, data.get_data(), 3, 2, { ready }, layout);
         legacy = interop::convert_to_daal_table<float>(source);
-        REQUIRE(dynamic_cast<dm::HomogenNumericTable<float>*>(legacy.get()) != nullptr);
+        const auto* copy = dynamic_cast<dm::HomogenNumericTable<float>*>(legacy.get());
+        REQUIRE(copy != nullptr);
+        REQUIRE(copy->getArray() != data.get_data());
     }
 
     auto restored = interop::convert_from_daal_table<float>(legacy);

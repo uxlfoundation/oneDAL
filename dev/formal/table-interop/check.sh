@@ -69,7 +69,7 @@ check_z3() {
     printf 'PASS %s.smt2 (%s)\n' "$model" "${expected//$'\n'/, }"
 }
 
-check_z3 BlockBounds $'sat\nunsat\nunsat'
+check_z3 BlockBounds $'sat\nsat\nunsat\nunsat'
 check_z3 CSRRebase $'sat\nunsat'
 
 check_tlc Ownership Ownership
@@ -81,5 +81,9 @@ check_tlc Representation UnshiftedCSR PrefixValues
 check_tlc Representation WrongLayout PrefixValues
 check_tlc Representation MissedCopy Policy
 check_tlc Representation SkippedDependency ReadyAtConversion
+check_tlc DenseStorage DenseStorage
+check_tlc DenseStorage RetypedAlias ResultType
+check_tlc DenseStorage ReusedCopyBuffer ResultStorage
+check_tlc DenseStorage ReleasedAlias BackingLifetime
 check_tlc RejectedBlock RejectedBlock
 check_tlc RejectedBlock WritableAdapter ReadOnly

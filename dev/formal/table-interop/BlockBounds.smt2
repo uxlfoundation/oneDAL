@@ -31,8 +31,17 @@
 (check-sat)
 (pop)
 
-; Clipping the request to the remaining rows also handles unsigned counts.
+; The baseline DAAL row and feature reads compare the wrapped sum.
 (define-fun remaining () (_ BitVec 64) (bvsub rows first))
+(define-fun legacy-count () (_ BitVec 64) (ite (bvult end rows) count remaining))
+(push)
+; DAAL returns an empty block before this expression when first >= rows.
+(assert (bvult first rows))
+(assert (bvult (bvadd first legacy-count) first))
+(check-sat)
+(pop)
+
+; The subtraction-first clipping used by the fix also handles unsigned counts.
 (define-fun clipped () (_ BitVec 64)
   (ite (bvuge first rows) #x0000000000000000 (ite (bvult count remaining) count remaining)))
 (define-fun clipped-end () (_ BitVec 64) (bvadd first clipped))
