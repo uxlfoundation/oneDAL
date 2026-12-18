@@ -105,10 +105,11 @@ Status accumulateRows(double * const a, const algorithmFPType * const values, co
 {
     TArrayScalable<size_t, cpu> seenRow;
     TArrayScalable<double, cpu> pending;
+    const size_t slabValues = sortedSlabValues<algorithmFPType, cpu>();
     for (size_t rBegin = 0; rBegin < rows;)
     {
         size_t rEnd = rBegin + 1;
-        while (rEnd < rows && rowOffsets[rEnd] - rowOffsets[rBegin] < sortedSlabValues) rEnd++;
+        while (rEnd < rows && rowOffsets[rEnd] - rowOffsets[rBegin] < slabValues) rEnd++;
         const size_t first = rowOffsets[rBegin] - rowOffsets[0];
         if (strictlySortedRows<cpu>(cols + first, rowOffsets + rBegin, rEnd - rBegin))
         {
@@ -206,7 +207,7 @@ Status accumulateTiled(double * const acc, const size_t stride, const ReadRowsCS
             const size_t * const past = services::internal::upperBound<cpu>(offs + rBegin + 1, offs + rows + 1, offs[rBegin] + ws.passValues);
             const size_t rEnd         = size_t(past - offs) - 1;
             ws.rowEnd[iChunk]         = rEnd > rBegin ? rEnd : rBegin + 1;
-            ws.sorted[iChunk]         = (offs[ws.rowEnd[iChunk]] - offs[rBegin] <= ws.passValues) ? 1 : 0;
+            ws.sorted[iChunk]         = (offs[ws.rowEnd[iChunk]] - offs[rBegin] <= ws.passValues);
             anyRows                   = true;
         }
         if (!anyRows) break;
@@ -216,14 +217,14 @@ Status accumulateTiled(double * const acc, const size_t stride, const ReadRowsCS
             const size_t p        = i % nPieces;
             const size_t rBegin   = ws.rowBegin[iChunk];
             const size_t passRows = ws.rowEnd[iChunk] - rBegin;
-            ws.pieceSorted[i]     = 1;
+            ws.pieceSorted[i]     = true;
             if (passRows == 0 || !ws.sorted[iChunk]) return;
             const size_t * const offs = blocks[iChunk].rows();
             const size_t pBegin       = rBegin + p * passRows / nPieces;
             const size_t pEnd         = rBegin + (p + 1) * passRows / nPieces;
             const size_t pFirst       = offs[pBegin] - offs[0];
             const size_t * const cols = blocks[iChunk].cols() + pFirst;
-            ws.pieceSorted[i]         = strictlySortedRows<cpu>(cols, offs + pBegin, pEnd - pBegin) ? 1 : 0;
+            ws.pieceSorted[i]         = strictlySortedRows<cpu>(cols, offs + pBegin, pEnd - pBegin);
             if (!ws.pieceSorted[i]) return;
             groupByTile<algorithmFPType, cpu>(tiles, blocks[iChunk].values() + pFirst, cols, offs[pEnd] - offs[pBegin], offs[pBegin] - offs[rBegin],
                                               ws.values.get() + iChunk * ws.passValues, ws.cols.get() + iChunk * ws.passValues,
@@ -231,7 +232,7 @@ Status accumulateTiled(double * const acc, const size_t stride, const ReadRowsCS
         });
         for (size_t i = 0; i < nChunks * nPieces; i++)
         {
-            if (!ws.pieceSorted[i]) ws.sorted[i / nPieces] = 0;
+            if (!ws.pieceSorted[i]) ws.sorted[i / nPieces] = false;
         }
 
         daal::threader_for(nChunks * nTiles, 1, [&](size_t i) {
@@ -331,15 +332,14 @@ Status computeMoments(CSRNumericTableIface & table, size_t nRows, size_t nFeatur
         DAAL_CHECK_SAFE_STATUS();
 
         /* The tiles are balanced on the values of rows taken at a regular step */
-        constexpr size_t sampleValues = size_t(1) << 16;
-        const size_t rowStep          = nnzTotal / sampleValues + 1;
+        const size_t rowStep = nnzTotal / tileSampleValues + 1;
         for (size_t r = 0; r < nRows; r += rowStep)
         {
             const size_t iChunk       = r / chunkRows;
             const size_t * const offs = blocks[iChunk].rows() + (r - iChunk * chunkRows);
             ws.tiles.sample(blocks[iChunk].cols() + (offs[0] - blocks[iChunk].rows()[0]), offs[1] - offs[0]);
         }
-        DAAL_CHECK_STATUS(st, ws.tiles.balance(nTiles));
+        ws.tiles.balance();
 
         DAAL_CHECK_STATUS(st, (accumulateTiled<algorithmFPType, cpu>(acc.get(), stride, blocks.get(), nChunks, chunkRows, nRows, nFeatures, ws)));
     }

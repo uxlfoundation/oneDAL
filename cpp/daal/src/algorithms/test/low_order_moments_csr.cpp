@@ -320,13 +320,9 @@ TEMPLATE_TEST("fastCSR tiles take a large chunk in several passes", "[unit][low_
     }
 }
 
-// oneAPI basic statistics reaches fastCSR only, so the other CSR kernels are run from here.
-TEMPLATE_TEST("low order moments of a CSR table by each CSR method", "[unit][low_order_moments]", float, double)
+// oneAPI basic statistics reaches fastCSR only and tests it in basic_statistics/test/batch.cpp.
+TEMPLATE_TEST("low order moments of a CSR table by the DAAL-only CSR methods", "[unit][low_order_moments]", float, double)
 {
-    SECTION("fastCSR")
-    {
-        checkCsrMoments<TestType, fastCSR>();
-    }
     SECTION("singlePassCSR")
     {
         checkCsrMoments<TestType, singlePassCSR>();

@@ -31,6 +31,7 @@
 #include "src/externals/service_memory.h"
 #include "src/services/service_arrays.h"
 #include "src/services/service_data_utils.h"
+#include "src/services/service_environment.h"
 #include "src/services/service_utils.h"
 #include "src/threading/threading.h"
 
@@ -47,6 +48,27 @@ namespace csr
 using namespace daal::internal;
 using namespace daal::services;
 using namespace daal::services::internal;
+
+// Task sizes: smaller tasks cost more to dispatch than the work they carry.
+/// Columns merged per task; at namespace scope, as MSVC needs for an array size in a lambda.
+constexpr size_t columnsPerTask       = 256;
+constexpr size_t valuesPerColumn      = 64;              ///< Min values per column of a chunk
+constexpr size_t minValuesPerChunk    = size_t(1) << 15; ///< Min values of a chunk
+constexpr size_t minValuesPerTile     = size_t(1) << 16; ///< Min values of a tile
+constexpr size_t threadsPerTiledChunk = 4;               ///< Min threads per chunk to tile
+
+// Fixed limits, so that the chunks and the result do not depend on the machine.
+constexpr size_t maxChunks     = 1024; ///< Max row chunks; enough to occupy any thread count
+constexpr size_t maxTiles      = 4096; ///< Max tiles of a chunk
+constexpr size_t maxTileRanges = 4096; ///< Max ranges of columns that the tiles are balanced on
+
+// Scratch memory of the tiles.
+constexpr size_t passValuesOfAllChunks = size_t(1) << 22; ///< Values a pass copies over all chunks
+constexpr size_t tileSampleValues      = size_t(1) << 16; ///< Indices sampled to balance tiles
+
+// Cache.
+constexpr size_t cacheLineBytes          = 64;   ///< No DAAL getter; 64 on supported CPUs
+constexpr size_t defaultSortedSlabValues = 2048; ///< Slab if the L1 size is unknown
 
 /// Per-feature moments of a set of rows, in double whatever the table type, as
 /// scikit-learn's mean_variance_axis accumulates them.
@@ -86,9 +108,6 @@ enum ColumnSlot
     slotsPerColumn = 8
 };
 
-/// Columns merged per task; at namespace scope so that MSVC accepts it as an array size in a lambda.
-constexpr size_t columnsPerTask = 256;
-
 /// Splits the rows into chunks with their own accumulators. The count does not depend on the
 /// number of threads, and the chunks are merged in order, so the result is the same bit for bit.
 ///
@@ -99,13 +118,8 @@ constexpr size_t columnsPerTask = 256;
 template <CpuType cpu>
 inline size_t rowsPerChunk(size_t nRows, size_t nFeatures, size_t nnz)
 {
-    // A chunk initializes and merges slotsPerColumn values per column: 64 stored values per
-    // column keep that under a few percent of its work, 2^15 keeps the task overhead small.
-    constexpr size_t valuesPerColumn   = 64;
-    constexpr size_t minValuesPerChunk = size_t(1) << 15;
-    // Enough chunks to occupy any thread count; fixed so that the chunking stays the same.
-    constexpr size_t maxChunks = 1024;
-
+    // A chunk initializes and merges slotsPerColumn values per column, which valuesPerColumn
+    // stored values per column keep under a few percent of its work.
     const size_t byColumns = valuesPerColumn * nFeatures;
     const size_t perChunk  = byColumns > minValuesPerChunk ? byColumns : minValuesPerChunk;
     size_t nChunks         = nnz / perChunk;
@@ -115,8 +129,13 @@ inline size_t rowsPerChunk(size_t nRows, size_t nFeatures, size_t nnz)
     return (nRows + nChunks - 1) / nChunks;
 }
 
-/// Stored values that accumulateRows checks and adds at a time; their indices stay in L1.
-constexpr size_t sortedSlabValues = 2048;
+/// Stored values that accumulateRows checks and adds at a time: their column indices and values
+/// take half of the L1 cache, which leaves the other half to the moments they update.
+template <typename algorithmFPType, CpuType cpu>
+inline size_t sortedSlabValues()
+{
+    return getNumElementsFitInL1Cache(2 * (sizeof(size_t) + sizeof(algorithmFPType)), defaultSortedSlabValues);
+}
 
 /// Number of column tiles that fastCSR runs in parallel inside each chunk, so that chunks and
 /// tiles together occupy the threads. The chunks are split when they leave most threads idle.
@@ -130,11 +149,8 @@ constexpr size_t sortedSlabValues = 2048;
 template <CpuType cpu>
 inline size_t tileCount(size_t nFeatures, size_t nnz, size_t nChunks, size_t nThreads)
 {
-    // A tile of a chunk is a task of each pass; fewer values do not pay for the tasks and the grouping.
-    constexpr size_t minValuesPerTile = size_t(1) << 16;
-    constexpr size_t maxTiles         = 4096;
     // The tiles keep 32-bit column indices.
-    if (nChunks * 4 > nThreads || nFeatures > size_t(MaxVal<uint32_t>::get())) return 1;
+    if (nChunks * threadsPerTiledChunk > nThreads || nFeatures > size_t(MaxVal<uint32_t>::get())) return 1;
     size_t nTiles         = (nThreads + nChunks - 1) / nChunks;
     const size_t byValues = nnz / (minValuesPerTile * nChunks);
     nTiles                = nTiles > byValues ? byValues : nTiles;
@@ -143,13 +159,12 @@ inline size_t tileCount(size_t nFeatures, size_t nnz, size_t nChunks, size_t nTh
     return nTiles < 1 ? 1 : nTiles;
 }
 
-/// Stored values of a chunk that a pass of the fastCSR tiles copies. The copies of all chunks
-/// take 2^22 values whatever the table, which is a few dozen megabytes.
+/// Stored values of a chunk that a pass of the fastCSR tiles copies, so that the copies of all
+/// chunks take the same memory whatever the table.
 template <CpuType cpu>
 inline size_t tilePassValues(size_t nChunks)
 {
-    constexpr size_t passValues = size_t(1) << 22;
-    return passValues / nChunks;
+    return passValuesOfAllChunks / nChunks;
 }
 
 /// Split of the columns into tiles that hold about the same number of stored values each,
@@ -157,18 +172,19 @@ inline size_t tilePassValues(size_t nChunks)
 template <CpuType cpu>
 struct ColumnTiles
 {
-    /// The columns are counted in at most this many ranges of 2^shift columns; a tile is a run of ranges.
-    static constexpr size_t maxRanges = 4096;
-
-    Status init(size_t nColumns)
+    /// Counts the columns in at most maxTileRanges ranges of 2^shift columns; a tile is a run of
+    /// ranges, and there are `nTilesWanted` tiles or one per range if there are fewer ranges.
+    Status init(size_t nColumns, size_t nTilesWanted)
     {
         nFeatures = nColumns;
         shift     = 0;
-        while (((nFeatures - 1) >> shift) >= maxRanges) shift++;
+        while (((nFeatures - 1) >> shift) >= maxTileRanges) shift++;
         nRanges = ((nFeatures - 1) >> shift) + 1;
+        nTiles  = nTilesWanted < nRanges ? nTilesWanted : nRanges;
         counts.reset(nRanges);
         tileOfRange.reset(nRanges);
-        DAAL_CHECK_MALLOC(counts.get() && tileOfRange.get());
+        firstColumn.reset(nTiles + 1);
+        DAAL_CHECK_MALLOC(counts.get() && tileOfRange.get() && firstColumn.get());
         // One value each, so that the ranges the sample misses are spread over the tiles too.
         service_memset_seq<size_t, cpu>(counts.get(), size_t(1), nRanges);
         return Status();
@@ -180,12 +196,9 @@ struct ColumnTiles
         for (size_t k = 0; k < n; k++) counts[(cols[k] - 1) >> shift]++;
     }
 
-    /// Splits the columns into `nTilesWanted` tiles, which is at most the number of ranges.
-    Status balance(size_t nTilesWanted)
+    /// Splits the columns into the tiles on the sampled values.
+    void balance()
     {
-        nTiles = nTilesWanted < nRanges ? nTilesWanted : nRanges;
-        firstColumn.reset(nTiles + 1);
-        DAAL_CHECK_MALLOC(firstColumn.get());
         size_t total = 0;
         for (size_t r = 0; r < nRanges; r++) total += counts[r];
         size_t t = 0, seen = 0;
@@ -203,7 +216,6 @@ struct ColumnTiles
             }
         }
         firstColumn[nTiles] = nFeatures;
-        return Status();
     }
 
     /// Tile of the one-based column index `col`.
@@ -227,9 +239,9 @@ struct TileWorkspace
     {
         nPieces    = nTiles;
         passValues = tilePassValues<cpu>(nChunks);
-        if (!tiles.init(nFeatures).ok()) return false;
+        if (!tiles.init(nFeatures, nTiles).ok()) return false;
         // Whole cache lines, so that the pieces do not share the lines of their counters.
-        constexpr size_t line = 64 / sizeof(uint32_t);
+        constexpr size_t line = cacheLineBytes / sizeof(uint32_t);
         stride                = (nTiles + 1 + line - 1) / line * line;
         values.reset(nChunks * passValues);
         cols.reset(nChunks * passValues);
@@ -250,10 +262,10 @@ struct TileWorkspace
     TArrayScalable<uint32_t, cpu> cols;          ///< Their one-based column indices
     TArrayScalable<uint32_t, cpu> tileStart;     ///< First value of each tile of each piece, nTiles + 1 per piece
     TArrayScalable<uint32_t, cpu> cursor;        ///< Scratch of groupByTile
-    TArray<int, cpu> pieceSorted;                ///< Whether the rows of each piece are strictly sorted
+    TArray<bool, cpu> pieceSorted;               ///< Whether the rows of each piece are strictly sorted
     TArray<size_t, cpu> rowBegin;                ///< First row of the pass of each chunk
     TArray<size_t, cpu> rowEnd;                  ///< Row past the last one of the pass of each chunk
-    TArray<int, cpu> sorted;                     ///< Whether the pass of each chunk goes by tiles
+    TArray<bool, cpu> sorted;                    ///< Whether the pass of each chunk goes by tiles
 };
 
 /// True when the column indices strictly increase inside every row, so that no row repeats a column.

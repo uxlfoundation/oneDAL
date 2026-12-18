@@ -16,6 +16,9 @@
 
 #include "oneapi/dal/algo/basic_statistics/test/fixture.hpp"
 
+#include <algorithm>
+#include <random>
+
 namespace oneapi::dal::basic_statistics::test {
 
 namespace te = dal::test::engine;
@@ -363,6 +366,114 @@ TEMPLATE_LIST_TEST_M(basic_statistics_batch_test,
         const auto result = compute(result_options::variance);
         require_close(result.get_variance(), full.get_variance());
     }
+}
+
+// Wide enough for the CPU kernel to split the row chunks into column tiles when there are at
+// least 8 threads. Rows 0-99 repeat a column and row 12345 is unsorted, so they go by rows.
+TEMPLATE_LIST_TEST_M(basic_statistics_batch_test,
+                     "basic_statistics CSR moments of a wide table with sorted and unsorted rows",
+                     "[basic_statistics][integration][batch]",
+                     basic_statistics_sparse_types) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->get_policy().is_gpu());
+    using float_t = std::tuple_element_t<0, TestType>;
+    constexpr std::int64_t row_count = 30000;
+    constexpr std::int64_t column_count = 9000;
+    constexpr std::int64_t per_row = 48;
+    constexpr std::int64_t repeat_rows = 100;
+    constexpr std::int64_t unsorted_row = 12345;
+
+    std::mt19937 gen(4106);
+    std::uniform_real_distribution<double> noise(-1.0, 1.0);
+    std::uniform_int_distribution<std::int64_t> column(0, column_count - 1);
+    std::vector<float_t> values;
+    std::vector<std::int64_t> column_indices;
+    std::vector<std::int64_t> row_offsets{ 0 };
+    // Dense values of the stored entries: repeats of a column in a row are summed.
+    std::vector<std::pair<std::int64_t, long double>> entries;
+    std::vector<std::int64_t> js;
+    for (std::int64_t i = 0; i < row_count; ++i) {
+        js.resize(per_row);
+        for (auto& j : js)
+            j = column(gen);
+        std::sort(js.begin(), js.end());
+        js.erase(std::unique(js.begin(), js.end()), js.end());
+        if (i < repeat_rows)
+            js.insert(js.begin(), js[0]);
+        if (i == unsorted_row)
+            std::swap(js.front(), js.back());
+        const std::size_t row_begin = entries.size();
+        for (const std::int64_t j : js) {
+            const float_t x = float_t(1000.0 + double(j % 17) + noise(gen));
+            values.push_back(x);
+            column_indices.push_back(j);
+            if (entries.size() > row_begin && entries.back().first == j)
+                entries.back().second += x;
+            else
+                entries.emplace_back(j, x);
+        }
+        row_offsets.push_back(std::int64_t(values.size()));
+    }
+    const auto data = csr_table::wrap(values.data(),
+                                      column_indices.data(),
+                                      row_offsets.data(),
+                                      row_count,
+                                      column_count,
+                                      sparse_indexing::zero_based);
+    const auto result = this->compute(
+        bs::descriptor<float_t, basic_statistics::method::sparse>{}.set_result_options(
+            bs::result_option_id(dal::result_option_id_base(mask_full))),
+        data);
+
+    const long double n = row_count;
+    std::vector<long double> sum(column_count, 0), sum2(column_count, 0), sum2c(column_count, 0);
+    std::vector<long double> lo(column_count, 0), hi(column_count, 0);
+    std::vector<std::int64_t> stored(column_count, 0);
+    for (const auto& [j, x] : entries) {
+        sum[j] += x;
+        sum2[j] += x * x;
+        lo[j] = stored[j] ? std::min(lo[j], x) : x;
+        hi[j] = stored[j] ? std::max(hi[j], x) : x;
+        ++stored[j];
+    }
+    for (const auto& [j, x] : entries)
+        sum2c[j] += (x - sum[j] / n) * (x - sum[j] / n);
+
+    std::vector<double> ref_min(column_count), ref_max(column_count), ref_sum(column_count);
+    std::vector<double> ref_sum2(column_count), ref_sum2c(column_count), ref_mean(column_count);
+    std::vector<double> ref_sorm(column_count), ref_var(column_count), ref_std(column_count);
+    std::vector<double> ref_vart(column_count);
+    for (std::int64_t j = 0; j < column_count; ++j) {
+        const bool has_zeros = stored[j] < row_count;
+        const long double mean = sum[j] / n;
+        const long double ssc = sum2c[j] + (n - stored[j]) * mean * mean;
+        ref_min[j] = double(has_zeros ? std::min(lo[j], 0.0L) : lo[j]);
+        ref_max[j] = double(has_zeros ? std::max(hi[j], 0.0L) : hi[j]);
+        ref_sum[j] = double(sum[j]);
+        ref_sum2[j] = double(sum2[j]);
+        ref_sum2c[j] = double(ssc);
+        ref_mean[j] = double(mean);
+        ref_sorm[j] = double(sum2[j] / n);
+        ref_var[j] = double(ssc / (n - 1));
+        ref_std[j] = std::sqrt(ref_var[j]);
+        ref_vart[j] = ref_std[j] / ref_mean[j];
+    }
+    const double tol = std::is_same_v<float_t, float> ? 1e-5 : 1e-10;
+    const auto check =
+        [&](const table& actual, const std::vector<double>& expected, const char* name) {
+            const auto ref = homogen_table::wrap(expected.data(), 1, column_count);
+            this->check_if_close(actual, ref, name, tol);
+        };
+    check(result.get_min(), ref_min, "Min");
+    check(result.get_max(), ref_max, "Max");
+    check(result.get_sum(), ref_sum, "Sum");
+    check(result.get_sum_squares(), ref_sum2, "Sum squares");
+    check(result.get_sum_squares_centered(), ref_sum2c, "Sum squares centered");
+    check(result.get_mean(), ref_mean, "Mean");
+    check(result.get_second_order_raw_moment(), ref_sorm, "SORM");
+    check(result.get_variance(), ref_var, "Variance");
+    check(result.get_standard_deviation(), ref_std, "Std");
+    check(result.get_variation(), ref_vart, "Variation");
 }
 
 } // namespace oneapi::dal::basic_statistics::test
