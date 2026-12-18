@@ -1,0 +1,45 @@
+/*******************************************************************************
+* Copyright contributors to the oneDAL project
+*
+* Licensed under the Apache License, Version 2.0 (the "License");
+* you may not use this file except in compliance with the License.
+* You may obtain a copy of the License at
+*
+*     http://www.apache.org/licenses/LICENSE-2.0
+*
+* Unless required by applicable law or agreed to in writing, software
+* distributed under the License is distributed on an "AS IS" BASIS,
+* WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+* See the License for the specific language governing permissions and
+* limitations under the License.
+*******************************************************************************/
+
+#include "oneapi/dal/test/engine/common.hpp"
+#include "src/algorithms/dbscan/dbscan_utils.h"
+
+namespace daal::algorithms::dbscan::internal
+{
+TEST("DBSCAN neighborhood reports a failed allocation and stays usable", "[unit]")
+{
+    Neighborhood<double, DAAL_BASE_CPU> neighborhood;
+    REQUIRE(neighborhood.add(7, 1.0) == 0);
+
+    // 2^58 indices take 2^61 bytes, more than any 64-bit address space holds
+    const size_t tooManyEntries = size_t(1) << 58;
+    REQUIRE(neighborhood.allocateNewEntries(tooManyEntries) != 0);
+
+    REQUIRE(neighborhood.size() == 1);
+    REQUIRE(neighborhood.get(0) == 7);
+
+    const size_t entries = 1000;
+    REQUIRE(neighborhood.allocateNewEntries(entries) == 0);
+    for (size_t i = 0; i < entries; ++i)
+    {
+        neighborhood.fastAdd(i, 1.0);
+    }
+    REQUIRE(neighborhood.size() == entries + 1);
+    REQUIRE(neighborhood.get(0) == 7);
+    REQUIRE(neighborhood.get(entries) == entries - 1);
+    REQUIRE(neighborhood.weight() == double(entries + 1));
+}
+} // namespace daal::algorithms::dbscan::internal
