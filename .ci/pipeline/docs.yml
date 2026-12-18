@@ -54,14 +54,15 @@ steps:
     source venv/bin/activate
     pip install --upgrade pip
     pip install -r requirements.txt
-    sudo apt-get install doxygen
+    sudo apt-get install doxygen pandoc
   displayName: 'Install requirements'
 
 - script: |
     set -euo pipefail
     cd docs
     source venv/bin/activate
-    make html
+    make html-publish
+    DOCS_HTML_DIR=build python -m unittest -v test_export_markdown
   displayName: 'Build documentation'
 
 - script: |

@@ -58,7 +58,7 @@ The following schema illustrates the use of Model Builder class:
 
 .. figure:: images/model_builders.png
    :width: 600
-   :alt:
+   :alt: Create a model builder, load precalculated parameters with its algorithm-specific methods, then retrieve the trained model with getModel().
 
 The Model Builder class is implemented for the following algorithms:
 

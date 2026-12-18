@@ -334,7 +334,7 @@ Step 1 - on Local Nodes
 
 .. figure:: images/distributed-step-1.png
   :width: 600
-  :alt:
+  :alt: Each local node trains on its block of feature rows and responses and emits a partial regression model.
 
   Linear and Ridge Regression Training: Distributed Processing, Step 1 - on Local Nodes
 
@@ -382,7 +382,7 @@ Step 2 - on Master Node
 
 .. figure:: images/distributed-step-2.png
   :width: 600
-  :alt:
+  :alt: The master combines partial regression models and finalizes a single trained model.
 
   Linear and Ridge Regression Training: Distributed Processing, Step 2 - on Master Node
 

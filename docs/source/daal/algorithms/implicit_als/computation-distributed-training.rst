@@ -84,14 +84,14 @@ The main loop of the implicit ALS training stage is executed on the master node.
 .. figure:: images/implicit-als-distributed-computation-training-general-scheme-1.png
     :width: 600
     :align: center
-    :alt:
+    :alt: The first half of an iteration uses local item factors to compute a master aggregate, exchanges factor blocks, and recomputes user factors on local nodes.
 
     Implicit Alternating Least Squares Computation: Part 1
 
 .. figure:: images/implicit-als-distributed-computation-training-general-scheme-2.png
     :width: 600
     :align: center
-    :alt:
+    :alt: The second half reverses the roles of users and items. Local nodes use transposed data and the new user factors to update item factors.
 
     Implicit Alternating Least Squares Computation: Part 2
 
@@ -110,7 +110,7 @@ Parts of this matrix are used as input partial models.
 .. figure:: images/implicit-als-distributed-computation-training-step-1.png
     :width: 600
     :align: center
-    :alt:
+    :alt: A local node computes a numeric partial result from its partial model.
 
     Training with Implicit Alternating Least Squares: Distributed Processing, Step 1 - on Local Nodes
 
@@ -156,7 +156,7 @@ This step uses local partial results from :ref:`Step 1 <implicit_als_distributed
 .. figure:: images/implicit-als-distributed-computation-training-step-2.png
     :width: 600
     :align: center
-    :alt:
+    :alt: The master combines numeric partial results from the local nodes into one matrix for step 4.
 
     Training with Implicit Alternating Least Squares: Distributed Processing, Step 2 - on Master Node
 
@@ -218,7 +218,7 @@ The Input Of Step 3 From Init is a key-value data collection that refers to the 
 .. figure:: images/implicit-als-distributed-computation-training-step-3.png
     :width: 600
     :align: center
-    :alt:
+    :alt: A local node uses its partial model and the initialization offsets and indices to prepare a partial-model block for each destination node.
 
     Training with Implicit Alternating Least Squares: Distributed Processing, Step 3 - on Local Nodes
 
@@ -273,7 +273,7 @@ The results of the step are the re-computed parts of this matrix.
 .. figure:: images/implicit-als-distributed-computation-training-step-4.png
     :width: 600
     :align: center
-    :alt:
+    :alt: A local node uses the master aggregate, incoming partial-model blocks, and its data and offset to recompute its partial model.
 
     Training with Implicit Alternating Least Squares: Distributed Processing, Step 4 - on Local Nodes
 

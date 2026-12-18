@@ -72,7 +72,7 @@ Step 1 - on Local Nodes
 
 .. figure:: images/kmeans-distributed-computation-step-1.png
     :width: 1000
-    :alt:
+    :alt: Each local node applies the current centroids to its own data block and returns partial sums, observation counts, and the objective value.
 
     K-Means Computation: Distributed Processing, Step 1 - on Local Nodes
 
@@ -179,7 +179,7 @@ Step 2 - on Master Node
 
 .. figure:: images/kmeans-distributed-computation-step-2.png
     :width: 1000
-    :alt:
+    :alt: The master combines per-node partial sums and observation counts and produces updated centroids and the overall objective value.
 
     K-Means Computation: Distributed Processing, Step 2 - on Master Node
 
