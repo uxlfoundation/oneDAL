@@ -28,7 +28,9 @@
 
 #ifdef __linux__
 #include <fcntl.h>
+#include <signal.h>
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -66,9 +68,9 @@ static std::int64_t find_row(const rows_t& rows, const std::string& name, std::i
     return -1;
 }
 
-/// The start of a report row: the binary may itself run at level 3, which prints no times.
+/// The start of a report row.
 static std::string row_start(const std::string& name) {
-    return "|-- " + name + (prof::is_time_report_enabled() ? " time: " : " ");
+    return "|-- " + name + " time: ";
 }
 
 /// With one thread the threading layer runs its loops inline and no task is parallel.
@@ -115,9 +117,7 @@ TEST("profiler merges repeated siblings and splits self time from child time") {
     std::ostringstream out;
     prof::profiler_print_report(out);
     const std::string text = out.str();
-    if (prof::is_time_report_enabled()) {
-        REQUIRE(text.find("3 times in a sequential region, per run min ") != std::string::npos);
-    }
+    REQUIRE(text.find("3 times in a sequential region, per run min ") != std::string::npos);
     REQUIRE(text.find("1 times in a sequential region\n") != std::string::npos);
 }
 
@@ -269,7 +269,7 @@ TEST("profiler closes tasks left open above the one being closed") {
 }
 
 TEST("profiler logs a call site once") {
-    SKIP_IF(prof::is_service_debug_enabled());
+    SKIP_IF(prof::is_full_trace_enabled());
     REQUIRE(prof::profiler_claim_log_site("profiler.cpp:once"));
     REQUIRE_FALSE(prof::profiler_claim_log_site("profiler.cpp:once"));
     REQUIRE(prof::profiler_claim_log_site("profiler.cpp:twice"));
@@ -353,16 +353,19 @@ TEST("profiler prints parallel rows with their thread count") {
     REQUIRE(text.find(row_start("outer")) != std::string::npos);
     REQUIRE(text.find("|  " + row_start("body")) != std::string::npos);
     REQUIRE(text.find("16 times in a parallel region on ") != std::string::npos);
-    if (prof::is_time_report_enabled()) {
-        REQUIRE(text.find(" over all threads\n") != std::string::npos);
-        REQUIRE(text.find("DAAL KERNEL_PROFILER: kernels total time ") != std::string::npos);
-    }
+    REQUIRE(text.find(" over all threads") != std::string::npos);
+    REQUIRE(text.find("DAAL KERNEL_PROFILER: kernels total time ") != std::string::npos);
     // A parallel row is its busiest thread; the sum over the threads is all 16 bodies.
     const rows_t rows = prof::profiler_report();
     const auto body = find_row(rows, "body", find_row(rows, "outer", -1));
     REQUIRE(body >= 0);
     REQUIRE(rows[body].all_threads_ns >= rows[body].time_ns);
     REQUIRE(rows[body].all_threads_ns >= 16 * 20'000);
+    REQUIRE(rows[body].min_thread_ns <= rows[body].time_ns);
+    REQUIRE(rows[body].min_thread_ns > 0);
+    // Level 5 also prints the least busy thread's time.
+    const bool per_thread = prof::is_full_trace_enabled() && rows[body].threads > 1;
+    REQUIRE((text.find(", per thread min ") != std::string::npos) == per_thread);
 }
 
 #ifdef ONEDAL_DATA_PARALLEL
@@ -447,6 +450,12 @@ TEST("profiler charges recorded blocks to the open task and keeps the peak of a 
     REQUIRE(rows[outer].peak_bytes[host_memory] == 5000);
     REQUIRE(rows[inner].peak_bytes[host_memory] == 4000);
     REQUIRE(rows[inner].peak_bytes[device_memory] == 500);
+    // A free is charged to the task that frees, which covers its children too.
+    REQUIRE(rows[inner].freed_bytes[host_memory] == 4000);
+    REQUIRE(rows[inner].freed_count[host_memory] == 1);
+    REQUIRE(rows[outer].freed_bytes[host_memory] == 5000);
+    REQUIRE(rows[outer].freed_count[host_memory] == 2);
+    REQUIRE(rows[outer].freed_bytes[device_memory] == 0);
     // `third` is still allocated, by `inner`.
     REQUIRE(rows[inner].held_bytes[device_memory] == 500);
     REQUIRE(rows[outer].held_bytes[device_memory] == 500);
@@ -694,6 +703,13 @@ TEST("profiler records the copies of the memcpy helpers only when it is on") {
 static void run_child_tasks() {
     ONEDAL_PROFILER_TASK(child_top);
     ONEDAL_PROFILER_TASK(child_nested);
+    DAAL_PROFILER_SERVICE_TASK(child_service);
+    // As the library's allocators do, a block is recorded only when memory tracking is on.
+    static char block = 0;
+    if (prof::is_memory_tracking_enabled()) {
+        prof::profiler_record_alloc(&block, 64, prof::profiler_memory_kind::host);
+        prof::profiler_record_free(&block);
+    }
 }
 
 // Run only by the test below, in a child process that has the profiler on.
@@ -712,97 +728,140 @@ TEST("profiler child process repeats one top-level task", "[.profiler_child]") {
     }
 }
 
+#ifdef __linux__
+// Run only by the crash test below: dies of SIGSEGV with tasks open on two threads.
+TEST("profiler child process crashes inside a task", "[.profiler_crash]") {
+    const rlimit no_core{ 0, 0 };
+    setrlimit(RLIMIT_CORE, &no_core);
+    std::atomic<bool> worker_ready{ false };
+    std::thread([&] {
+        ONEDAL_PROFILER_TASK(crash_worker);
+        worker_ready = true;
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }).detach();
+    while (!worker_ready) {
+        std::this_thread::yield();
+    }
+    ONEDAL_PROFILER_TASK(crash_outer);
+    ONEDAL_PROFILER_TASK(crash_inner);
+    // A real fault, as a raised signal is one a GPU driver's handler lets the process survive.
+    volatile int* volatile nowhere = nullptr;
+    *nowhere = 1;
+}
+
+struct child_result {
+    std::string text; // what the child wrote to stderr
+    int status = -1; // as waitpid() returns it
+};
+
+/// Runs the hidden tests matching `filter` of this binary in a child process with ONEDAL_VERBOSE
+/// set to `level`, started without a shell.
+static child_result run_child(const std::string& filter, int level) {
+    std::vector<std::string> variables;
+    for (char** variable = environ; *variable; ++variable) {
+        if (std::string(*variable).rfind("ONEDAL_VERBOSE=", 0) != 0) {
+            variables.emplace_back(*variable);
+        }
+    }
+    variables.push_back("ONEDAL_VERBOSE=" + std::to_string(level));
+    std::vector<char*> envp;
+    for (std::string& variable : variables) {
+        envp.push_back(variable.data());
+    }
+    envp.push_back(nullptr);
+    std::string program = std::filesystem::read_symlink("/proc/self/exe").string();
+    std::string test_filter = filter;
+    char* const argv[] = { program.data(), test_filter.data(), nullptr };
+
+    int ends[2];
+    REQUIRE(pipe(ends) == 0);
+    posix_spawn_file_actions_t actions;
+    REQUIRE(posix_spawn_file_actions_init(&actions) == 0);
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_adddup2(&actions, ends[1], STDERR_FILENO);
+    posix_spawn_file_actions_addclose(&actions, ends[0]);
+    posix_spawn_file_actions_addclose(&actions, ends[1]);
+    pid_t child = -1;
+    const int spawned = posix_spawn(&child, program.c_str(), &actions, nullptr, argv, envp.data());
+    posix_spawn_file_actions_destroy(&actions);
+    REQUIRE(spawned == 0);
+    close(ends[1]);
+    child_result result;
+    FILE* const stream = fdopen(ends[0], "r");
+    REQUIRE(stream != nullptr);
+    char buffer[4096];
+    for (std::size_t got; (got = std::fread(buffer, 1, sizeof(buffer), stream)) > 0;) {
+        result.text.append(buffer, got);
+    }
+    std::fclose(stream);
+    REQUIRE(waitpid(child, &result.status, 0) == child);
+    return result;
+}
+
+static std::size_t count(const std::string& text, const std::string& what) {
+    std::size_t found = 0;
+    for (auto at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) {
+        ++found;
+    }
+    return found;
+}
+#endif
+
 // The mode is read once when the library loads, so the levels are tried in child processes.
 TEST("profiler output does not grow with the number of runs") {
 #ifdef __linux__
-    const auto count = [](const std::string& text, const std::string& what) {
-        std::size_t found = 0;
-        for (auto at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) {
-            ++found;
-        }
-        return found;
-    };
-    const std::string self = std::filesystem::read_symlink("/proc/self/exe").string();
-    // The child is started without a shell: this binary, the hidden test, and the level in its environment.
-    const auto child_stderr = [&](int level) {
-        std::vector<std::string> variables;
-        for (char** variable = environ; *variable; ++variable) {
-            if (std::string(*variable).rfind("ONEDAL_VERBOSE=", 0) != 0) {
-                variables.emplace_back(*variable);
-            }
-        }
-        variables.push_back("ONEDAL_VERBOSE=" + std::to_string(level));
-        std::vector<char*> envp;
-        for (std::string& variable : variables) {
-            envp.push_back(variable.data());
-        }
-        envp.push_back(nullptr);
-        std::string filter = "[.profiler_child]";
-        std::string program = self;
-        char* const argv[] = { program.data(), filter.data(), nullptr };
-
-        int ends[2];
-        REQUIRE(pipe(ends) == 0);
-        posix_spawn_file_actions_t actions;
-        REQUIRE(posix_spawn_file_actions_init(&actions) == 0);
-        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
-        posix_spawn_file_actions_adddup2(&actions, ends[1], STDERR_FILENO);
-        posix_spawn_file_actions_addclose(&actions, ends[0]);
-        posix_spawn_file_actions_addclose(&actions, ends[1]);
-        pid_t child = -1;
-        const int spawned =
-            posix_spawn(&child, program.c_str(), &actions, nullptr, argv, envp.data());
-        posix_spawn_file_actions_destroy(&actions);
-        REQUIRE(spawned == 0);
-        close(ends[1]);
-        std::string text;
-        FILE* const stream = fdopen(ends[0], "r");
-        REQUIRE(stream != nullptr);
-        char buffer[4096];
-        for (std::size_t got; (got = std::fread(buffer, 1, sizeof(buffer), stream)) > 0;) {
-            text.append(buffer, got);
-        }
-        std::fclose(stream);
-        int status = -1;
-        REQUIRE(waitpid(child, &status, 0) == child);
-        REQUIRE(WIFEXITED(status));
-        REQUIRE(WEXITSTATUS(status) == 0);
-        return text;
+    const auto child_stderr = [](int level) {
+        const child_result result = run_child("[.profiler_child]", level);
+        REQUIRE(WIFEXITED(result.status));
+        REQUIRE(WEXITSTATUS(result.status) == 0);
+        return result.text;
     };
 
-    // Level 1 writes call sites and task times as they run, and no report.
+    // Level 1 writes each call site once as it is reached, and no report.
     const std::string debug = child_stderr(1);
     REQUIRE(count(debug, "Profiler task_name: child_top") == 1);
     REQUIRE(count(debug, "Profiler task_name: child_nested") == 1);
-    REQUIRE(count(debug, "\nchild_top ") >= 1);
-    REQUIRE(count(debug, "\nchild_top ") <= 16);
-    REQUIRE(count(debug, "\nchild_nested ") == 1);
+    REQUIRE(count(debug, "child_service") == 0);
+    REQUIRE(count(debug, "\nchild_top ") == 0);
+    REQUIRE(count(debug, "copy host to device") == 0);
     REQUIRE(count(debug, "Algorithm tree analyzer") == 0);
 
-    // Level 2 reports times only, level 3 memory and copies only, level 4 both.
-    const std::string time_only = child_stderr(2);
-    REQUIRE(count(time_only, "Profiler task_name:") == 0);
-    REQUIRE(count(time_only, "|-- child_top time: ") == 1);
-    REQUIRE(count(time_only, "DAAL KERNEL_PROFILER: kernels total time ") == 1);
-    REQUIRE(count(time_only, "DAAL KERNEL_PROFILER: memory peak ") == 0);
-    REQUIRE(count(time_only, "DAAL KERNEL_PROFILER: copies ") == 0);
+    // Levels 2 to 4 print only the report, each adding to the one before.
+    const std::string time = child_stderr(2);
+    REQUIRE(count(time, "Profiler task_name:") == 0);
+    REQUIRE(count(time, "|-- child_top time: ") == 1);
+    REQUIRE(count(time, "1640 times") == 2);
+    REQUIRE(count(time, "child_service") == 0);
+    REQUIRE(count(time, "DAAL KERNEL_PROFILER: kernels total time ") == 1);
+    REQUIRE(count(time, " memory ") == 0);
+    REQUIRE(count(time, " freed ") == 0);
+    REQUIRE(count(time, "DAAL KERNEL_PROFILER: copies ") == 0);
 
-    const std::string memory_only = child_stderr(3);
-    REQUIRE(count(memory_only, "|-- child_top 1640 times ") == 1);
-    REQUIRE(count(memory_only, " time: ") == 0);
-    REQUIRE(count(memory_only, "DAAL KERNEL_PROFILER: kernels total time ") == 0);
-    REQUIRE(count(memory_only, "DAAL KERNEL_PROFILER: memory peak ") == 1);
-    REQUIRE(count(memory_only, "copies host to device 62.50KB in 1000 copies") == 1);
+    const std::string memory = child_stderr(3);
+    REQUIRE(count(memory, "Profiler task_name:") == 0);
+    REQUIRE(count(memory, "|-- child_top time: ") == 1);
+    REQUIRE(count(memory, "child_service") == 0);
+    REQUIRE(count(memory, "host memory 102.50KB in 1640 blocks") == 2);
+    REQUIRE(count(memory, "host freed 102.50KB in 1640 blocks") == 2);
+    REQUIRE(count(memory, "DAAL KERNEL_PROFILER: memory peak ") == 1);
+    REQUIRE(count(memory, "copies host to device 62.50KB in 1000 copies") == 1);
+    REQUIRE(count(memory, "copy host to device") == 0);
 
-    const std::string both = child_stderr(4);
-    REQUIRE(count(both, "|-- child_top time: ") == 1);
-    REQUIRE(count(both, "DAAL KERNEL_PROFILER: memory peak ") == 1);
-    REQUIRE(count(both, "copy host to device") == 0);
+    const std::string service = child_stderr(4);
+    REQUIRE(count(service, "Profiler task_name:") == 0);
+    REQUIRE(count(service, "-- child_service time: ") == 1);
+    REQUIRE(count(service, "host freed 102.50KB in 1640 blocks") == 3);
+    REQUIRE(count(service, "DAAL KERNEL_PROFILER: copies ") == 1);
 
+    // Level 5 writes the first 16 runs of every site, task and copy, and the report.
     const std::string all = child_stderr(5);
     REQUIRE(count(all, "Profiler task_name: child_nested") == 16);
+    REQUIRE(count(all, "Profiler task_name: child_service") == 16);
     REQUIRE(count(all, "\nchild_nested ") == 16);
     REQUIRE(count(all, "copy host to device") == 16);
+    REQUIRE(count(all, "-- child_service time: ") == 1);
 
     // Every level has to fit a pipe nobody reads, 64 KB on Linux, with room to spare.
     for (int level : { 1, 2, 3, 4, 5 }) {
@@ -811,6 +870,39 @@ TEST("profiler output does not grow with the number of runs") {
     }
 #else
     SKIP("needs /proc/self/exe");
+#endif
+}
+
+TEST("profiler writes the open tasks of every thread when the process crashes") {
+#ifdef __linux__
+    for (int level : { 1, 5 }) {
+        CAPTURE(level);
+        const child_result crashed = run_child("[.profiler_crash]", level);
+        // The signal is handed on, so the process still dies of it.
+        REQUIRE(WIFSIGNALED(crashed.status));
+        REQUIRE(WTERMSIG(crashed.status) == SIGSEGV);
+        REQUIRE(count(crashed.text, "DAAL KERNEL_PROFILER: SIGSEGV, oneDAL tasks open:\n") == 1);
+        // One line per thread with a task open, the signalled thread first.
+        std::vector<std::string> threads;
+        const std::string prefix = "\nDAAL KERNEL_PROFILER: thread ";
+        for (auto at = crashed.text.find(prefix); at != std::string::npos;
+             at = crashed.text.find(prefix, at + 1)) {
+            const auto begin = at + prefix.size();
+            threads.push_back(crashed.text.substr(begin, crashed.text.find('\n', begin) - begin));
+        }
+        REQUIRE(threads.size() == 2);
+        REQUIRE(threads[0].find(" (signalled): crash_outer > crash_inner") != std::string::npos);
+        REQUIRE(threads[1].find(": crash_worker") != std::string::npos);
+        REQUIRE(threads[1].find("signalled") == std::string::npos);
+    }
+    for (int level : { 2, 3, 4 }) {
+        CAPTURE(level);
+        const child_result crashed = run_child("[.profiler_crash]", level);
+        REQUIRE(WIFSIGNALED(crashed.status));
+        REQUIRE(count(crashed.text, "oneDAL tasks open") == 0);
+    }
+#else
+    SKIP("needs /proc/self/exe and POSIX signals");
 #endif
 }
 

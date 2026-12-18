@@ -36,7 +36,8 @@ tree, so a DAAL kernel called from a oneAPI algorithm is nested under that algor
 Verbosity Levels
 ----------------
 
-The level is set with the environment variable ``ONEDAL_VERBOSE``. Each level is for one job:
+The level is set with the environment variable ``ONEDAL_VERBOSE``. Level 1 is for crashes; from
+level 2 on, each level prints what the level below it prints and adds to it:
 
 .. list-table::
    :header-rows: 1
@@ -49,93 +50,103 @@ The level is set with the environment variable ``ONEDAL_VERBOSE``. Each level is
      - Disabled (default)
      - Nothing.
    * - ``ONEDAL_VERBOSE=1``
-     - Debugging
-     - Each call site with its file, line and arguments, and each task with its time, as the
-       program runs. See `Level 1: Debugging`_.
+     - Debugging a crash
+     - Each call site with its file, line and arguments the first time it is reached, and the
+       tasks open on every thread when the process gets a fatal signal. See
+       `Level 1: Debugging a Crash`_.
    * - ``ONEDAL_VERBOSE=2``
      - Performance
      - The task tree with times, when the process exits or on request. See
        `Levels 2 to 4: The Task Tree`_.
    * - ``ONEDAL_VERBOSE=3``
      - Memory
-     - The task tree with allocations and copies instead of times.
+     - Level 2, and in each row the memory allocated and freed and the copies between host and
+       device, with their sizes. See `Memory`_ and `Transfers`_.
    * - ``ONEDAL_VERBOSE=4``
-     - Performance and memory
-     - The task tree with times, allocations and copies.
+     - Service functions
+     - Level 3, and the service tasks that the lower levels skip. See `Service Tasks`_.
    * - ``ONEDAL_VERBOSE=5``
      - Everything
-     - Levels 1 and 4 together, service tasks included. See `Level 5: Everything`_.
+     - Levels 1 and 4, and each task and copy as it runs. See `Level 5: Everything`_.
 
-Take times at level 2. Recording memory costs time for every allocated block, so the times of a
-kernel that allocates a lot are longer at levels 3 to 5 than at level 2.
+Take times at level 2. Recording memory costs time for every allocated and freed block, so the
+times of a kernel that allocates a lot are longer at levels 3 to 5 than at level 2.
 
 The level is read once, at the first profiled call, and cannot be changed afterwards in the same
 process. With the profiler off, each task costs one check of a cached flag.
 
-Level 1: Debugging
-------------------
+Changes in the Levels
+~~~~~~~~~~~~~~~~~~~~~
 
-Level 1 shows what runs, from where and with which arguments. Use it to see how far a program got
-before it failed.
+Earlier releases gave the levels other meanings. A script that sets ``ONEDAL_VERBOSE`` gets this
+now:
 
-Example output (for ``cov_dense_batch_profiler``):
+.. list-table::
+   :header-rows: 1
+   :widths: 10 40 50
 
-::
+   * - Level
+     - Earlier releases
+     - Now
+   * - ``1``
+     - Logger: each call site, on every call
+     - Each call site once, and the open tasks on a crash.
+   * - ``2``
+     - Tracer: each task's time as it ends
+     - The task tree with times. The times as tasks end are at level 5.
+   * - ``3``
+     - Analyzer: the task tree with times
+     - The same tree, with memory and copies added to its rows.
+   * - ``4``
+     - Logger, tracer and analyzer
+     - The tree of level 3 with service tasks. The logger and tracer lines are at level 5.
+   * - ``5``
+     - Level 4 and service tasks
+     - Level 4, the logger and tracer lines, and the crash report.
 
-    csv.read_kernel_cpu<table,float> 1.67ms
-    covariance.compute_parameters_cpu<float,dense,compute> 18.98us
-    -----------------------------------------------------------------------------
-    File: cpp/daal/src/algorithms/covariance/covariance_dense_batch_impl.i, Line: 47
-    Profiler task_name: CovarianceDenseBatchKernel::compute
-    -----------------------------------------------------------------------------
-    File: cpp/daal/src/algorithms/covariance/covariance_impl.i, Line: 55
-    Profiler task_name: Covariance::prepareSums
-    Covariance::prepareSums 21.37us
+Level 1: Debugging a Crash
+--------------------------
+
+Level 1 shows how far a program got before it failed, at little cost: it builds no report.
+
+Each call site is printed the first time a ``PROFILER_TASK`` there starts: the file and line of
+the task, its name and, for a task with arguments, their values. Each entry is written to
+``stderr`` in one write and flushed, so it is out before the next line of the program runs::
+
     -----------------------------------------------------------------------------
     File: cpp/daal/src/algorithms/covariance/covariance_impl.i, Line: 80
     Profiler task_name: Covariance::prepareCrossProduct Printed args: nFeatures: 10;
-    Covariance::prepareCrossProduct 2.08us
-    -----------------------------------------------------------------------------
-    File: cpp/daal/src/algorithms/covariance/covariance_impl.i, Line: 735
-    Profiler task_name: Covariance::updateDenseCrossProductAndSums Printed args: numRowsInBlock: 7; grainSize: 1; maxColsBatched: 4096; smallRowsThreshold: 10000; smallRowsMaxColsBatched: 1024; assumeCentered: 0; isNormalized: 0;
-    -----------------------------------------------------------------------------
-    File: cpp/daal/src/algorithms/covariance/covariance_impl.i, Line: 497
-    Profiler task_name: Covariance::computeDenseCrossProductsAndSumsBatched Printed args: numRowsInBlock: 7; grainSize: 1;
-    sums_reducer.update 2.01us
-    reducer.join 599ns
-    reducer.update.syrkData 8.65ms
-    reducer.update 8.00ms
-    Covariance::computeDenseCrossProductsAndSumsBatched 9.01ms
-    Covariance::updateDenseCrossProductAndSums 9.02ms
-    -----------------------------------------------------------------------------
-    File: cpp/daal/src/algorithms/covariance/covariance_impl.i, Line: 874
-    Profiler task_name: compute.finalizeCovariance
-    compute.finalizeCovariance 723ns
-    CovarianceDenseBatchKernel::compute 9.11ms
-    covariance.CovarianceDenseBatchKernel<float,defaultDense,avx512> 9.13ms
-    covariance.compute_kernel_cpu<float,dense,compute> 9.18ms
-    covariance.compute_parameters_cpu<float,dense,compute> 3.35us
-    covariance.compute_kernel_cpu<float,dense,compute> 93.34us
-    covariance.compute_parameters_cpu<float,dense,compute> 1.22us
-    covariance.compute_kernel_cpu<float,dense,compute> 50.90us
 
-There are two kinds of lines:
+A call site that runs again is not printed again, so the output does not grow with the number of
+calls or iterations. It stays small enough for a ``stderr`` pipe nobody reads (a notebook kernel,
+for example), which would block the process once full.
 
-- A call site entry is printed when a ``PROFILER_TASK`` starts for the first time: the file and
-  line of the task, its name and, for a task with arguments, their values.
-- A task line, ``<name> <time>``, is printed when a task ends. A top-level task, usually an
-  algorithm call, is printed on each of its first 16 runs; a nested task the first time its call
-  path runs.
+The last entry is therefore the last new call site, not always the last task that ran. For that,
+when the process gets ``SIGSEGV``, ``SIGBUS``, ``SIGFPE``, ``SIGILL`` or ``SIGABRT``, the
+profiler writes the tasks open on every thread at that moment, the signalled thread first, from
+the outermost task in. Example output (for ``cov_dense_batch_profiler --repeat 1000000``,
+stopped with ``kill -ABRT``)::
 
-The output therefore does not grow with the number of calls or iterations. It stays small enough
-for a ``stderr`` pipe nobody reads (a notebook kernel, for example), which would block the
-process once full. Level 1 prints no report at exit.
+    DAAL KERNEL_PROFILER: SIGABRT, oneDAL tasks open:
+    DAAL KERNEL_PROFILER: thread 1 (signalled): covariance.compute_kernel_cpu<float,dense,compute> > covariance.CovarianceDenseBatchKernel<float,defaultDense,avx512> > CovarianceDenseBatchKernel::compute > Covariance::updateDenseCrossProductAndSums > Covariance::computeDenseCrossProductsAndSumsBatched
+
+A thread that runs a chunk of a parallel loop starts its line with ``[parallel loop of <task>]``,
+the task that started the loop on another thread. A thread with no task open gets no line; when
+no thread has one, the report says ``none``. Each thread shows its 32 outermost tasks.
+
+After the report, the signal goes on to the handler that was installed before oneDAL's, or to the
+default action, so the process still ends as it would have and a core dump is still written. A
+process that hangs can be made to print the report with ``kill -ABRT <pid>``. The crash report is
+written on Linux and other POSIX systems only, and at levels 1 and 5.
+
+A GPU task given a queue waits for it at both ends while the profiler is on (see `GPU Tasks`_), so
+an error of a kernel is raised inside the task that submitted it.
 
 Levels 2 to 4: The Task Tree
 ----------------------------
 
-Levels 2, 3 and 4 print a hierarchical view of the algorithm execution when the process exits, or
-earlier on request (see `Reports on Request`_).
+Levels 2 to 5 print a hierarchical view of the algorithm execution when the process exits, or
+earlier on request (see `Reports on Request`_). Level 2 prints nothing while the program runs.
 
 Example output at level 2 (for ``cov_dense_batch_profiler --result cov --repeat 3``):
 
@@ -176,7 +187,7 @@ Row Format
 The report starts with the line ``Algorithm tree analyzer`` and ends with ``|--(end)`` followed by
 the ``DAAL KERNEL_PROFILER:`` total lines. Every line in between is one row::
 
-    <indent>|-- <name> [time: <time> <share>% ]<runs> times <where>[, <detail>][, <memory>][, <copies>]
+    <indent>|-- <name> time: <time> <share>% <runs> times <where>[, <detail>][, <memory>][, <copies>]
 
 .. list-table::
    :header-rows: 1
@@ -188,15 +199,14 @@ the ``DAAL KERNEL_PROFILER:`` total lines. Every line in between is one row::
      - ``|`` and two spaces, once per nesting level. A row is a child of the nearest row above
        it with one level less.
    * - ``<name>``
-     - The task name: everything before ``time:``, or before the run count at level 3. The same
-       name under another parent is another row. A name can contain commas.
+     - The task name: everything before ``time:``. The same name under another parent is another
+       row. A name can contain commas.
    * - ``<time>``
      - Wall time of all runs of the row, including the rows under it. The unit is ``ns``,
        ``us``, ``ms`` or ``s``. A parallel row shows the time of its busiest thread.
-       Not printed at level 3.
    * - ``<share>``
      - ``<time>`` as a percentage of ``kernels total time``, which is the sum of the top-level
-       rows. Not printed at level 3.
+       rows.
    * - ``<runs>``
      - How many times the call path ran, over all threads. The word after it is always
        ``times``.
@@ -207,12 +217,14 @@ the ``DAAL KERNEL_PROFILER:`` total lines. Every line in between is one row::
        is the device's.
    * - ``<detail>``
      - For a parallel row, ``<time> over all threads``: the time summed over the threads that
-       ran it. For another row with more than one run, ``per run min <time> max <time>``: its
-       fastest and its slowest run. Not printed at level 3.
+       ran it; at level 5 followed by ``per thread min <time>``, the time of the thread that
+       spent the least in it. For another row with more than one run,
+       ``per run min <time> max <time>``: its fastest and its slowest run.
    * - ``<memory>``
-     - ``host memory <bytes> in <n> blocks[ peak <bytes>][ held <bytes>]``, then the same for
-       ``device memory``, see `Memory`_. One block is written ``1 block``. Printed at levels 3
-       to 5 for a row that allocated, itself or in the rows under it.
+     - ``host memory <bytes> in <n> blocks[ peak <bytes>][ held <bytes>]``, then
+       ``host freed <bytes> in <n> blocks``, then the same for ``device``, see `Memory`_. One
+       block is written ``1 block``. Printed at levels 3 to 5, each part for a row that
+       allocated or freed, itself or in the rows under it.
    * - ``<copies>``
      - ``<direction> <bytes> in <n> copies`` for each direction that had copies, see
        `Transfers`_. One copy is written ``1 copy``. Printed at levels 3 to 5.
@@ -241,10 +253,10 @@ Reading the Times
 Memory
 ~~~~~~
 
-At levels 3 to 5, allocations made through oneDAL's allocators are recorded: the DAAL heap
-(``daal_malloc``, which also backs oneAPI host arrays), the scalable allocator behind per-thread
-buffers, and USM through the oneAPI backend. A row that allocated shows, for host and device
-memory separately:
+At levels 3 to 5, allocations and frees made through oneDAL's allocators are recorded: the DAAL
+heap (``daal_malloc``, which also backs oneAPI host arrays), the scalable allocator behind
+per-thread buffers, and USM through the oneAPI backend. A row shows, for host and device memory
+separately:
 
 - the bytes and blocks allocated by the task and the tasks under it;
 - ``peak``, the most memory live at once while the task ran, above the level at its start. Only
@@ -253,28 +265,32 @@ memory separately:
   Threads inside a parallel region add their blocks to the live count in batches, so a peak
   reached there can be short by up to 256 KB per thread;
 - ``held``, the bytes the task allocated that were not freed when the report was built. It is
-  printed only when it is not zero.
+  printed only when it is not zero;
+- ``freed``, the bytes and blocks of recorded memory the task and the tasks under it freed,
+  wherever they were allocated. A table or array released by the application outside any task
+  is not charged to a row.
 
 Example output at level 3 (the same program):
 
 ::
 
     Algorithm tree analyzer
-    |-- csv.read_kernel_cpu<table,float> 1 times in a sequential region, host memory 1.06MB in 237 blocks peak 1.05MB
-    |-- covariance.compute_parameters_cpu<float,dense,compute> 3 times in a sequential region
-    |-- covariance.compute_kernel_cpu<float,dense,compute> 3 times in a sequential region, host memory 51.87KB in 360 blocks peak 15.65KB
-    |  |-- covariance.CovarianceDenseBatchKernel<float,defaultDense,avx512> 3 times in a sequential region, host memory 43.36KB in 282 blocks peak 12.89KB
-    |  |  |-- CovarianceDenseBatchKernel::compute 3 times in a sequential region, host memory 43.36KB in 282 blocks peak 12.89KB
-    |  |  |  |-- Covariance::prepareSums 3 times in a sequential region
-    |  |  |  |-- Covariance::prepareCrossProduct 3 times in a sequential region
-    |  |  |  |-- Covariance::updateDenseCrossProductAndSums 3 times in a sequential region, host memory 43.36KB in 282 blocks peak 12.89KB
-    |  |  |  |  |-- Covariance::computeDenseCrossProductsAndSumsBatched 3 times in a sequential region, host memory 43.36KB in 282 blocks peak 12.89KB
-    |  |  |  |  |  |-- sums_reducer.update 48 times in a parallel region on 16 threads
-    |  |  |  |  |  |-- reducer.join 90 times in a parallel region on 15 threads
-    |  |  |  |  |  |-- reducer.update 48 times in a parallel region on 16 threads
-    |  |  |  |  |  |  |-- reducer.update.syrkData 87 times in a parallel region on 16 threads
-    |  |  |  |-- compute.finalizeCovariance 3 times in a sequential region
+    |-- csv.read_kernel_cpu<table,float> time: 952.80us 7.51% 1 times in a sequential region, host memory 1.06MB in 237 blocks peak 1.05MB, host freed 1.05MB in 200 blocks
+    |-- covariance.compute_parameters_cpu<float,dense,compute> time: 25.81us 0.20% 3 times in a sequential region, per run min 2.21us max 13.70us
+    |-- covariance.compute_kernel_cpu<float,dense,compute> time: 11.71ms 92.29% 3 times in a sequential region, per run min 101.79us max 11.46ms, host memory 51.87KB in 360 blocks peak 15.65KB, host freed 17.25KB in 153 blocks
+    |  |-- covariance.CovarianceDenseBatchKernel<float,defaultDense,avx512> time: 11.59ms 91.35% 3 times in a sequential region, per run min 86.76us max 11.39ms, host memory 43.36KB in 282 blocks peak 12.89KB, host freed 10.15KB in 84 blocks
+    |  |  |-- CovarianceDenseBatchKernel::compute time: 11.59ms 91.32% 3 times in a sequential region, per run min 86.50us max 11.39ms, host memory 43.36KB in 282 blocks peak 12.89KB, host freed 10.15KB in 84 blocks
+    |  |  |  |-- Covariance::prepareSums time: 27.07us 0.21% 3 times in a sequential region, per run min 540ns max 22.12us
+    |  |  |  |-- Covariance::prepareCrossProduct time: 1.89us 0.01% 3 times in a sequential region, per run min 423ns max 819ns
+    |  |  |  |-- Covariance::updateDenseCrossProductAndSums time: 11.54ms 90.93% 3 times in a sequential region, per run min 83.87us max 11.35ms, host memory 43.36KB in 282 blocks peak 12.89KB, host freed 10.15KB in 84 blocks
+    |  |  |  |  |-- Covariance::computeDenseCrossProductsAndSumsBatched time: 11.53ms 90.90% 3 times in a sequential region, per run min 83.24us max 11.35ms, host memory 43.36KB in 282 blocks peak 12.89KB, host freed 10.15KB in 84 blocks
+    |  |  |  |  |  |-- sums_reducer.update time: 8.56us 0.07% 48 times in a parallel region on 9 threads, 15.67us over all threads
+    |  |  |  |  |  |-- reducer.join time: 4.16us 0.03% 90 times in a parallel region on 16 threads, 20.29us over all threads
+    |  |  |  |  |  |-- reducer.update time: 10.88ms 85.75% 48 times in a parallel region on 16 threads, 164.80ms over all threads, host freed 1.62KB in 8 blocks
+    |  |  |  |  |  |  |-- reducer.update.syrkData time: 10.87ms 85.70% 87 times in a parallel region on 16 threads, 164.73ms over all threads, host freed 1.62KB in 8 blocks
+    |  |  |  |-- compute.finalizeCovariance time: 2.34us 0.02% 3 times in a sequential region, per run min 476ns max 1.38us
     |--(end)
+    DAAL KERNEL_PROFILER: kernels total time 12.69ms
     DAAL KERNEL_PROFILER: memory peak host 1.08MB, device 0B
 
 The ``memory peak`` line is the process-wide peak of recorded memory, including tables oneDAL
@@ -286,7 +302,9 @@ Memory that oneMKL, TBB, the SYCL runtime or the driver allocate internally is n
 CPU, oneMKL's BLAS buffers are often most of the process's memory. For process totals use a heap
 profiler such as ``valgrind --tool=massif`` or heaptrack, or a Level Zero tracer on GPU.
 
-A block is recorded where it is allocated. The row of the task that frees it shows nothing.
+A block is charged to the task that allocates it and, when freed, to the task that frees it, so
+a row with ``freed`` and no ``memory`` releases what another task allocated, a result for
+example.
 
 Transfers
 ~~~~~~~~~
@@ -315,20 +333,34 @@ A task given a SYCL queue waits for the queue when it starts and when it ends, s
 the device work submitted inside it and nothing submitted before it. Profiling therefore changes
 how device work overlaps; time a GPU workload without ``ONEDAL_VERBOSE`` for throughput figures.
 
+Service Tasks
+~~~~~~~~~~~~~
+
+Level 4 also records the service tasks: the conversions of a table to an array
+(``service::table2ndarray`` and its variants) and the DAAL ``daal_memcpy_s`` and
+``service_memset`` helpers. They run inside hot loops, so the lower levels skip them, and their
+time and memory are part of the row that called them. At level 4 they get rows of their own,
+which shows how much of a row is spent converting or copying data.
+
 Level 5: Everything
 -------------------
 
 Level 5 prints what levels 1 and 4 print, and additionally:
 
-- records the service tasks, such as the conversion of a table to an array, which the other
-  levels skip;
-- adds the ``__PRETTY_FUNCTION__`` of the call site to each call site entry;
-- prints the first 16 runs of every call site and call path instead of the first one;
-- prints a line for the first 16 copies of each direction on a call path as they are
-  submitted::
+- prints a task line, ``<name> <time>``, when a task ends;
+- prints a line for each copy as it is submitted::
 
     copy host to device 8000 bytes outside any task
     copy device to device 8000 bytes in covariance_algo_compute
+
+- adds the ``__PRETTY_FUNCTION__`` of the call site to each call site entry;
+- prints the first 16 runs of every call site, call path and copy direction on a call path,
+  instead of only the first call site;
+- adds ``per thread min`` to the parallel rows of the report, which with the busiest thread's
+  time shows how evenly a loop was spread over its threads.
+
+The live lines show the order in which the tasks ran and the time of single runs, which the tree
+merges. Level 5 is the slowest level; use it on a short run.
 
 Examples
 --------
@@ -339,7 +371,7 @@ covariance result options, the PCA method and component count) and how many time
 algorithm, so the merged rows and their counts can be seen on a workload of your choosing::
 
     ONEDAL_VERBOSE=2 ./cov_dense_batch_profiler --result all --repeat 10
-    ONEDAL_VERBOSE=4 ./pca_dense_batch_profiler --method svd --components 3 --repeat 10
+    ONEDAL_VERBOSE=3 ./pca_dense_batch_profiler --method svd --components 3 --repeat 10
 
 The report follows the program's own output when the process exits.
 
@@ -427,7 +459,7 @@ In ``cpp/daal`` (``#include "src/services/service_profiler.h"``):
 .. code-block:: cpp
 
     DAAL_PROFILER_TASK(Covariance::prepareSums);                 // a stage
-    DAAL_PROFILER_TASK_WITH_ARGS(Covariance::update, nFeatures); // level 1 also prints nFeatures
+    DAAL_PROFILER_TASK_WITH_ARGS(Covariance::update, nFeatures); // levels 1 and 5 print nFeatures
     DAAL_PROFILER_THREADING_TASK(reducer.update);                // always reported as parallel
 
 In ``cpp/oneapi/dal`` (``#include "oneapi/dal/detail/profiler.hpp"``):
@@ -437,7 +469,7 @@ In ``cpp/oneapi/dal`` (``#include "oneapi/dal/detail/profiler.hpp"``):
     ONEDAL_PROFILER_TASK(compute_means);                         // a host stage
     ONEDAL_PROFILER_TASK(compute_means, queue);                  // a device stage, timed on the queue
     ONEDAL_PROFILER_TASK_WITH_ARGS_QUEUE(blas.gemm, queue, row_count, column_count);
-    ONEDAL_PROFILER_SERVICE_TASK(service::convert);              // recorded only at level 5
+    ONEDAL_PROFILER_SERVICE_TASK(service::convert);              // recorded from level 4
 
 - A task opened inside the body of a ``threader_for`` or another parallel loop of the threading
   layer is nested under the task that started the loop and reported as a parallel row, with

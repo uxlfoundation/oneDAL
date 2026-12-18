@@ -32,6 +32,9 @@
 //  live_cap_bytes, so a peak reached there can be short by live_cap_bytes per thread.
 //  Copies between host and device are charged to the task the same way, without a process-wide
 //  counter.
+//
+//  Each thread also keeps the names of its open tasks where a signal handler can read them, so that
+//  at levels 1 and 5 a crash writes what every thread was running.
 //--
 */
 
@@ -55,6 +58,12 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+
+#ifndef _WIN32
+    #include <pthread.h>
+    #include <signal.h>
+    #include <unistd.h>
+#endif
 
 namespace daal
 {
@@ -106,6 +115,8 @@ struct node
     std::atomic<std::uint64_t> alloc_bytes[memory_kinds]      = {};
     std::atomic<std::uint64_t> alloc_count[memory_kinds]      = {};
     std::atomic<std::uint64_t> peak_bytes[memory_kinds]       = {};
+    std::atomic<std::uint64_t> freed_bytes[memory_kinds]      = {};
+    std::atomic<std::uint64_t> freed_count[memory_kinds]      = {};
     std::atomic<std::uint64_t> transfer_bytes[transfer_kinds] = {};
     std::atomic<std::uint64_t> transfer_count[transfer_kinds] = {};
 };
@@ -148,9 +159,20 @@ struct text_hash
     std::size_t operator()(const std::string & text) const { return std::hash<std::string>()(text); }
 };
 
+/// An entry of the open tasks a signal handler reads: a task, or a chunk of the region `name` started.
+struct open_entry
+{
+    const char * name;
+    bool chunk;
+};
+
+// Open tasks a crash report shows per thread; deeper ones are written as "...".
+constexpr std::size_t open_entry_slots = 32;
+
 struct thread_state
 {
     std::vector<frame> stack;
+    const bool keeps_open_entries = is_crash_report_enabled(); // read once: checked on every task
     std::unordered_map<node_key, node *, node_key_hash> index;
     std::mutex nodes_mutex; // guards `nodes` against a report that walks it while this thread adds a node
     std::vector<std::unique_ptr<node> > nodes;
@@ -159,11 +181,21 @@ struct thread_state
     node * charged                              = nullptr; // the task the charged blocks belong to
     std::uint64_t charged_bytes[memory_kinds]   = {};
     std::uint64_t charged_count[memory_kinds]   = {};
+    std::uint64_t freed_bytes[memory_kinds]     = {};
+    std::uint64_t freed_count[memory_kinds]     = {};
     std::int64_t unpublished_live[memory_kinds] = {};
     std::uint64_t last_publish_ns               = 0; // when a parallel region last added them
     // Every copy made on this thread, in a task or not. Written by this thread only.
     std::atomic<std::uint64_t> transfer_bytes[transfer_kinds] = {};
     std::atomic<std::uint64_t> transfer_count[transfer_kinds] = {};
+    // A copy of the stack's names for the crash handler, which cannot read a vector being resized.
+    open_entry open[open_entry_slots]   = {};
+    std::atomic<std::size_t> open_depth = { 0 };
+    std::uint64_t crash_id              = 0;       // the thread's number in a crash report
+    thread_state * crash_next           = nullptr; // the thread registered before this one
+#ifndef _WIN32
+    pthread_t handle = pthread_self();
+#endif
 };
 
 /// A recorded block that is not freed yet.
@@ -336,6 +368,7 @@ void atomic_max(std::atomic<std::int64_t> & target, std::int64_t value)
 }
 
 void report_at_exit();
+void install_crash_handler();
 const void * region_capture();
 void region_enter(const void * region);
 void region_leave();
@@ -349,15 +382,20 @@ global_state & state()
     return *instance;
 }
 
+/// Arranges for the analyzer report at exit and the crash handler, as the level asks.
 void register_exit_report()
 {
     static std::once_flag once;
     std::call_once(once, [] {
         if (is_analyzer_enabled()) std::atexit(report_at_exit);
+        if (is_crash_report_enabled()) install_crash_handler();
     });
 }
 
 thread_local thread_state * current_thread_state = nullptr;
+
+// The threads of global_state as a list a signal handler can walk, newest first.
+std::atomic<thread_state *> last_thread { nullptr };
 
 thread_state & this_thread()
 {
@@ -374,6 +412,9 @@ thread_state & this_thread()
         global_state & global  = state();
         std::lock_guard<std::mutex> lock(global.threads_mutex);
         global.threads.push_back(created);
+        created->crash_id   = global.threads.size();
+        created->crash_next = last_thread.load(std::memory_order_relaxed);
+        last_thread.store(created, std::memory_order_release);
         current_thread_state = created;
     }
     return *current_thread_state;
@@ -437,13 +478,51 @@ void publish_charges(thread_state & ts)
     if (!ts.charged) return;
     for (int k = 0; k < memory_kinds; ++k)
     {
-        if (!ts.charged_count[k]) continue;
-        ts.charged->alloc_bytes[k].fetch_add(ts.charged_bytes[k], std::memory_order_relaxed);
-        ts.charged->alloc_count[k].fetch_add(ts.charged_count[k], std::memory_order_relaxed);
-        ts.charged_bytes[k] = 0;
-        ts.charged_count[k] = 0;
+        if (ts.charged_count[k])
+        {
+            ts.charged->alloc_bytes[k].fetch_add(ts.charged_bytes[k], std::memory_order_relaxed);
+            ts.charged->alloc_count[k].fetch_add(ts.charged_count[k], std::memory_order_relaxed);
+            ts.charged_bytes[k] = 0;
+            ts.charged_count[k] = 0;
+        }
+        if (ts.freed_count[k])
+        {
+            ts.charged->freed_bytes[k].fetch_add(ts.freed_bytes[k], std::memory_order_relaxed);
+            ts.charged->freed_count[k].fetch_add(ts.freed_count[k], std::memory_order_relaxed);
+            ts.freed_bytes[k] = 0;
+            ts.freed_count[k] = 0;
+        }
     }
     ts.charged = nullptr;
+}
+
+/// Makes `owner` the task this thread's next allocations and frees are charged to.
+void charge_to(thread_state & ts, node * owner)
+{
+    if (owner == ts.charged) return;
+    publish_charges(ts);
+    ts.charged = owner;
+}
+
+/// Copies the top of the stack to the entries the crash handler reads, at the levels that have one.
+void push_open_entry(thread_state & ts)
+{
+    if (!ts.keeps_open_entries) return;
+    const std::size_t depth = ts.stack.size();
+    if (depth <= open_entry_slots)
+    {
+        const frame & f    = ts.stack.back();
+        const node * shown = f.task ? f.task : f.anchor;
+        ts.open[depth - 1] = { shown ? shown->name : nullptr, !f.task };
+    }
+    std::atomic_signal_fence(std::memory_order_release);
+    ts.open_depth.store(depth, std::memory_order_relaxed);
+}
+
+void pop_open_entries(thread_state & ts)
+{
+    if (!ts.keeps_open_entries) return;
+    ts.open_depth.store(ts.stack.size(), std::memory_order_relaxed);
 }
 
 /// Adds the live memory this thread held back to the process count and raises the peaks.
@@ -526,15 +605,14 @@ bool claim_trace(const node * n, std::uint64_t limit, const char * copy = nullpt
 }
 
 /// Whether the tracer is to write a copy of direction `k` charged to `owner` (nullptr outside any
-/// task): the first one on that call path, or the first `reported_runs` at level 5.
+/// task): one of the first `reported_runs` on that call path.
 bool claim_copy_trace(node * owner, int k)
 {
     static std::atomic<bool> outside_any_task[transfer_kinds] = {};
     std::atomic<bool> & used_up                               = owner ? owner->copy_traced[k] : outside_any_task[k];
     if (used_up.load(std::memory_order_relaxed)) return false;
-    const std::uint64_t limit = is_service_debug_enabled() ? reported_runs : 1;
-    const bool claimed        = claim_trace(owner, limit, transfer_names[k]);
-    if (!claimed || limit == 1) used_up.store(true, std::memory_order_relaxed);
+    const bool claimed = claim_trace(owner, reported_runs, transfer_names[k]);
+    if (!claimed) used_up.store(true, std::memory_order_relaxed);
     return claimed;
 }
 
@@ -561,11 +639,9 @@ void close_peak_window(thread_state & ts, const frame & f, node * n)
 }
 
 /// Writes the tracer line of a closed task, unless the runs of its call path are used up.
-void trace_task(const thread_state & ts, node * n, std::uint64_t spent)
+void trace_task(node * n, std::uint64_t spent)
 {
-    // A nested path is traced the first time it runs; a top-level path, and any path at level 5, on its first runs.
-    const bool several = ts.stack.empty() || is_service_debug_enabled();
-    const bool write   = claim_trace(n, several ? reported_runs : 1);
+    const bool write = claim_trace(n, reported_runs);
     // Once the path's runs are used up, this thread stops asking.
     n->traced = !write;
     if (!write) return;
@@ -586,7 +662,7 @@ void close_task(thread_state & ts, const frame & f, std::uint64_t end)
     if (spent < n->min_ns.load(std::memory_order_relaxed)) n->min_ns.store(spent, std::memory_order_relaxed);
     if (ts.charged == n) publish_charges(ts);
     if (!f.parallel) close_peak_window(ts, f, n);
-    if (is_tracer_enabled() && !n->traced) trace_task(ts, n, spent);
+    if (is_tracer_enabled() && !n->traced) trace_task(n, spent);
 }
 
 int begin_task(thread_state & ts, const char * name, bool threading, bool on_queue)
@@ -614,6 +690,7 @@ int begin_task(thread_state & ts, const char * name, bool threading, bool on_que
     }
     f.start = now_ns();
     ts.stack.push_back(f);
+    push_open_entry(ts);
     return static_cast<int>(ts.stack.size()) - 1;
 }
 
@@ -629,6 +706,7 @@ void end_task(thread_state & ts, int depth)
         ts.stack.pop_back();
         close_task(ts, f, end);
     }
+    pop_open_entries(ts);
 }
 
 const void * region_capture()
@@ -659,6 +737,7 @@ void region_enter(const void * region)
         }
     }
     ts.stack.push_back(chunk);
+    push_open_entry(ts);
 }
 
 void region_leave()
@@ -684,6 +763,7 @@ void region_leave()
         }
         break;
     }
+    pop_open_entries(ts);
     publish_charges(ts);
     publish_live(ts);
 }
@@ -701,6 +781,7 @@ struct merged
     std::uint64_t time_ns        = 0;
     std::uint64_t self_ns        = 0;
     std::uint64_t all_threads_ns = 0;
+    std::uint64_t min_thread_ns  = 0;
     bool parallel                = false;
     bool on_queue                = false;
     // Of the task alone until finish() adds the children in, except the peak.
@@ -708,6 +789,8 @@ struct merged
     std::uint64_t alloc_count[memory_kinds]      = {};
     std::uint64_t peak_bytes[memory_kinds]       = {};
     std::uint64_t held_bytes[memory_kinds]       = {};
+    std::uint64_t freed_bytes[memory_kinds]      = {};
+    std::uint64_t freed_count[memory_kinds]      = {};
     std::uint64_t transfer_bytes[transfer_kinds] = {};
     std::uint64_t transfer_count[transfer_kinds] = {};
 };
@@ -759,10 +842,12 @@ void finish(merged & m, bool parent_parallel, std::uint64_t limit)
     m.parallel |= parent_parallel;
     m.time_ns        = 0;
     m.all_threads_ns = 0;
+    m.min_thread_ns  = m.time_by_thread.empty() ? 0 : ~std::uint64_t(0);
     for (const auto & entry : m.time_by_thread)
     {
         m.time_ns = m.parallel ? std::max(m.time_ns, entry.second) : m.time_ns + entry.second;
         m.all_threads_ns += entry.second;
+        m.min_thread_ns = std::min(m.min_thread_ns, entry.second);
     }
     m.time_ns = std::min(m.time_ns, limit);
     std::sort(m.children.begin(), m.children.end(), [](const auto & a, const auto & b) { return a->seq < b->seq; });
@@ -776,6 +861,8 @@ void finish(merged & m, bool parent_parallel, std::uint64_t limit)
             m.alloc_bytes[k] += child->alloc_bytes[k];
             m.alloc_count[k] += child->alloc_count[k];
             m.held_bytes[k] += child->held_bytes[k];
+            m.freed_bytes[k] += child->freed_bytes[k];
+            m.freed_count[k] += child->freed_count[k];
         }
         for (int k = 0; k < transfer_kinds; ++k)
         {
@@ -810,6 +897,8 @@ std::unique_ptr<merged> build_tree()
                 m->alloc_bytes[k] += n->alloc_bytes[k].load(std::memory_order_relaxed);
                 m->alloc_count[k] += n->alloc_count[k].load(std::memory_order_relaxed);
                 m->peak_bytes[k] = std::max(m->peak_bytes[k], n->peak_bytes[k].load(std::memory_order_relaxed));
+                m->freed_bytes[k] += n->freed_bytes[k].load(std::memory_order_relaxed);
+                m->freed_count[k] += n->freed_count[k].load(std::memory_order_relaxed);
             }
             for (int k = 0; k < transfer_kinds; ++k)
             {
@@ -851,12 +940,15 @@ void flatten(const merged & m, std::int64_t parent, std::int64_t depth, std::vec
         row.on_queue              = child->on_queue;
         row.min_ns                = child->count ? child->min_ns : 0;
         row.all_threads_ns        = child->all_threads_ns;
+        row.min_thread_ns         = child->min_thread_ns;
         for (int k = 0; k < memory_kinds; ++k)
         {
             row.alloc_bytes[k] = child->alloc_bytes[k];
             row.alloc_count[k] = child->alloc_count[k];
             row.peak_bytes[k]  = child->peak_bytes[k];
             row.held_bytes[k]  = child->held_bytes[k];
+            row.freed_bytes[k] = child->freed_bytes[k];
+            row.freed_count[k] = child->freed_count[k];
         }
         for (int k = 0; k < transfer_kinds; ++k)
         {
@@ -952,39 +1044,41 @@ std::string shorten_type_name(const char * type, std::size_t length)
     return out;
 }
 
+std::string format_blocks(std::uint64_t bytes, std::uint64_t count)
+{
+    return format_bytes(bytes) + " in " + std::to_string(count) + (count == 1 ? " block" : " blocks");
+}
+
 /// Writes the analyzer line of one task.
 void print_row(std::ostream & out, const profiler_report_row & row, std::uint64_t total)
 {
     for (std::int64_t level = 0; level < row.depth; ++level) out << "|  ";
-    out << "|-- " << row.name << ' ';
-    if (is_time_report_enabled())
-    {
-        out << "time: " << format_time(row.time_ns) << ' ' << std::fixed << std::setprecision(2)
-            << (total > 0 ? 100.0 * static_cast<double>(row.time_ns) / static_cast<double>(total) : 0.0) << "% ";
-    }
-    out << row.count << " times ";
+    out << "|-- " << row.name << " time: " << format_time(row.time_ns) << ' ' << std::fixed << std::setprecision(2)
+        << (total > 0 ? 100.0 * static_cast<double>(row.time_ns) / static_cast<double>(total) : 0.0) << "% " << row.count << " times ";
     if (row.parallel)
         out << "in a parallel region on " << row.threads << " threads";
     else if (row.on_queue)
         out << "on a SYCL queue";
     else
         out << "in a sequential region";
-    if (is_time_report_enabled())
+    // One thread's time says little about a loop's work, and a sum of runs hides an uneven one.
+    if (row.parallel)
     {
-        // One thread's time says little about a loop's work, and a sum of runs hides an uneven one.
-        if (row.parallel)
-            out << ", " << format_time(row.all_threads_ns) << " over all threads";
-        else if (row.count > 1)
-            out << ", per run min " << format_time(row.min_ns) << " max " << format_time(row.max_ns);
+        out << ", " << format_time(row.all_threads_ns) << " over all threads";
+        if (is_full_trace_enabled() && row.threads > 1) out << ", per thread min " << format_time(row.min_thread_ns);
     }
+    else if (row.count > 1)
+        out << ", per run min " << format_time(row.min_ns) << " max " << format_time(row.max_ns);
     static const char * const kind_names[memory_kinds] = { "host", "device" };
     for (int k = 0; k < memory_kinds; ++k)
     {
-        if (!row.alloc_count[k]) continue;
-        out << ", " << kind_names[k] << " memory " << format_bytes(row.alloc_bytes[k]) << " in " << row.alloc_count[k]
-            << (row.alloc_count[k] == 1 ? " block" : " blocks");
-        if (!row.parallel) out << " peak " << format_bytes(row.peak_bytes[k]);
-        if (row.held_bytes[k]) out << " held " << format_bytes(row.held_bytes[k]);
+        if (row.alloc_count[k])
+        {
+            out << ", " << kind_names[k] << " memory " << format_blocks(row.alloc_bytes[k], row.alloc_count[k]);
+            if (!row.parallel) out << " peak " << format_bytes(row.peak_bytes[k]);
+            if (row.held_bytes[k]) out << " held " << format_bytes(row.held_bytes[k]);
+        }
+        if (row.freed_count[k]) out << ", " << kind_names[k] << " freed " << format_blocks(row.freed_bytes[k], row.freed_count[k]);
     }
     for (int k = 0; k < transfer_kinds; ++k)
     {
@@ -1029,6 +1123,137 @@ void report_at_exit()
     const std::string text = out.str();
     profiler_log(text.data(), text.size());
 }
+
+#ifndef _WIN32
+// What follows runs in a signal handler: it writes with write() and reads only atomics and the
+// fixed open-task entries, which the threads fill before they publish their depth.
+struct crash_signal
+{
+    int number;
+    const char * name;
+};
+
+const crash_signal crash_signals[] = {
+    { SIGSEGV, "SIGSEGV" }, { SIGBUS, "SIGBUS" }, { SIGFPE, "SIGFPE" }, { SIGILL, "SIGILL" }, { SIGABRT, "SIGABRT" }
+};
+constexpr std::size_t crash_signal_count = sizeof(crash_signals) / sizeof(crash_signals[0]);
+struct sigaction previous_actions[crash_signal_count];
+
+void write_raw(const char * text)
+{
+    std::size_t left = std::strlen(text);
+    while (left > 0)
+    {
+        const ssize_t written = ::write(STDERR_FILENO, text, left);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) return;
+        text += written;
+        left -= static_cast<std::size_t>(written);
+    }
+}
+
+void write_raw_number(std::uint64_t value)
+{
+    char digits[24];
+    char * at = digits + sizeof(digits);
+    *--at     = '\0';
+    do
+    {
+        *--at = static_cast<char>('0' + value % 10);
+        value /= 10;
+    } while (value);
+    write_raw(at);
+}
+
+/// Writes the tasks open on `ts`, outermost first. Returns false and writes nothing when there are none.
+bool write_open_tasks(const thread_state & ts, bool signalled)
+{
+    const std::size_t depth = ts.open_depth.load(std::memory_order_relaxed);
+    std::atomic_signal_fence(std::memory_order_acquire);
+    if (!depth) return false;
+    write_raw("DAAL KERNEL_PROFILER: thread ");
+    write_raw_number(ts.crash_id);
+    write_raw(signalled ? " (signalled):" : ":");
+    const std::size_t shown = depth < open_entry_slots ? depth : open_entry_slots;
+    for (std::size_t i = 0; i < shown; ++i)
+    {
+        const open_entry entry = ts.open[i];
+        write_raw(i ? " > " : " ");
+        if (entry.chunk) write_raw(entry.name ? "[parallel loop of " : "[parallel loop");
+        if (entry.name) write_raw(entry.name);
+        if (entry.chunk) write_raw("]");
+    }
+    if (depth > shown) write_raw(" > ...");
+    write_raw("\n");
+    return true;
+}
+
+void write_crash_report(const char * signal_name)
+{
+    static std::atomic<bool> reported { false };
+    if (reported.exchange(true)) return;
+    write_raw("DAAL KERNEL_PROFILER: ");
+    write_raw(signal_name);
+    write_raw(", oneDAL tasks open:\n");
+    const pthread_t self      = pthread_self();
+    bool any                  = false;
+    thread_state * const last = last_thread.load(std::memory_order_acquire);
+    for (int signalled = 1; signalled >= 0; --signalled)
+    {
+        for (const thread_state * ts = last; ts; ts = ts->crash_next)
+        {
+            if ((pthread_equal(ts->handle, self) != 0) == (signalled != 0)) any |= write_open_tasks(*ts, signalled);
+        }
+    }
+    if (!any) write_raw("DAAL KERNEL_PROFILER: none\n");
+}
+
+void crash_handler(int number, siginfo_t * info, void * context);
+
+/// Whether the handler of `number` is still this file's, which a handler that gives up replaces.
+bool crash_handler_installed(int number)
+{
+    struct sigaction current;
+    if (sigaction(number, nullptr, &current) != 0) return true;
+    return (current.sa_flags & SA_SIGINFO) && current.sa_sigaction == crash_handler;
+}
+
+void crash_handler(int number, siginfo_t * info, void * context)
+{
+    std::size_t index = 0;
+    while (index + 1 < crash_signal_count && crash_signals[index].number != number) ++index;
+    const struct sigaction & previous = previous_actions[index];
+    const bool previous_is_function =
+        (previous.sa_flags & SA_SIGINFO) ? previous.sa_sigaction != nullptr : previous.sa_handler != SIG_DFL && previous.sa_handler != SIG_IGN;
+    if (previous_is_function)
+    {
+        // The GPU driver handles its own page faults here, so the report waits until the earlier
+        // handler gives up on the signal by restoring another handler.
+        if (previous.sa_flags & SA_SIGINFO)
+            previous.sa_sigaction(number, info, context);
+        else
+            previous.sa_handler(number);
+        if (!crash_handler_installed(number)) write_crash_report(crash_signals[index].name);
+        return;
+    }
+    if (previous.sa_handler == SIG_IGN) return;
+    write_crash_report(crash_signals[index].name);
+    sigaction(number, &previous, nullptr);
+    raise(number);
+}
+
+void install_crash_handler()
+{
+    struct sigaction action;
+    std::memset(&action, 0, sizeof(action));
+    action.sa_sigaction = crash_handler;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    for (std::size_t i = 0; i < crash_signal_count; ++i) sigaction(crash_signals[i].number, &action, &previous_actions[i]);
+}
+#else
+void install_crash_handler() {}
+#endif
 
 } // namespace
 
@@ -1086,7 +1311,7 @@ DAAL_EXPORT bool profiler_claim_log_site(const char * site)
     thread_state & ts = this_thread();
     // A site whose runs are used up takes no lock on this thread again; the key is the literal's address.
     if (ts.logged_sites.count(site)) return false;
-    const std::uint64_t limit = is_service_debug_enabled() ? reported_runs : 1;
+    const std::uint64_t limit = is_full_trace_enabled() ? reported_runs : 1;
     struct logged_site
     {
         std::string site;
@@ -1137,11 +1362,7 @@ DAAL_EXPORT void profiler_record_alloc(const void * ptr, std::size_t size, profi
         // A block already at this address was released without a recorded free; drop it from live memory.
         if (shard.blocks.insert(ptr, block { size, k, owner }, stale)) ts.unpublished_live[stale.kind] -= static_cast<std::int64_t>(stale.size);
     }
-    if (owner != ts.charged)
-    {
-        publish_charges(ts);
-        ts.charged = owner;
-    }
+    charge_to(ts, owner);
     if (owner)
     {
         ts.charged_bytes[k] += size;
@@ -1160,7 +1381,15 @@ DAAL_EXPORT void profiler_record_free(const void * ptr)
         std::lock_guard<spin_lock> lock(shard.mutex);
         if (!shard.blocks.erase(ptr, freed)) return;
     }
-    add_live(this_thread(), freed.kind, -static_cast<std::int64_t>(freed.size));
+    thread_state & ts = this_thread();
+    node * owner      = charge_target(ts);
+    charge_to(ts, owner);
+    if (owner)
+    {
+        ts.freed_bytes[freed.kind] += freed.size;
+        ts.freed_count[freed.kind] += 1;
+    }
+    add_live(ts, freed.kind, -static_cast<std::int64_t>(freed.size));
 }
 
 DAAL_EXPORT void profiler_record_transfer(std::size_t size, profiler_transfer_kind kind)
@@ -1218,7 +1447,7 @@ DAAL_EXPORT void profiler_print_report(std::ostream & out)
     out << "Algorithm tree analyzer" << '\n';
     for (const auto & row : rows) print_row(out, row, total);
     out << "|--(end)" << '\n';
-    if (is_time_report_enabled()) out << "DAAL KERNEL_PROFILER: kernels total time " << format_time(total) << '\n';
+    out << "DAAL KERNEL_PROFILER: kernels total time " << format_time(total) << '\n';
     if (is_memory_tracking_enabled())
     {
         global_state & global = state();
@@ -1237,10 +1466,13 @@ DAAL_EXPORT void profiler_reset()
         ts->stack.clear();
         ts->index.clear();
         ts->charged = nullptr;
+        ts->open_depth.store(0, std::memory_order_relaxed);
         for (int k = 0; k < memory_kinds; ++k)
         {
             ts->charged_bytes[k] = 0;
             ts->charged_count[k] = 0;
+            ts->freed_bytes[k]   = 0;
+            ts->freed_count[k]   = 0;
         }
         std::lock_guard<std::mutex> nodes_lock(ts->nodes_mutex);
         ts->nodes.clear();

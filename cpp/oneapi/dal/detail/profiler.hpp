@@ -169,33 +169,33 @@ private:
                                          FICTIVE)(profiler_on_, __VA_ARGS__);              \
     }()
 
-// SERVICE tasks run in hot paths such as table2ndarray, so they record and log only at level 5.
-#define ONEDAL_PROFILER_SERVICE_TASK_WITH_ARGS(task_name, ...)                          \
-    auto ONEDAL_PROFILER_CONCAT(__profiler_task__, ONEDAL_PROFILER_UNIQUE_ID) = [&]() { \
-        const bool profiler_on_ = daal::internal::is_service_debug_enabled();           \
-        if (DAAL_PROFILER_UNLIKELY(profiler_on_)) {                                     \
-            DAAL_PROFILER_LOG_ARGS(task_name, __VA_ARGS__);                             \
-        }                                                                               \
-        return ONEDAL_PROFILER_START_TASK(task_name, profiler_on_);                     \
+// SERVICE tasks run in hot paths such as table2ndarray, so they are recorded only from level 4.
+#define ONEDAL_PROFILER_SERVICE_TASK_WITH_ARGS(task_name, ...)                             \
+    auto ONEDAL_PROFILER_CONCAT(__profiler_task__, ONEDAL_PROFILER_UNIQUE_ID) = [&]() {    \
+        const bool profiler_on_ = daal::internal::is_service_debug_enabled();              \
+        if (DAAL_PROFILER_UNLIKELY(profiler_on_) && daal::internal::is_logger_enabled()) { \
+            DAAL_PROFILER_LOG_ARGS(task_name, __VA_ARGS__);                                \
+        }                                                                                  \
+        return ONEDAL_PROFILER_START_TASK(task_name, profiler_on_);                        \
     }()
 
-#define ONEDAL_PROFILER_SERVICE_TASK_WITH_ARGS_QUEUE(task_name, queue, ...)             \
-    auto ONEDAL_PROFILER_CONCAT(__profiler_task__, ONEDAL_PROFILER_UNIQUE_ID) = [&]() { \
-        const bool profiler_on_ = daal::internal::is_service_debug_enabled();           \
-        if (DAAL_PROFILER_UNLIKELY(profiler_on_)) {                                     \
-            DAAL_PROFILER_LOG_ARGS(task_name, __VA_ARGS__);                             \
-        }                                                                               \
-        return ONEDAL_PROFILER_START_TASK_WITH_QUEUE(task_name, queue, profiler_on_);   \
+#define ONEDAL_PROFILER_SERVICE_TASK_WITH_ARGS_QUEUE(task_name, queue, ...)                \
+    auto ONEDAL_PROFILER_CONCAT(__profiler_task__, ONEDAL_PROFILER_UNIQUE_ID) = [&]() {    \
+        const bool profiler_on_ = daal::internal::is_service_debug_enabled();              \
+        if (DAAL_PROFILER_UNLIKELY(profiler_on_) && daal::internal::is_logger_enabled()) { \
+            DAAL_PROFILER_LOG_ARGS(task_name, __VA_ARGS__);                                \
+        }                                                                                  \
+        return ONEDAL_PROFILER_START_TASK_WITH_QUEUE(task_name, queue, profiler_on_);      \
     }()
 
-#define ONEDAL_PROFILER_SERVICE_TASK(...)                                               \
-    auto ONEDAL_PROFILER_CONCAT(__profiler_task__, ONEDAL_PROFILER_UNIQUE_ID) = [&]() { \
-        const bool profiler_on_ = daal::internal::is_service_debug_enabled();           \
-        if (DAAL_PROFILER_UNLIKELY(profiler_on_)) {                                     \
-            DAAL_PROFILER_LOG("Profiler task_name: " << #__VA_ARGS__ << '\n');          \
-        }                                                                               \
-        return ONEDAL_PROFILER_GET_MACRO(__VA_ARGS__,                                   \
-                                         ONEDAL_PROFILER_MACRO_2,                       \
-                                         ONEDAL_PROFILER_MACRO_1,                       \
-                                         FICTIVE)(profiler_on_, __VA_ARGS__);           \
+#define ONEDAL_PROFILER_SERVICE_TASK(...)                                                  \
+    auto ONEDAL_PROFILER_CONCAT(__profiler_task__, ONEDAL_PROFILER_UNIQUE_ID) = [&]() {    \
+        const bool profiler_on_ = daal::internal::is_service_debug_enabled();              \
+        if (DAAL_PROFILER_UNLIKELY(profiler_on_) && daal::internal::is_logger_enabled()) { \
+            DAAL_PROFILER_LOG("Profiler task_name: " << #__VA_ARGS__ << '\n');             \
+        }                                                                                  \
+        return ONEDAL_PROFILER_GET_MACRO(__VA_ARGS__,                                      \
+                                         ONEDAL_PROFILER_MACRO_2,                          \
+                                         ONEDAL_PROFILER_MACRO_1,                          \
+                                         FICTIVE)(profiler_on_, __VA_ARGS__);              \
     }()

@@ -71,8 +71,8 @@
 #define DAAL_PROFILER_MACRO_2(name, queue)                daal::internal::profiler::start_task(#name)
 #define DAAL_PROFILER_GET_MACRO(arg_1, arg_2, MACRO, ...) MACRO
 
-// Logger output: each call site once (its first runs at level 5), as one write, so an undrained
-// stderr pipe does not fill up and lines from different threads do not interleave.
+// Logger output: each call site once (its first runs at level 5), as one flushed write, so an
+// undrained stderr pipe does not fill up and the line is out before a crash.
 #define DAAL_PROFILER_LOG(...)                                                                                      \
     do                                                                                                              \
     {                                                                                                               \
@@ -81,7 +81,7 @@
             std::ostringstream profiler_log_line_;                                                                  \
             profiler_log_line_ << "-----------------------------------------------------------------------------\n" \
                                << "File: " << __FILE__ << ", Line: " << __LINE__ << '\n';                           \
-            if (daal::internal::is_service_debug_enabled()) profiler_log_line_ << PRETTY_FUNCTION << '\n';          \
+            if (daal::internal::is_full_trace_enabled()) profiler_log_line_ << PRETTY_FUNCTION << '\n';             \
             profiler_log_line_ << __VA_ARGS__;                                                                      \
             const std::string profiler_log_text_ = profiler_log_line_.str();                                        \
             daal::internal::profiler_log(profiler_log_text_.data(), profiler_log_text_.size());                     \
@@ -141,13 +141,13 @@
         return daal::internal::profiler::start_task(nullptr);                                                                                 \
     }()
 
-// The values of ONEDAL_VERBOSE, by what the run is for.
-inline static constexpr int PROFILER_MODE_OFF         = 0;
-inline static constexpr int PROFILER_MODE_DEBUG       = 1; // call sites and task times, written as they run
-inline static constexpr int PROFILER_MODE_TIME        = 2; // task tree with times
-inline static constexpr int PROFILER_MODE_MEMORY      = 3; // task tree with allocations and copies
-inline static constexpr int PROFILER_MODE_TIME_MEMORY = 4; // task tree with both
-inline static constexpr int PROFILER_MODE_ALL         = 5; // all of the above, and service tasks
+// The values of ONEDAL_VERBOSE, by what the run is for; each level adds to the one below it from 2 on.
+inline static constexpr int PROFILER_MODE_OFF     = 0;
+inline static constexpr int PROFILER_MODE_DEBUG   = 1; // call sites as they are reached, open tasks on a crash
+inline static constexpr int PROFILER_MODE_TIME    = 2; // task tree with times
+inline static constexpr int PROFILER_MODE_MEMORY  = 3; // and allocations, frees and copies
+inline static constexpr int PROFILER_MODE_SERVICE = 4; // and service tasks
+inline static constexpr int PROFILER_MODE_ALL     = 5; // and level 1, with every task and copy traced as it runs
 
 namespace daal
 {
@@ -195,8 +195,14 @@ inline std::string profiler_named_args(const char * names, Args &&... values)
     return out.str();
 }
 
-/// Whether service tasks are recorded and the first runs of every site and path are written.
+/// Whether service tasks are recorded.
 inline static bool is_service_debug_enabled()
+{
+    return daal_verbose_mode() >= PROFILER_MODE_SERVICE;
+}
+
+/// Whether the first runs of every call site, task and copy are written, with signatures.
+inline static bool is_full_trace_enabled()
 {
     return daal_verbose_mode() == PROFILER_MODE_ALL;
 }
@@ -208,8 +214,14 @@ inline static bool is_logger_enabled()
     return value == PROFILER_MODE_DEBUG || value == PROFILER_MODE_ALL;
 }
 
-/// Whether task times are written as the tasks end.
+/// Whether task times and copies are written as they happen.
 inline static bool is_tracer_enabled()
+{
+    return is_full_trace_enabled();
+}
+
+/// Whether a fatal signal writes the tasks open on every thread.
+inline static bool is_crash_report_enabled()
 {
     return is_logger_enabled();
 }
@@ -225,13 +237,7 @@ inline static bool is_analyzer_enabled()
     return daal_verbose_mode() >= PROFILER_MODE_TIME;
 }
 
-/// Whether the task tree shows times: at every level but the memory one.
-inline static bool is_time_report_enabled()
-{
-    return daal_verbose_mode() != PROFILER_MODE_MEMORY;
-}
-
-/// Whether allocations are recorded.
+/// Whether allocations and frees are recorded.
 inline static bool is_memory_tracking_enabled()
 {
     return daal_verbose_mode() >= PROFILER_MODE_MEMORY;
@@ -274,8 +280,9 @@ DAAL_EXPORT void profiler_record_transfer(std::size_t size, profiler_transfer_ki
 /// @param[in] kind  Where the block lives
 DAAL_EXPORT void profiler_record_alloc(const void * ptr, std::size_t size, profiler_memory_kind kind);
 
-/// Records that a block is freed. Called before the block is released, so an address the
-/// allocator hands out again is not erased afterwards. Addresses never recorded are ignored.
+/// Records that a block is freed, charged to the task open on the calling thread. Called before the
+/// block is released, so an address the allocator hands out again is not erased afterwards.
+/// Addresses never recorded are ignored.
 ///
 /// @param[in] ptr  Address of the block
 DAAL_EXPORT void profiler_record_free(const void * ptr);
@@ -332,11 +339,14 @@ struct profiler_report_row
     bool on_queue                = false; // timed on a SYCL queue
     std::uint64_t min_ns         = 0;     // shortest run
     std::uint64_t all_threads_ns = 0;     // wall time summed over the threads that ran the task
+    std::uint64_t min_thread_ns  = 0;     // time of the thread that spent the least in the task
     // Recorded allocations of the task and its children, by profiler_memory_kind.
     std::uint64_t alloc_bytes[2] = {};
     std::uint64_t alloc_count[2] = {};
     std::uint64_t peak_bytes[2]  = {}; // live memory above the start of the task; sequential tasks only
     std::uint64_t held_bytes[2]  = {}; // allocated by the task and not freed when the report is built
+    std::uint64_t freed_bytes[2] = {}; // recorded blocks the task and its children freed
+    std::uint64_t freed_count[2] = {};
     // Recorded copies of the task and its children, by profiler_transfer_kind.
     std::uint64_t transfer_bytes[3] = {};
     std::uint64_t transfer_count[3] = {};
@@ -355,7 +365,8 @@ DAAL_EXPORT void profiler_reset();
 /// The callbacks the threading layer calls around every chunk of a parallel region.
 DAAL_EXPORT const daal::profiler_region_hooks & profiler_threading_hooks();
 
-/// Writes the version lines when the profiler is on, and arranges for the analyzer report at exit.
+/// Writes the version lines when the profiler is on, arranges for the analyzer report at exit and,
+/// at levels 1 and 5, installs the handler that writes the open tasks on a fatal signal.
 DAAL_EXPORT void print_header();
 
 class profiler_task
