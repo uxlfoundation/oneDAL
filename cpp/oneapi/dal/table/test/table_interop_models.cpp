@@ -164,6 +164,56 @@ void check_dense_storage() {
     }
 }
 
+template <typename Integer>
+void check_dense_integer_rounding() {
+    constexpr std::int64_t rows = 2;
+    constexpr std::int64_t columns = 5;
+    constexpr Integer boundary = 1 << 24;
+    const std::array<Integer, rows * columns> row_major{ boundary - 1, -boundary + 1, boundary,
+                                                         -boundary,    boundary + 1,  -boundary - 1,
+                                                         boundary + 2, -boundary - 2, boundary + 3,
+                                                         -boundary - 3 };
+    const std::vector<float> rounded{ 16777215.f, -16777215.f, 16777216.f, -16777216.f,
+                                      16777216.f, -16777216.f, 16777218.f, -16777218.f,
+                                      16777220.f, -16777220.f };
+    const std::vector<double> exact(row_major.begin(), row_major.end());
+    const std::vector<double> rounded_as_double(rounded.begin(), rounded.end());
+
+    std::array<Integer, rows * columns> column_major{};
+    for (std::int64_t i = 0; i < rows * columns; ++i) {
+        column_major[(i % columns) * rows + i / columns] = row_major[i];
+    }
+
+    for (const auto layout : { data_layout::row_major, data_layout::column_major }) {
+        const auto& values = layout == data_layout::row_major ? row_major : column_major;
+        const auto input = homogen_table::wrap(values.data(), rows, columns, layout);
+        for (const bool force_copy : { false, true }) {
+            CAPTURE(sizeof(Integer), layout, force_copy);
+            const auto legacy = interop::convert_to_daal_table<float>(input, force_copy);
+            REQUIRE(legacy.get() != nullptr);
+            check_dense(interop::convert_from_daal_table<float>(legacy), rows, columns, rounded);
+
+            for (std::int64_t col = 0; col < columns; ++col) {
+                CAPTURE(col);
+                dm::BlockDescriptor<float> block;
+                REQUIRE(legacy->getBlockOfColumnValues(col, 0, rows, dm::readOnly, block));
+                REQUIRE(block.getNumberOfRows() == rows);
+                for (std::int64_t row = 0; row < rows; ++row) {
+                    CAPTURE(row);
+                    REQUIRE(block.getBlockPtr()[row] == rounded[row * columns + col]);
+                }
+                REQUIRE(legacy->releaseBlockOfColumnValues(block));
+            }
+
+            const bool has_integer_storage = !force_copy && std::is_same_v<Integer, std::int32_t>;
+            check_dense(interop::convert_from_daal_table<double>(legacy),
+                        rows,
+                        columns,
+                        has_integer_storage ? exact : rounded_as_double);
+        }
+    }
+}
+
 struct sparse_fixture {
     static constexpr std::int64_t rows = 4;
     static constexpr std::int64_t columns = 5;
@@ -277,6 +327,12 @@ TEST("Dense bridge preserves alias types and owns copies independently", "[inter
     check_dense_storage<double, float>();
     check_dense_storage<std::int32_t, float>();
     check_dense_storage<std::int64_t, float>();
+}
+
+TEST("Dense integer reads round to the nearest float at the precision boundary",
+     "[interop-model]") {
+    check_dense_integer_rounding<std::int32_t>();
+    check_dense_integer_rounding<std::int64_t>();
 }
 
 #ifdef ONEDAL_DATA_PARALLEL

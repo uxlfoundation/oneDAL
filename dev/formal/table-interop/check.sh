@@ -70,6 +70,7 @@ check_z3() {
 }
 
 check_z3 BlockBounds $'sat\nsat\nunsat\nunsat'
+check_z3 DenseRounding $'sat\nunsat\nunsat'
 check_z3 CSRRebase $'sat\nunsat'
 
 check_tlc Ownership Ownership
