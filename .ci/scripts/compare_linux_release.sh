@@ -38,10 +38,17 @@ bazel_release_dir=$2
 # rather than letting the releases compare equal for the wrong reason.
 python dev/release_tests/compare_release_linkage.py
 
+# Size gate: Bazel/Make library size ratio within [1/MAX, MAX].
+# Same-compiler, same-revision pairs measure 0.98-1.01, so 1.25 catches real growth.
+
+# ONEDAL_MAX_SIZE_RATIO overrides it for a deliberate size change.
+max_size_ratio=${ONEDAL_MAX_SIZE_RATIO:-1.25}
+
 python dev/release_tests/compare_release_trees.py \
     --platform linux \
     --make "${make_release_dir}" \
     --bazel "${bazel_release_dir}" \
     --check-level 4 \
     --make-symlinks-dereferenced \
-    --cross-toolchain
+    --cross-toolchain \
+    --max-size-ratio "${max_size_ratio}"
