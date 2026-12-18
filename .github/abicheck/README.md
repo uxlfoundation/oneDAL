@@ -47,8 +47,9 @@ both sides. It never parses the headers.
 ## Rotate
 
 1. Update `release.libraries` or `profiles` when the shipped interfaces change. When replacing the baseline on the same release tag, choose a new generation in the asset filename.
-2. Run `gh workflow run abicheck-baseline.yml -f baseline_tag=<tag> -f asset_name=<new-filename.zip>` to build that release and upload its compressed bundle facts. Publishing a GitHub release also triggers the workflow. Each asset name is immutable.
-3. Update `ABICHECK_BASELINE_TAG` in `ci.yml`, then put the archive SHA-256 line from the publisher in `baselines.sha256`. Remove obsolete policy rules after checking the comparison report.
+2. Run `gh workflow run abicheck-baseline.yml -f baseline_tag=<tag> -f asset_name=<new-filename.zip>` to build that release and upload its compressed bundle facts. Manual runs require the target tag. Publishing a GitHub release automatically uses the event tag. Each asset name is immutable.
+3. In `baselines.sha256`, set the `# release_tag=<tag>` line and copy the publisher’s SHA-256 and filename line. CI uses that tag for both the asset download and the compiler checkout.
+4. When moving to a new release, start the release comparison with no reclassification rules. Review both client reports and restore only individually justified exceptions that still apply. When recapturing the same release tag, revalidate the existing rules against both reports and remove obsolete ones.
 
 ## Rules
 
@@ -65,5 +66,5 @@ Three rules classify WEAK finding kinds as `risk`. Five named WEAK symbols retai
 | `header_only_function_params_changed`, `inline_function_removed`, `func_variadic_added` on named `detail` helpers | any | risk | #3471, #3702, #3950 changed header-only `oneapi::dal::detail` functions; nothing exported changed. |
 
 * `symbol_pattern` is a full match; `'.*'` is required (abicheck refuses a weak-binding rule with no selector).
-* No `expires`: the rules retire when the baseline reaches 2026.1.0, and rotation deletes them.
+* No `expires`: review the rules at each rotation as described above.
 * No `require-complete`: the libraries ship no DWARF, so layout evidence is always partial.

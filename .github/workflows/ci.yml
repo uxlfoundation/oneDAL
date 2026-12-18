@@ -291,8 +291,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    env:
-      ABICHECK_BASELINE_TAG: 2026.0.0
     steps:
       - name: Checkout oneDAL
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -347,19 +345,23 @@ jobs:
           path: ./__release_lnx_main
           key: ${{ steps.main-sdk.outputs.cache-primary-key }}
       - name: Download and verify the release baseline
+        id: release-baseline
         if: matrix.reference == 'release'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          tag=$(sed -n 's/^# release_tag=//p' .github/abicheck/baselines.sha256)
+          git check-ref-format "refs/tags/$tag"
           RELEASE_BASELINE=$(awk 'NF == 2 && $1 !~ /^#/ {print $2}' .github/abicheck/baselines.sha256)
-          gh release download "$ABICHECK_BASELINE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$RELEASE_BASELINE"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$RELEASE_BASELINE"
           sha256sum --check .github/abicheck/baselines.sha256
           mv "$RELEASE_BASELINE" release-baseline.zip
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Checkout the release compiler pin
         if: matrix.reference == 'release'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.ABICHECK_BASELINE_TAG }}
+          ref: refs/tags/${{ steps.release-baseline.outputs.tag }}
           path: __abi_release
           sparse-checkout: .ci/env
           persist-credentials: false

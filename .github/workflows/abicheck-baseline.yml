@@ -23,7 +23,6 @@ on:
       baseline_tag:
         description: "oneDAL release tag to publish as the abicheck baseline"
         required: true
-        default: "2026.0.0"
       asset_name:
         description: "New immutable ZIP filename (defaults to the checksum manifest entry)"
         required: false
