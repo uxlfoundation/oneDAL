@@ -40,8 +40,13 @@ def _create_component_symlinks(repo_ctx, compiler_lib_dir):
 
 def _opencl_repo_impl(repo_ctx):
     dpcpp_root = _get_dpcpp_compiler_root(repo_ctx)
+    linkopts = ["-lOpenCL"]
     if dpcpp_root:
         lib_dir = paths.join(dpcpp_root, "lib")
+
+        # Resolves these libraries' dependencies from the compiler's lib directory (libz for
+        # libur_loader under conda-forge); quoted because rules_cc splits `linkopts` like a shell.
+        linkopts.append("-Wl,-rpath-link,'" + lib_dir.replace("'", "'\\''") + "'")
         libs = [
             "libOpenCL*.so*",
             "libsvml.so",
@@ -56,6 +61,7 @@ def _opencl_repo_impl(repo_ctx):
     repo_ctx.template(
         "BUILD",
         Label("@onedal//dev/bazel/deps:opencl.tpl.BUILD"),
+        substitutions = {"%{linkopts}": repr(linkopts)},
     )
 
 opencl_repo = repository_rule(

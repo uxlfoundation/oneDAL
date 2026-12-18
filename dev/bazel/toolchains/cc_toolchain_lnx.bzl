@@ -39,6 +39,7 @@ load(
     "@rules_cc//cc/private/toolchain:lib_cc_configure.bzl",
     "auto_configure_fail",
     "get_starlark_list",
+    "split_escaped",
     "write_builtin_include_directory_paths",
 )
 
@@ -73,26 +74,35 @@ def _find_tools(repo_ctx, reqs):
         is_dpc_found = dpcpp_found,
     )
 
-def _prepare_builtin_include_directory_paths(repo_ctx, tools, cc_probe, dpcc_probe):
+def _get_env_opts(repo_ctx, name):
+    """The `:`-separated flags in environment variable `name`, as rules_cc reads them."""
+    return [opt for opt in split_escaped(repo_ctx.os.environ.get(name, ""), ":") if opt]
+
+def _escape_for_starlark_list(opts):
+    """`opts` with quotes and backslashes escaped, since get_starlark_list inserts them verbatim."""
+    return [repr(opt)[1:-1] for opt in opts]
+
+def _prepare_builtin_include_directory_paths(repo_ctx, tools, cc_probe, dpcc_probe, cxx_opts):
     dpcc_include_directories = (
         get_cxx_inc_directories(
             repo_ctx,
             tools.dpcc,
             "-xc++",
-            dpcc_probe.gcc_toolchain,
+            dpcc_probe.gcc_toolchain + cxx_opts,
         ) +
         get_cxx_inc_directories(
             repo_ctx,
             tools.dpcc,
             "-xc++",
-            dpcc_probe.no_canonical + dpcc_probe.gcc_toolchain + _add_sycl_linkage(repo_ctx, tools.dpcc),
+            dpcc_probe.no_canonical + dpcc_probe.gcc_toolchain + _add_sycl_linkage(repo_ctx, tools.dpcc) + cxx_opts,
         ) +
         # icpx includes the integration header it generates under /tmp, which Bazel
         # then requires to be a builtin include directory.
         ["/tmp"]
     ) if tools.is_dpc_found else []
 
-    # Probe with the flags the compile actions pass: --gcc-toolchain can select another libstdc++.
+    # Probe with the flags the compile actions pass: --gcc-toolchain can select another libstdc++,
+    # and BAZEL_CXXOPTS can name another C++ library (-nostdinc++ -isystem <prefix>/include/c++/v1).
     cc_flags = cc_probe.gcc_toolchain
     cc_no_canonical_flags = cc_flags + cc_probe.no_canonical
 
@@ -100,12 +110,12 @@ def _prepare_builtin_include_directory_paths(repo_ctx, tools, cc_probe, dpcc_pro
     libcxx_flags = add_compiler_option_if_supported(repo_ctx, tools.cc, "-stdlib=libc++")
     builtin_include_directories = utils.unique(
         get_cxx_inc_directories(repo_ctx, tools.cc, "-xc", cc_flags) +
-        get_cxx_inc_directories(repo_ctx, tools.cc, "-xc++", cc_flags) +
+        get_cxx_inc_directories(repo_ctx, tools.cc, "-xc++", cc_flags + cxx_opts) +
         get_cxx_inc_directories(repo_ctx, tools.cc, "-xc", cc_no_canonical_flags) +
-        get_cxx_inc_directories(repo_ctx, tools.cc, "-xc++", cc_no_canonical_flags) +
+        get_cxx_inc_directories(repo_ctx, tools.cc, "-xc++", cc_no_canonical_flags + cxx_opts) +
         (
-            get_cxx_inc_directories(repo_ctx, tools.cc, "-xc++", cc_flags + libcxx_flags) +
-            get_cxx_inc_directories(repo_ctx, tools.cc, "-xc++", cc_no_canonical_flags + libcxx_flags) if libcxx_flags else []
+            get_cxx_inc_directories(repo_ctx, tools.cc, "-xc++", cc_flags + libcxx_flags + cxx_opts) +
+            get_cxx_inc_directories(repo_ctx, tools.cc, "-xc++", cc_no_canonical_flags + libcxx_flags + cxx_opts) if libcxx_flags else []
         ) +
         dpcc_include_directories,
     )
@@ -120,6 +130,14 @@ def _get_bin_search_flag(repo_ctx, cc_path):
         bin_search_flag = []
     return bin_search_flag
 
+def _get_selected_gcc_installation(repo_ctx, cc):
+    """The GCC installation `cc` picks without --gcc-toolchain, or None."""
+    marker = "Selected GCC installation: "
+    for line in repo_ctx.execute([cc, "-v", "-E", "-x", "c++", "/dev/null"]).stderr.splitlines():
+        if line.startswith(marker):
+            return str(repo_ctx.path(line[len(marker):].strip()).realpath)
+    return None
+
 def _get_gcc_toolchain_path(repo_ctx, cc):
     # A gcc in PATH for another target (the host gcc next to a conda-forge clang) would pair
     # the compiler with a libstdc++ that does not match its sysroot, so prefer <triple>-gcc next to cc.
@@ -129,12 +147,19 @@ def _get_gcc_toolchain_path(repo_ctx, cc):
         sibling_gcc = repo_ctx.path(cc).dirname.get_child(triple + "-gcc")
         if triple and sibling_gcc.exists:
             gcc = sibling_gcc
+        elif gcc:
+            # Keep the compiler's own GCC when it is built for exactly its triple and lies outside
+            # the PATH gcc's prefix, as conda-forge clang's does; otherwise use the PATH gcc.
+            selected = _get_selected_gcc_installation(repo_ctx, cc)
+            if (selected and selected.split("/")[-2] == triple and
+                not selected.startswith(str(gcc.dirname.dirname.realpath) + "/")):
+                return None
     return str(gcc.dirname.dirname.realpath) if gcc else None
 
-def _add_gcc_toolchain_if_needed(repo_ctx, cc):
-    # Pin icx to the same gcc as icpx (the one on PATH), as Make does. Without it, icx's cc
-    # actions fall back to icx's default gcc lookup, which can be a different install.
-    gcc_toolchain = _get_gcc_toolchain_path(repo_ctx, cc) if ("clang" in cc) or ("icx" in cc) or ("icpx" in cc) else None
+def _add_gcc_toolchain_if_needed(repo_ctx, cc, compiler_id):
+    # By the detected id, not the name (CC=cc can be clang). icx is pinned to the same gcc as
+    # icpx, as in Make; otherwise its default gcc lookup can find a different install.
+    gcc_toolchain = _get_gcc_toolchain_path(repo_ctx, cc) if compiler_id in ["clang", "icx", "icpx"] else None
     if gcc_toolchain:
         return ["--gcc-toolchain=" + gcc_toolchain]
     else:
@@ -185,10 +210,10 @@ def _secure_link_flags(repo_ctx, driver):
         add_compiler_option_if_supported(repo_ctx, driver, "-pass-exit-codes")
     )
 
-def _probe_driver(repo_ctx, driver):
+def _probe_driver(repo_ctx, driver, compiler_id):
     """Flags probed once per compiler driver and shared by its compile, link and include setup."""
     return struct(
-        gcc_toolchain = _add_gcc_toolchain_if_needed(repo_ctx, driver),
+        gcc_toolchain = _add_gcc_toolchain_if_needed(repo_ctx, driver, compiler_id),
         no_canonical = get_no_canonical_prefixes_opt(repo_ctx, driver),
         secure_link = _secure_link_flags(repo_ctx, driver),
     )
@@ -199,8 +224,10 @@ def configure_cc_toolchain_lnx(repo_ctx, reqs):
 
     repo_ctx.file(TEST_CPP_FILE, "int main() { return 0; }")
 
-    cxx_opts = []
-    link_opts = []
+    # As in rules_cc's auto-configured toolchain, BAZEL_CXXOPTS adds flags to every C++ compile
+    # and BAZEL_LINKOPTS to every link, for a compiler or C++ library outside the default paths.
+    cxx_opts = _get_env_opts(repo_ctx, "BAZEL_CXXOPTS")
+    link_opts = _get_env_opts(repo_ctx, "BAZEL_LINKOPTS")
 
     # -lpthread -ldl stay outside --as-needed, as in Make (lnx32e.mk, deps.mkl.mk).
     # They add NEEDED entries on glibc < 2.34 and resolve to empty stubs after it.
@@ -214,9 +241,9 @@ def configure_cc_toolchain_lnx(repo_ctx, reqs):
     ]
 
     tools = _find_tools(repo_ctx, reqs)
-    cc_probe = _probe_driver(repo_ctx, tools.cc)
-    dpcc_probe = _probe_driver(repo_ctx, tools.dpcc) if tools.is_dpc_found else None
-    builtin_include_directories = _prepare_builtin_include_directory_paths(repo_ctx, tools, cc_probe, dpcc_probe)
+    cc_probe = _probe_driver(repo_ctx, tools.cc, reqs.compiler_id)
+    dpcc_probe = _probe_driver(repo_ctx, tools.dpcc, reqs.dpc_compiler_id) if tools.is_dpc_found else None
+    builtin_include_directories = _prepare_builtin_include_directory_paths(repo_ctx, tools, cc_probe, dpcc_probe, cxx_opts)
 
     # No -B for a GNU cross compiler: /usr/bin holds the host `ld`, which would override its own.
     cross_compiling = get_cross_tool_prefix(repo_ctx) != ""
@@ -315,7 +342,7 @@ def configure_cc_toolchain_lnx(repo_ctx, reqs):
                     category = "pedantic",
                 ),
             ) if tools.is_dpc_found else "",
-            "%{cxx_flags}": get_starlark_list(cxx_opts),
+            "%{cxx_flags}": get_starlark_list(_escape_for_starlark_list(cxx_opts)),
             "%{link_flags_cc}": get_starlark_list(
                 cc_probe.gcc_toolchain +
                 cc_probe.secure_link +
@@ -324,7 +351,7 @@ def configure_cc_toolchain_lnx(repo_ctx, reqs):
                     # libimf.so; Make: link.dynamic.lnx.icx.
                     ["-no-intel-lib", "-static-intel"] if reqs.compiler_id in ["icx", "icpx"] else []
                 ) +
-                bin_search_flag_cc + link_opts,
+                bin_search_flag_cc + _escape_for_starlark_list(link_opts),
             ),
             "%{link_flags_dpcc}": get_starlark_list(
                 dpcc_probe.gcc_toolchain +
@@ -342,7 +369,7 @@ def configure_cc_toolchain_lnx(repo_ctx, reqs):
                 # objects included; the new one skips those.
                 _add_new_offload_driver_link(repo_ctx, tools.dpcc) +
                 dpcc_probe.secure_link +
-                bin_search_flag_dpcc + link_opts,
+                bin_search_flag_dpcc + _escape_for_starlark_list(link_opts),
             ) if tools.is_dpc_found else "",
             "%{dynamic_link_libs}": get_starlark_list(dynamic_link_libs),
             "%{opt_compile_flags}": get_starlark_list(
