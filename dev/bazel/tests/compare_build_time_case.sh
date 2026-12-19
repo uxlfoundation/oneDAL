@@ -35,7 +35,7 @@ if [ "${rc}" -ne 0 ]; then
     status=1
 fi
 
-while read -r kind text; do
+while read -r kind text || [ -n "${kind}" ]; do
     case "${kind}" in
         "") ;;
         grep)
