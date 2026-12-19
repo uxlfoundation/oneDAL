@@ -436,6 +436,7 @@ jobs:
     displayName: 'Publish Linux release execution log'
 
   - script: |
+      set -eu
       echo "Move Bazel release output to standalone directory"
       rm -rf standalone_release
       mkdir -p standalone_release
