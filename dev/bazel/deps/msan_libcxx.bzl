@@ -33,19 +33,20 @@ _SANITIZER_FLAGS = [
 
 # Built and run once after the install. It fails the fetch if the instrumented
 # library cannot run a basic program, or if MSan reports anything.
-_SANITY_SOURCE = """\
-#include <iostream>
-#include <memory>
-#include <string>
-#include <vector>
-
-int main() {
-    std::vector<std::string> v{"a", "bb", "ccc"};
-    auto p = std::make_unique<int>(42);
-    std::cout << v.size() << " " << *p << "\\n";
-    return 0;
-}
-"""
+_SANITY_SOURCE = "\n".join([
+    "#include <iostream>",
+    "#include <memory>",
+    "#include <string>",
+    "#include <vector>",
+    "",
+    "int main() {",
+    '    std::vector<std::string> v{"a", "bb", "ccc"};',
+    "    auto p = std::make_unique<int>(42);",
+    '    std::cout << v.size() << " " << *p << "\\n";',
+    "    return 0;",
+    "}",
+    "",
+])
 
 _BUILD_FILE = """\
 package(default_visibility = ["//visibility:public"])
