@@ -652,6 +652,10 @@ def _dal_module(
                 "ONEDAL_REF",
             ],
             "//conditions:default": [],
+        }) + select({
+            # The DAAL RNG headers pick their shim from this, so it must match daal.bzl.
+            "@config//:rng_backend_openrng_ref": ["OPENRNG_BACKEND"],
+            "//conditions:default": [],
         }),
         deps = _expand_select(deps),
         # DPC++ library objects are LP64, as Make's are.
