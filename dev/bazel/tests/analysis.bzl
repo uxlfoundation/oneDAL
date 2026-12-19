@@ -17,6 +17,8 @@
 """Analysis-time checks of the configured build graph; `bazel test //dev/bazel/tests:all`."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@onedal//dev/bazel:nuget.bzl", "NupkgInfo")
+load("@onedal//dev/bazel:scripts.bzl", "nuspec_platform")
 load("@onedal//dev/bazel/config:config.bzl", "TARGET_ATTRS", "VERSION_ATTRS", "get_version_info", "target")
 
 _RELEASE_DPC = str(Label("@config//:release_dpc"))
@@ -272,6 +274,49 @@ def _release_layout_test_impl(ctx):
 release_layout_test = analysistest.make(
     _release_layout_test_impl,
     attrs = TARGET_ATTRS | VERSION_ATTRS,
+    config_settings = {_RELEASE_DPC: False, _CPU: "avx2"},
+)
+
+# --- NuGet packages ---
+
+def _nupkg_members_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    t = target(ctx)
+    vi = get_version_info(ctx)
+    distr = ctx.attr.distr_type
+    platform, _ = nuspec_platform(t)
+    members = analysistest.target_under_test(env)[NupkgInfo].members
+    pkg = "build/native/daal/"
+    lib = pkg + "lib/{}/".format(t.arch_dir)
+
+    expected = [
+        "LICENSE",
+        "inteldal.{}.{}.nuspec".format(distr, platform),
+        pkg + "include/services/library_version_info.h",
+        pkg + "lib/cmake/oneDAL/oneDALConfig.cmake",
+    ]
+    if distr in ["redist", "devel"]:
+        expected.append(lib + "libonedal_core.so.{}.{}".format(vi.binary_major, vi.binary_minor))
+    else:
+        asserts.false(env, [m for m in members if m.endswith(".so.{}.{}".format(vi.binary_major, vi.binary_minor))], "{} ships no shared library".format(distr))
+    if distr in ["static", "devel"]:
+        expected.append(lib + "libonedal_core.a")
+    else:
+        asserts.false(env, [m for m in members if m.endswith(".a")], "{} ships no static library".format(distr))
+    for path in expected:
+        asserts.true(env, path in members, "{} is packed".format(path))
+
+    # Unversioned names are symlinks of the release tree; prepare_dal_nuget.sh does not copy them.
+    asserts.false(env, lib + "libonedal_core.so" in members, "the unversioned symlink is packed")
+    layout = ["LICENSE", "inteldal.{}.{}.nuspec".format(distr, platform)]
+    asserts.false(env, [m for m in members if m not in layout and not m.startswith(pkg)], "a member is outside the package layout")
+    return analysistest.end(env)
+
+nupkg_members_test = analysistest.make(
+    _nupkg_members_test_impl,
+    attrs = {
+        "distr_type": attr.string(mandatory = True),
+    } | TARGET_ATTRS | VERSION_ATTRS,
     config_settings = {_RELEASE_DPC: False, _CPU: "avx2"},
 )
 

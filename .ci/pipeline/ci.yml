@@ -421,7 +421,7 @@ jobs:
     displayName: 'Publish Linux folded release execution log'
 
   - script: |
-      bazel build :release --release_dpc=false --execution_log_compact_file="$(Build.ArtifactStagingDirectory)/release-exec-log.zst"
+      bazel build :release :nupkg --release_dpc=false --execution_log_compact_file="$(Build.ArtifactStagingDirectory)/release-exec-log.zst"
     displayName: 'release'
 
   # Diagnostic only, as on WindowsBazel: per-action execution log of the release build.
@@ -436,12 +436,17 @@ jobs:
     displayName: 'Publish Linux release execution log'
 
   - script: |
+      set -eu
       echo "Move Bazel release output to standalone directory"
       rm -rf standalone_release
       mkdir -p standalone_release
 
       # Move instead of copy to save disk
       mv bazel-bin/release/* standalone_release/
+
+      # NuGet packages, compared with the Make ones by LinuxReleaseCompare.
+      mkdir -p standalone_release/nupkg
+      cp bazel-bin/inteldal.*.nupkg standalone_release/nupkg/
 
       # Expose DALROOT for subsequent tasks
       echo "##vso[task.setvariable variable=DALROOT]$(pwd)/standalone_release/daal/latest"
@@ -764,6 +769,14 @@ jobs:
         --bazel "$(Pipeline.Workspace)/bazel/daal/latest"
     displayName: 'Compare Make and Bazel release trees'
 
+  - script: |
+      set -eu
+      python3 dev/release_tests/compare_nupkg_test.py
+      deploy/nuget/prepare_dal_nuget.sh --release-dir "$(Pipeline.Workspace)/make" --build-nupkg yes
+      python3 dev/release_tests/compare_nupkg.py --platform linux \
+        --make __nuget --bazel "$(Pipeline.Workspace)/bazel/nupkg"
+    displayName: 'Compare Make and Bazel NuGet packages'
+
 - job: 'WindowsBazel'
   ${{ if eq(variables['Build.Reason'], 'PullRequest') }}:
     dependsOn: [FormatterChecks, LinuxBazel]
@@ -842,7 +855,7 @@ jobs:
   - script: |
       call $(ONEAPI_DIR)\setvars.bat --force
       "$(BAZELISK_EXE)" --output_user_root="$(BAZEL_OUTPUT_USER_ROOT)" shutdown
-      "$(BAZELISK_EXE)" --output_user_root="$(BAZEL_OUTPUT_USER_ROOT)" build //:release --verbose_failures --jobs=$(BAZEL_JOBS) --execution_log_compact_file="$(Build.ArtifactStagingDirectory)\release-exec-log.zst"
+      "$(BAZELISK_EXE)" --output_user_root="$(BAZEL_OUTPUT_USER_ROOT)" build //:release //:nupkg --verbose_failures --jobs=$(BAZEL_JOBS) --execution_log_compact_file="$(Build.ArtifactStagingDirectory)\release-exec-log.zst"
     displayName: 'release'
   # Diagnostic only: publish the per-action execution log of the release build so
   # cache misses can be explained from the action keys (inputs, args, env).
@@ -855,6 +868,13 @@ jobs:
       artifact: 'windows-bazel-exec-log'
       publishLocation: 'pipeline'
     displayName: 'Publish Windows release execution log'
+  # Packaging parity with Make is not compared here (no Make release on this job); this checks that
+  # the three packages are built for the host platform. Their contents are not compared here.
+  - script: |
+      dir /b bazel-bin\inteldal.redist.win-x64.*.nupkg || exit /b 1
+      dir /b bazel-bin\inteldal.devel.win-x64.*.nupkg || exit /b 1
+      dir /b bazel-bin\inteldal.static.win-x64.*.nupkg || exit /b 1
+    displayName: 'Check NuGet packages'
   - script: |
       call $(ONEAPI_DIR)\setvars.bat --force
       "$(BAZELISK_EXE)" --output_user_root="$(BAZEL_OUTPUT_USER_ROOT)" test //dev/bazel/tests:windows_implib_tests --verbose_failures

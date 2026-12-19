@@ -113,19 +113,21 @@ _NUSPEC_CONTENT = {
     "static": "static libraries and headers",
 }
 
-def _generate_nuspec_impl(ctx):
-    """Expand deploy/nuget/inteldal.nuspec.tpl as prepare_dal_nuget.sh does."""
-    vi = get_version_info(ctx)
-    t = target(ctx)
+def nuspec_platform(t):
+    """Returns the (platform, tbb_platform) ids of the nuspec, as prepare_dal_nuget.sh picks them."""
 
     # Same ids as prepare_dal_nuget.sh: x64 keeps linux, win-x64, osx-x64 (Make has no macOS ARM64).
     # ARM64 and RISC-V get their own ids, so they never publish under an x64 name.
     if t.is_windows:
-        platform, tbb_platform = "win-arm64" if t.arch == "arm" else "win-x64", "win"
-    elif t.os == "mac":
-        platform, tbb_platform = "osx-x64", "osx"
-    else:
-        platform, tbb_platform = {"arm": "linux-arm64", "riscv64": "linux-riscv64"}.get(t.arch, "linux"), "linux"
+        return ("win-arm64" if t.arch == "arm" else "win-x64"), "win"
+    if t.os == "mac":
+        return "osx-x64", "osx"
+    return {"arm": "linux-arm64", "riscv64": "linux-riscv64"}.get(t.arch, "linux"), "linux"
+
+def _generate_nuspec_impl(ctx):
+    """Expand deploy/nuget/inteldal.nuspec.tpl as prepare_dal_nuget.sh does."""
+    vi = get_version_info(ctx)
+    platform, tbb_platform = nuspec_platform(target(ctx))
     out = ctx.actions.declare_file("inteldal.{}.nuspec".format(ctx.attr.distr_type))
     ctx.actions.expand_template(
         template = ctx.file.template,
