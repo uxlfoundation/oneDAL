@@ -16,7 +16,7 @@
 #===============================================================================
 
 # Warn-only Bazel/Make build-time ratio for the nightly Linux release.
-# Usage: compare_build_time.sh MAKE_JOBS_JSON BAZEL_JOBS_JSON; always exits 0.
+# Usage: compare_build_time.sh MAKE_JOBS_JSON BAZEL_JOBS_JSON; exit 0 on any data, 2 on misuse.
 
 set -u
 
@@ -50,7 +50,7 @@ measure($make[0]; "oneDAL Linux nightly build"; ["Make daal", "Make onedal"]) as
    then "::warning::ONEDAL_MAX_BUILD_TIME_RATIO is not a positive number: \($max); using 1.5" else empty end),
   (if $m.reason then "::warning::build-time check skipped: \($m.reason)"
    elif $b.reason then "::warning::build-time check skipped: \($b.reason)"
-   elif $m.seconds <= 0 then "::warning::build-time check skipped: Make build duration is zero"
+   elif $m.seconds <= 0 or $b.seconds <= 0 then "::warning::build-time check skipped: a build duration is zero or negative"
    else
      ($b.seconds / $m.seconds) as $ratio
      | "Build time (logged, not gated): make \($m.seconds) s, bazel \($b.seconds) s",
@@ -63,6 +63,6 @@ measure($make[0]; "oneDAL Linux nightly build"; ["Make daal", "Make onedal"]) as
 
 if ! jq -rn --arg max "${ONEDAL_MAX_BUILD_TIME_RATIO:-1.5}" \
     --slurpfile make "$1" --slurpfile bazel "$2" "${filter}"; then
-    echo "::warning::build-time check skipped: could not read the jobs JSON"
+    echo "::warning::build-time check skipped: could not read the jobs JSON or its timestamps"
 fi
 exit 0

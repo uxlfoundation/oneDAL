@@ -296,9 +296,9 @@ compare_build_time_test(
     name = "build_time_env_ratio_test",
     make = MAKE_STEPS,
     bazel = [("Bazel release", 0, 2000)],
-    env = {"ONEDAL_MAX_BUILD_TIME_RATIO": "2.0"},
+    env = {"ONEDAL_MAX_BUILD_TIME_RATIO": "2.5"},
     absent = ["::warning::"],
-    grep = ["Bazel/Make build-time ratio: 1.567 (warn above 2.0)"],
+    grep = ["Bazel/Make build-time ratio: 1.567 (warn above 2.5)"],
 )
 
 [compare_build_time_test(
@@ -349,7 +349,7 @@ compare_build_time_test(
     ],
     bazel = [("Bazel release", 0, 1303)],
     absent = ["ratio:"],
-    grep = ["::warning::build-time check skipped: Make build duration is zero"],
+    grep = ["::warning::build-time check skipped: a build duration is zero or negative"],
 )
 
 # An empty document is what the workflow leaves when `gh api` fails.
