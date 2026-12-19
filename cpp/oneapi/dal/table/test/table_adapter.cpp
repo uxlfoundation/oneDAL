@@ -98,7 +98,11 @@ TEST("DAAL adapters clip blocks to the remaining rows", "[interop-bounds]") {
         std::size_t count;
         std::size_t expected;
     };
-    const request requests[]{ { 0, 1, 1 }, { 1, 2, 1 }, { 1, 0, 0 }, { 3, 1, 0 } };
+    const request requests[]{ { 0, 1, 1 },
+                              { 1, 2, 1 },
+                              { 1, 0, 0 },
+                              { row_count, 1, 0 },
+                              { 3, 1, 0 } };
 
     for (const table* source : sources) {
         const auto legacy = interop::convert_to_daal_table<float>(*source);
@@ -107,6 +111,7 @@ TEST("DAAL adapters clip blocks to the remaining rows", "[interop-bounds]") {
         for (const auto [start, count, size] : requests) {
             CAPTURE(start, count);
             REQUIRE(legacy->getBlockOfRows(start, count, dm::readOnly, block));
+            REQUIRE(block.getNumberOfColumns() == column_count);
             REQUIRE(block.getNumberOfRows() == size);
             for (std::size_t i = 0; i < size * column_count; ++i) {
                 CHECK(block.getBlockPtr()[i] == expected[start * column_count + i]);
@@ -114,6 +119,7 @@ TEST("DAAL adapters clip blocks to the remaining rows", "[interop-bounds]") {
             REQUIRE(legacy->releaseBlockOfRows(block));
 
             REQUIRE(legacy->getBlockOfColumnValues(0, start, count, dm::readOnly, block));
+            REQUIRE(block.getNumberOfColumns() == 1);
             REQUIRE(block.getNumberOfRows() == size);
             for (std::size_t i = 0; i < size; ++i) {
                 CHECK(block.getBlockPtr()[i] == expected[(start + i) * column_count]);
