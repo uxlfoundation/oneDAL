@@ -171,7 +171,7 @@ public:
         _nrows  = nRows;
 
         const size_t elementsCount = nColumns * nRows;
-        DAAL_ASSERT((elementsCount / nRows) == nColumns);
+        DAAL_ASSERT(nRows == 0 || (elementsCount / nRows) == nColumns);
 
         const size_t bytesCount = elementsCount * sizeof(DataType);
         DAAL_ASSERT((bytesCount / sizeof(DataType)) == elementsCount);
