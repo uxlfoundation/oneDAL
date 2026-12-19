@@ -227,7 +227,11 @@ struct BF16GemmDispatcher<float, cpu>
 
             // Row-major call computing C^T = A * B^T.
             // A is stored as n x k with ld=k, B as m x k with ld=k, C as n x m with ld=m.
+
+            // Keep MKL from scheduling nested work while the caller holds thread-local distance buffers.
+            const int previous = mkl_set_num_threads_local(1);
             cblas_gemm_bf16bf16f32(CblasRowMajor, CblasNoTrans, CblasTrans, n, m, k, 1.0f, a16.get(), k, b16Buffer, k, 0.0f, out, m);
+            mkl_set_num_threads_local(previous);
             return;
         }
 
