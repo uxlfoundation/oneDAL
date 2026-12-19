@@ -1,6 +1,7 @@
 load(
     "@onedal//dev/bazel:nuget.bzl",
     "nupkg",
+    "nupkg_target_compatible_with",
 )
 load(
     "@onedal//dev/bazel:release.bzl",
@@ -98,6 +99,7 @@ nupkg(
     release = ":release",
     nuspec = ":release_nuspec_redist",
     license = "LICENSE",
+    target_compatible_with = nupkg_target_compatible_with(),
 )
 
 nupkg(
@@ -106,6 +108,7 @@ nupkg(
     release = ":release",
     nuspec = ":release_nuspec_devel",
     license = "LICENSE",
+    target_compatible_with = nupkg_target_compatible_with(),
 )
 
 nupkg(
@@ -114,6 +117,7 @@ nupkg(
     release = ":release",
     nuspec = ":release_nuspec_static",
     license = "LICENSE",
+    target_compatible_with = nupkg_target_compatible_with(),
 )
 
 filegroup(
@@ -123,6 +127,7 @@ filegroup(
         ":nupkg_redist",
         ":nupkg_static",
     ],
+    target_compatible_with = nupkg_target_compatible_with(),
 )
 
 filegroup(

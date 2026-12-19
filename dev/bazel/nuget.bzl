@@ -32,6 +32,13 @@ NupkgInfo = provider(
     fields = ["members"],
 )
 
+def nupkg_target_compatible_with():
+    """Skip the nupkg targets on macOS, where no package is built yet."""
+    return select({
+        "@platforms//os:osx": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    })
+
 def _is_package_file(rel, distr_type, t, vi):
     """Whether the release file `rel` (relative to daal/latest) goes into the package."""
     if rel.startswith("include/") or rel.startswith("lib/cmake/oneDAL/"):
