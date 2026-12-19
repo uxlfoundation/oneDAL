@@ -236,18 +236,19 @@ jobs:
               --make-symlinks-dereferenced \
               "${flags[@]}"
           fi
-      # Warn-only build-time ratio. The durations come from the jobs API, so the
-      # builds are unchanged; a failed API call only skips the check.
+      # Warn-only build-time ratio from the jobs API step timestamps; no build step changes.
+      # A failed API call leaves an empty file, which the script reports as skipped.
       - name: Compare build times (warn only)
         env:
           GH_TOKEN: ${{ github.token }}
           MAKE_RUN_ID: ${{ github.event.workflow_run.id || inputs.source_run_id }}
+          ONEDAL_MAX_BUILD_TIME_RATIO: "1.5"
         run: |
           make_jobs="$RUNNER_TEMP/make_jobs.json"
           bazel_jobs="$RUNNER_TEMP/bazel_jobs.json"
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MAKE_RUN_ID}/jobs?per_page=100" > "$make_jobs" || true
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" > "$bazel_jobs" || true
-          python3 dev/release_tests/compare_build_time.py --make-jobs "$make_jobs" --bazel-jobs "$bazel_jobs"
+          dev/release_tests/compare_build_time.sh "$make_jobs" "$bazel_jobs"
       # Full clang release, host-only (--release_dpc=false), as the per-PR check
       # only analyses it. Runs last: a clang build moves bazel-bin to its own config.
       - name: Install Clang

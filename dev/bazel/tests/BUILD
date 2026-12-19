@@ -23,6 +23,7 @@ load(
     "windows_implib_test",
     "windows_parameters_rejected_test",
 )
+load("@onedal//dev/bazel/tests:compare_build_time.bzl", "compare_build_time_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -264,4 +265,115 @@ test_suite(
         ":coverage_core_test",
         ":coverage_threading_test",
     ],
+)
+
+# Nightly build-time ratio (warn-only): Make daal 504 s + onedal 772 s = 1276 s.
+# The Bazel release steps below set the ratio; the jobs fixtures are the API documents.
+MAKE_STEPS = [
+    ("Make daal", 0, 504),
+    ("Make onedal", 504, 1276),
+]
+
+compare_build_time_test(
+    name = "build_time_within_ratio_test",
+    make = MAKE_STEPS,
+    bazel = [("Bazel release", 0, 1303)],
+    absent = ["::warning::"],
+    grep = ["Bazel/Make build-time ratio: 1.021 (warn above 1.5)"],
+)
+
+compare_build_time_test(
+    name = "build_time_slower_test",
+    make = MAKE_STEPS,
+    bazel = [("Bazel release", 0, 2000)],
+    grep = [
+        "make 1276 s, bazel 2000 s",
+        "::warning::Bazel release build took 1.57x the Make build",
+    ],
+)
+
+compare_build_time_test(
+    name = "build_time_env_ratio_test",
+    make = MAKE_STEPS,
+    bazel = [("Bazel release", 0, 2000)],
+    env = {"ONEDAL_MAX_BUILD_TIME_RATIO": "2.0"},
+    absent = ["::warning::"],
+    grep = ["Bazel/Make build-time ratio: 1.567 (warn above 2.0)"],
+)
+
+[compare_build_time_test(
+    name = "build_time_env_{}_test".format(name),
+    make = MAKE_STEPS,
+    bazel = [("Bazel release", 0, 1303)],
+    env = {"ONEDAL_MAX_BUILD_TIME_RATIO": value},
+    grep = ["::warning::ONEDAL_MAX_BUILD_TIME_RATIO is not a positive number: {}; using 1.5".format(value)],
+    absent = ["Bazel release build took"],
+) for name, value in [
+    ("text", "fast"),
+    ("zero", "0"),
+    ("infinite", "inf"),
+]]
+
+compare_build_time_test(
+    name = "build_time_missing_step_test",
+    make = [("Make daal", 0, 504)],
+    bazel = [("Bazel release", 0, 1303)],
+    absent = ["ratio:"],
+    grep = ["::warning::build-time check skipped: a step of oneDAL Linux nightly build is missing or unfinished"],
+)
+
+compare_build_time_test(
+    name = "build_time_unfinished_step_test",
+    make = [
+        ("Make daal", 0, 504),
+        ("Make onedal", 504, None),
+    ],
+    bazel = [("Bazel release", 0, 1303)],
+    absent = ["ratio:"],
+    grep = ["::warning::build-time check skipped: a step of oneDAL Linux nightly build is missing or unfinished"],
+)
+
+compare_build_time_test(
+    name = "build_time_bazel_missing_step_test",
+    make = MAKE_STEPS,
+    bazel = [],
+    absent = ["ratio:"],
+    grep = ["::warning::build-time check skipped: a step of oneDAL Linux Bazel test is missing or unfinished"],
+)
+
+compare_build_time_test(
+    name = "build_time_zero_make_test",
+    make = [
+        ("Make daal", 0, 0),
+        ("Make onedal", 0, 0),
+    ],
+    bazel = [("Bazel release", 0, 1303)],
+    absent = ["ratio:"],
+    grep = ["::warning::build-time check skipped: Make build duration is zero"],
+)
+
+# An empty document is what the workflow leaves when `gh api` fails.
+compare_build_time_test(
+    name = "build_time_empty_document_test",
+    make_raw = "",
+    bazel = [("Bazel release", 0, 1303)],
+    absent = ["ratio:"],
+    grep = ["::warning::build-time check skipped: job oneDAL Linux nightly build not in run"],
+)
+
+compare_build_time_test(
+    name = "build_time_missing_job_test",
+    make_job = "oneDAL Linux nightly build (renamed)",
+    make = MAKE_STEPS,
+    bazel = [("Bazel release", 0, 1303)],
+    absent = ["ratio:"],
+    grep = ["::warning::build-time check skipped: job oneDAL Linux nightly build not in run"],
+)
+
+compare_build_time_test(
+    name = "build_time_unreadable_test",
+    make_raw = "{not json",
+    bazel = [("Bazel release", 0, 1303)],
+    absent = ["ratio:"],
+    grep = ["::warning::build-time check skipped: could not read the jobs JSON"],
 )
