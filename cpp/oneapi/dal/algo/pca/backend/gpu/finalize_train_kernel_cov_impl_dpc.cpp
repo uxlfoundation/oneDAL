@@ -112,24 +112,18 @@ result_t finalize_train_kernel_cov_impl<Float>::operator()(const descriptor_t& d
         data_to_compute = corr;
     }
 
-    auto [eigvals, syevd_event] =
-        syevd_computation(q, data_to_compute, { cov_event, corr_event, vars_event });
+    auto eigvals = syevd_computation(q, data_to_compute, { cov_event, corr_event, vars_event });
 
     // Compute noise variance on the host (CPU) since it's a simple operation and
     // doesn't benefit much from parallelization on the device (GPU/accelerator).
     // This avoids unnecessary overhead from device-side execution.
     if (desc.get_result_options().test(result_options::noise_variance)) {
-        auto noise_variance =
-            compute_noise_variance(q, eigvals, column_count, component_count, { syevd_event });
+        auto noise_variance = compute_noise_variance(q, eigvals, column_count, component_count, {});
         result.set_noise_variance(noise_variance);
     }
 
     auto [reordered_eigvals, reordered_eigenvectors] =
-        reorder_eigenpairs_descending(q,
-                                      eigvals,
-                                      data_to_compute,
-                                      component_count,
-                                      { syevd_event });
+        reorder_eigenpairs_descending(q, eigvals, data_to_compute, component_count, {});
 
     if (desc.get_result_options().test(result_options::eigenvalues)) {
         result.set_eigenvalues(
@@ -137,15 +131,14 @@ result_t finalize_train_kernel_cov_impl<Float>::operator()(const descriptor_t& d
     }
 
     if (desc.get_result_options().test(result_options::singular_values)) {
-        auto singular_values =
-            compute_singular_values(q, reordered_eigvals, rows_count_global, { syevd_event });
+        auto singular_values = compute_singular_values(q, reordered_eigvals, rows_count_global, {});
         result.set_singular_values(
             homogen_table::wrap(singular_values.flatten(q), 1, component_count));
     }
 
     if (desc.get_result_options().test(result_options::explained_variances_ratio)) {
         auto explained_variances_ratio =
-            compute_explained_variances(q, reordered_eigvals, vars, { syevd_event, vars_event });
+            compute_explained_variances(q, reordered_eigvals, vars, { vars_event });
         result.set_explained_variances_ratio(
             homogen_table::wrap(explained_variances_ratio.flatten(q), 1, component_count));
     }

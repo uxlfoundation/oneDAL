@@ -60,13 +60,12 @@ public:
         auto eigenvalues_nd =
             ndarray<Float, 1>::empty(this->get_queue(), { dim }, sycl::usm::alloc::device);
         if (is_ascending) {
-            auto syevd_event = syevd<mkl::job::vec, mkl::uplo::upper>(this->get_queue(),
-                                                                      dim,
-                                                                      data_or_eigenvectors_nd,
-                                                                      dim,
-                                                                      eigenvalues_nd,
-                                                                      {});
-            syevd_event.wait_and_throw();
+            syevd<mkl::job::vec, mkl::uplo::upper>(this->get_queue(),
+                                                   dim,
+                                                   data_or_eigenvectors_nd,
+                                                   dim,
+                                                   eigenvalues_nd,
+                                                   {});
             const auto eigenvectors =
                 la::matrix<Float>::wrap_nd(data_or_eigenvectors_nd.to_host(this->get_queue()));
             const auto eigenvalues =
@@ -74,13 +73,12 @@ public:
             return std::make_tuple(eigenvectors, eigenvalues);
         }
         else {
-            auto syevd_event = syevd<mkl::job::vec, mkl::uplo::upper>(this->get_queue(),
-                                                                      dim,
-                                                                      data_or_eigenvectors_nd,
-                                                                      dim,
-                                                                      eigenvalues_nd,
-                                                                      {});
-            syevd_event.wait_and_throw();
+            syevd<mkl::job::vec, mkl::uplo::upper>(this->get_queue(),
+                                                   dim,
+                                                   data_or_eigenvectors_nd,
+                                                   dim,
+                                                   eigenvalues_nd,
+                                                   {});
 
             auto data_ptr = eigenvalues_nd.get_data();
             auto flipped_eigenvalues =
@@ -89,7 +87,6 @@ public:
             auto queue = this->get_queue();
             auto flip_event = queue.submit([&](sycl::handler& h) {
                 const auto range = make_range_1d(dim);
-                h.depends_on({ syevd_event });
                 h.parallel_for(range, [=](sycl::id<1> id) {
                     const std::int64_t col = id[0];
                     flipped_eigenvalues_ptr[col] = data_ptr[(dim - 1) - col];

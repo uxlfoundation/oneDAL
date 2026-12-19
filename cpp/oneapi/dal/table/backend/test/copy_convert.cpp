@@ -109,15 +109,13 @@ public:
         auto result = dal::array<dal::byte_t>::empty(queue, res_size);
         dal::array<data_type> types = this->get_types_array();
 
-        auto event = copy_convert(dev_policy,
-                                  types,
-                                  this->dev,
-                                  { row_count, this->col_count },
-                                  result_type,
-                                  result,
-                                  { this->col_count, 1l });
-
-        sycl::event::wait_and_throw({ event });
+        copy_convert(dev_policy,
+                     types,
+                     this->dev,
+                     { row_count, this->col_count },
+                     result_type,
+                     result,
+                     { this->col_count, 1l });
 
         const dal::array<result_t> temp =
             dal::array<result_t>::wrap(queue,
@@ -137,15 +135,13 @@ public:
         auto result = dal::array<dal::byte_t>::empty(queue, res_size);
         dal::array<data_type> types = this->get_types_array();
 
-        auto event = copy_convert(dev_policy,
-                                  types,
-                                  this->dev,
-                                  { row_count, this->col_count },
-                                  result_type,
-                                  result,
-                                  { 1l, row_count });
-
-        sycl::event::wait_and_throw({ event });
+        copy_convert(dev_policy,
+                     types,
+                     this->dev,
+                     { row_count, this->col_count },
+                     result_type,
+                     result,
+                     { 1l, row_count });
 
         const dal::array<result_t> temp =
             dal::array<result_t>::wrap(queue,

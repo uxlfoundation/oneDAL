@@ -69,14 +69,17 @@ public:
         return val.to_host(this->get_queue());
     }
 
+    /// @param[in] use_dpl Sort through `radix_sort_indices_inplace_dpl`, which picks oneDPL or the
+    ///                    in-house sort by device, instead of the in-house sort directly
     template <bool Ascending = true>
-    void check_sort(ndarray<Float, 1>& val, ndarray<Index, 1>& ind) {
+    void check_sort(ndarray<Float, 1>& val, ndarray<Index, 1>& ind, bool use_dpl) {
         INFO("create reference");
         auto ref = create_reference_on_host(val);
 
         INFO("run sort with indices");
-        auto event =
-            radix_sort_indices_inplace<Float, Index, Ascending>{ this->get_queue() }(val, ind);
+        auto& q = this->get_queue();
+        auto event = use_dpl ? radix_sort_indices_inplace_dpl<Float, Index, Ascending>(q, val, ind)
+                             : radix_sort_indices_inplace<Float, Index, Ascending>{ q }(val, ind);
         event.wait_and_throw();
 
         check_results(val, ind, ref, Ascending);
@@ -215,11 +218,12 @@ TEMPLATE_LIST_TEST_M(sort_with_indices_test,
     SKIP_IF(this->get_policy().is_cpu());
 
     std::int64_t elem_count = GENERATE_COPY(2, 10000);
+    const bool use_dpl = GENERATE(false, true);
 
     auto [val, ind] = this->allocate_arrays(elem_count);
     this->fill_uniform(val, -25., 25.);
 
-    this->check_sort(val, ind);
+    this->check_sort(val, ind, use_dpl);
 }
 
 TEMPLATE_LIST_TEST_M(sort_with_indices_test,
@@ -229,11 +233,12 @@ TEMPLATE_LIST_TEST_M(sort_with_indices_test,
     SKIP_IF(this->get_policy().is_cpu());
 
     std::int64_t elem_count = GENERATE_COPY(2, 10000);
+    const bool use_dpl = GENERATE(false, true);
 
     auto [val, ind] = this->allocate_arrays(elem_count);
     this->fill_uniform(val, -25., 25.);
 
-    this->template check_sort<false>(val, ind);
+    this->template check_sort<false>(val, ind, use_dpl);
 }
 
 using sort_indices_types_int = COMBINE_TYPES((std::int32_t, std::uint32_t));

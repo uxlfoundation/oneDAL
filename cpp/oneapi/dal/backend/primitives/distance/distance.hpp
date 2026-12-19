@@ -49,11 +49,12 @@ class distance<Float, squared_l2_metric<Float>> {
 public:
     distance(sycl::queue& q) : q_{ q } {};
 
+    /// Allocates its own scratch and waits for it, so `out` is ready on return.
     template <ndorder order1, ndorder order2>
-    sycl::event operator()(const ndview<Float, 2, order1>& inp1,
-                           const ndview<Float, 2, order2>& inp2,
-                           ndview<Float, 2>& out,
-                           const event_vector& deps = {}) const;
+    void operator()(const ndview<Float, 2, order1>& inp1,
+                    const ndview<Float, 2, order2>& inp2,
+                    ndview<Float, 2>& out,
+                    const event_vector& deps = {}) const;
 
     template <ndorder order1, ndorder order2>
     sycl::event operator()(const ndview<Float, 2, order1>& inp1,
@@ -78,11 +79,12 @@ class distance<Float, cosine_metric<Float>> {
 public:
     distance(sycl::queue& q) : q_{ q } {};
 
+    /// Allocates its own scratch and waits for it, so `out` is ready on return.
     template <ndorder order1, ndorder order2>
-    sycl::event operator()(const ndview<Float, 2, order1>& inp1,
-                           const ndview<Float, 2, order2>& inp2,
-                           ndview<Float, 2>& out,
-                           const event_vector& deps = {}) const;
+    void operator()(const ndview<Float, 2, order1>& inp1,
+                    const ndview<Float, 2, order2>& inp2,
+                    ndview<Float, 2>& out,
+                    const event_vector& deps = {}) const;
 
     template <ndorder order1, ndorder order2>
     sycl::event operator()(const ndview<Float, 2, order1>& inp1,
@@ -108,11 +110,12 @@ class distance<Float, correlation_metric<Float>> {
 public:
     distance(sycl::queue& q) : q_{ q } {};
 
+    /// Allocates its own scratch and waits for it, so `out` is ready on return.
     template <ndorder order1, ndorder order2>
-    sycl::event operator()(const ndview<Float, 2, order1>& inp1,
-                           const ndview<Float, 2, order2>& inp2,
-                           ndview<Float, 2>& out,
-                           const event_vector& deps = {}) const;
+    void operator()(const ndview<Float, 2, order1>& inp1,
+                    const ndview<Float, 2, order2>& inp2,
+                    ndview<Float, 2>& out,
+                    const event_vector& deps = {}) const;
 
     template <ndorder order1, ndorder order2>
     sycl::event operator()(const ndview<Float, 2, order1>& inp1,
@@ -129,11 +132,9 @@ protected:
     inv_norms_res_t get_inversed_norms(const ndview<Float, 2, order>& inp,
                                        const event_vector& deps = {}) const;
 
-    using comp_dev_res_t = std::tuple<ndarray<Float, 2>, sycl::event>;
-
     template <ndorder order>
-    comp_dev_res_t get_deviation(const ndview<Float, 2, order>& inp,
-                                 const event_vector& deps = {}) const;
+    ndarray<Float, 2> get_deviation(const ndview<Float, 2, order>& inp,
+                                    const event_vector& deps = {}) const;
 
 private:
     sycl::queue& q_;

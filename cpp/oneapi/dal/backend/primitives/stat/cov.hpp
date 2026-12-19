@@ -97,14 +97,14 @@ sycl::event variances(sycl::queue& queue,
 /// @param[in]  queue The queue
 /// @param[in]  row_count  The number of rows
 /// @param[in]  sums  The [p] sums computed along each column of the data
-/// @param[out] corr  The [p x p] correlation matrix
-/// @param[out] tmp   The [p] temporary buffer
+/// @param[out] corr  The [p x p] correlation matrix, ready on return
+/// @param[in]  deps  Events indicating availability of the `sums` and `corr` for reading or writing
 template <typename Float>
-sycl::event correlation(sycl::queue& q,
-                        std::int64_t row_count,
-                        const ndview<Float, 1>& sums,
-                        ndview<Float, 2>& corr,
-                        const event_vector& deps = {});
+void correlation(sycl::queue& q,
+                 std::int64_t row_count,
+                 const ndview<Float, 1>& sums,
+                 ndview<Float, 2>& corr,
+                 const event_vector& deps = {});
 
 /// Computes correlation matrix from covariance matrix
 ///

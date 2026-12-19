@@ -95,8 +95,7 @@ public:
         auto input2 = ndview<Float, 2>::wrap(input2_arr.get_data(), { r_count2_, c_count_ });
         auto [output, output_event] = this->output();
         cosine_distance<Float> distance(this->get_queue());
-        auto distance_event = distance(input1, input2, output, { output_event });
-        distance_event.wait_and_throw();
+        distance(input1, input2, output, { output_event });
         groundtruth_check(output);
     }
 

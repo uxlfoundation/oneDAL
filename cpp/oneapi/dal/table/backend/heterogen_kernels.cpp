@@ -456,7 +456,6 @@ struct heterogen_dispatcher<detail::data_parallel_policy> {
 
         const auto block_count = (copy_count / block) + bool(copy_count % block);
 
-        sycl::event last_event;
         for (std::int64_t b = 0l; b < block_count; ++b) {
             auto start = detail::check_mul_overflow(b, block);
             const auto f = detail::check_sum_overflow(start, first);
@@ -480,20 +479,15 @@ struct heterogen_dispatcher<detail::data_parallel_policy> {
                                    reinterpret_cast<dal::byte_t*>(out_slice.get_mutable_data()),
                                    detail::check_mul_overflow<std::int64_t>(len, sizeof(Type)));
             auto outp_ptrs = compute_pointers</*mut=*/true>(raw_slice, outp_offs);
-            last_event = copy_convert(policy,
-                                      buff_ptrs,
-                                      data_types,
-                                      buff_strs,
-                                      outp_ptrs,
-                                      outp_types,
-                                      outp_strs,
-                                      transpose(curr_shape),
-                                      { last_event });
-
-            sycl::event::wait_and_throw({ last_event });
+            copy_convert(policy,
+                         buff_ptrs,
+                         data_types,
+                         buff_strs,
+                         outp_ptrs,
+                         outp_types,
+                         outp_strs,
+                         transpose(curr_shape));
         }
-
-        sycl::event::wait_and_throw({ last_event });
 
         block_data.reset(result, result.get_mutable_data(), result.get_count());
     }
@@ -557,8 +551,7 @@ struct heterogen_dispatcher<detail::data_parallel_policy> {
                                           out_dtype,
                                           stride,
                                           copy_count,
-                                          { event })
-                    .wait_and_throw();
+                                          { event });
 
                 block_data = std::move(res);
             });

@@ -79,23 +79,23 @@ sycl::event compute_derivative(sycl::queue& q,
                                const event_vector& deps = {});
 
 template <typename Float>
-sycl::event add_regularization_loss(sycl::queue& q,
-                                    const ndview<Float, 1>& parameters,
-                                    ndview<Float, 1>& out,
-                                    Float L1 = Float(0),
-                                    Float L2 = Float(0),
-                                    bool fit_intercept = true,
-                                    const event_vector& deps = {});
+void add_regularization_loss(sycl::queue& q,
+                             const ndview<Float, 1>& parameters,
+                             ndview<Float, 1>& out,
+                             Float L1 = Float(0),
+                             Float L2 = Float(0),
+                             bool fit_intercept = true,
+                             const event_vector& deps = {});
 
 template <typename Float>
-sycl::event add_regularization_gradient_loss(sycl::queue& q,
-                                             const ndview<Float, 1>& parameters,
-                                             ndview<Float, 1>& out,
-                                             ndview<Float, 1>& out_derivative,
-                                             Float L1 = Float(0),
-                                             Float L2 = Float(0),
-                                             bool fit_intercept = true,
-                                             const event_vector& deps = {});
+void add_regularization_gradient_loss(sycl::queue& q,
+                                      const ndview<Float, 1>& parameters,
+                                      ndview<Float, 1>& out,
+                                      ndview<Float, 1>& out_derivative,
+                                      Float L1 = Float(0),
+                                      Float L2 = Float(0),
+                                      bool fit_intercept = true,
+                                      const event_vector& deps = {});
 
 template <typename Float>
 sycl::event add_regularization_gradient(sycl::queue& q,

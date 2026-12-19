@@ -26,14 +26,14 @@
 
 namespace oneapi::dal::backend {
 
-sycl::event copy_convert(const detail::data_parallel_policy& policy,
-                         const dal::array<data_type>& input_types,
-                         const dal::array<dal::byte_t>& input_data,
-                         const shape_t& input_shape,
-                         data_type output_type,
-                         dal::array<dal::byte_t>& output_data,
-                         const shape_t& output_strides,
-                         const std::vector<sycl::event>& deps) {
+void copy_convert(const detail::data_parallel_policy& policy,
+                  const dal::array<data_type>& input_types,
+                  const dal::array<dal::byte_t>& input_data,
+                  const shape_t& input_shape,
+                  data_type output_type,
+                  dal::array<dal::byte_t>& output_data,
+                  const shape_t& output_strides,
+                  const std::vector<sycl::event>& deps) {
     const auto [row_count, col_count] = input_shape;
     const auto [row_stride, col_stride] = output_strides;
 
@@ -47,35 +47,35 @@ sycl::event copy_convert(const detail::data_parallel_policy& policy,
     auto output_strides_arr = dal::array<std::int64_t>::full(row_count, col_stride);
     auto input_strides = dal::array<std::int64_t>::full(row_count, std::int64_t{ 1l });
 
-    return copy_convert(policy,
-                        input_pointers,
-                        input_types,
-                        input_strides,
-                        output_pointers,
-                        output_types,
-                        output_strides_arr,
-                        input_shape,
-                        deps);
+    copy_convert(policy,
+                 input_pointers,
+                 input_types,
+                 input_strides,
+                 output_pointers,
+                 output_types,
+                 output_strides_arr,
+                 input_shape,
+                 deps);
 }
 
-sycl::event copy_convert(const detail::data_parallel_policy& policy,
-                         const dal::array<const dal::byte_t*>& inp_pointers,
-                         const dal::array<data_type>& inp_types,
-                         const dal::array<std::int64_t>& inp_strides,
-                         const dal::array<dal::byte_t*>& out_pointers,
-                         const dal::array<data_type>& out_types,
-                         const dal::array<std::int64_t>& out_strides,
-                         const shape_t& shape,
-                         const std::vector<sycl::event>& deps) {
-    return copy_convert(policy,
-                        inp_pointers.get_data(),
-                        inp_types.get_data(),
-                        inp_strides.get_data(),
-                        out_pointers.get_data(),
-                        out_types.get_data(),
-                        out_strides.get_data(),
-                        shape,
-                        deps);
+void copy_convert(const detail::data_parallel_policy& policy,
+                  const dal::array<const dal::byte_t*>& inp_pointers,
+                  const dal::array<data_type>& inp_types,
+                  const dal::array<std::int64_t>& inp_strides,
+                  const dal::array<dal::byte_t*>& out_pointers,
+                  const dal::array<data_type>& out_types,
+                  const dal::array<std::int64_t>& out_strides,
+                  const shape_t& shape,
+                  const std::vector<sycl::event>& deps) {
+    copy_convert(policy,
+                 inp_pointers.get_data(),
+                 inp_types.get_data(),
+                 inp_strides.get_data(),
+                 out_pointers.get_data(),
+                 out_types.get_data(),
+                 out_strides.get_data(),
+                 shape,
+                 deps);
 }
 
 template <typename Input, typename Output>
@@ -86,55 +86,55 @@ struct single_row_info {
     std::int64_t out_str;
 };
 
-sycl::event copy_convert_one(const detail::data_parallel_policy& policy,
-                             const dal::byte_t* const inp_pointer,
-                             data_type inp_type,
-                             std::int64_t inp_stride,
-                             dal::byte_t* const out_pointer,
-                             data_type out_type,
-                             std::int64_t out_stride,
-                             std::int64_t count,
-                             const std::vector<sycl::event>& deps) {
-    return copy_convert(policy,
-                        &inp_pointer,
-                        &inp_type,
-                        &inp_stride,
-                        &out_pointer,
-                        &out_type,
-                        &out_stride,
-                        { 1l, count },
-                        deps);
+void copy_convert_one(const detail::data_parallel_policy& policy,
+                      const dal::byte_t* const inp_pointer,
+                      data_type inp_type,
+                      std::int64_t inp_stride,
+                      dal::byte_t* const out_pointer,
+                      data_type out_type,
+                      std::int64_t out_stride,
+                      std::int64_t count,
+                      const std::vector<sycl::event>& deps) {
+    copy_convert(policy,
+                 &inp_pointer,
+                 &inp_type,
+                 &inp_stride,
+                 &out_pointer,
+                 &out_type,
+                 &out_stride,
+                 { 1l, count },
+                 deps);
 }
 
-sycl::event copy_convert(const detail::data_parallel_policy& policy,
-                         const dal::byte_t* const* inp_pointers,
-                         const data_type* inp_types,
-                         const std::int64_t* inp_strides,
-                         dal::byte_t* const* out_pointers,
-                         const data_type* out_types,
-                         const std::int64_t* out_strides,
-                         const shape_t& shape,
-                         const std::vector<sycl::event>& deps) {
-    return copy_convert(policy.get_queue(),
-                        inp_pointers,
-                        inp_types,
-                        inp_strides,
-                        out_pointers,
-                        out_types,
-                        out_strides,
-                        shape,
-                        deps);
+void copy_convert(const detail::data_parallel_policy& policy,
+                  const dal::byte_t* const* inp_pointers,
+                  const data_type* inp_types,
+                  const std::int64_t* inp_strides,
+                  dal::byte_t* const* out_pointers,
+                  const data_type* out_types,
+                  const std::int64_t* out_strides,
+                  const shape_t& shape,
+                  const std::vector<sycl::event>& deps) {
+    copy_convert(policy.get_queue(),
+                 inp_pointers,
+                 inp_types,
+                 inp_strides,
+                 out_pointers,
+                 out_types,
+                 out_strides,
+                 shape,
+                 deps);
 }
 
-sycl::event copy_convert(sycl::queue& queue,
-                         const dal::byte_t* const* inp_pointers,
-                         const data_type* inp_types,
-                         const std::int64_t* inp_strides,
-                         dal::byte_t* const* out_pointers,
-                         const data_type* out_types,
-                         const std::int64_t* out_strides,
-                         const shape_t& shape,
-                         const std::vector<sycl::event>& deps) {
+void copy_convert(sycl::queue& queue,
+                  const dal::byte_t* const* inp_pointers,
+                  const data_type* inp_types,
+                  const std::int64_t* inp_strides,
+                  dal::byte_t* const* out_pointers,
+                  const data_type* out_types,
+                  const std::int64_t* out_strides,
+                  const shape_t& shape,
+                  const std::vector<sycl::event>& deps) {
     sycl::event::wait_and_throw(deps);
     const auto [row_count, col_count] = shape;
 
@@ -205,7 +205,9 @@ sycl::event copy_convert(sycl::queue& queue,
         first = last;
     }
 
-    return last_event;
+    // The four descriptor arrays are freed on return and `sycl::free` does not wait for the
+    // chunk kernels; the wait on `deps` at the top covers only the inputs.
+    last_event.wait_and_throw();
 }
 
 } // namespace oneapi::dal::backend

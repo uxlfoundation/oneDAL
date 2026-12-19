@@ -76,9 +76,8 @@ auto compute_covariance(sycl::queue& q,
 /// @param[in]  sums       The input sums of size `column_count`
 /// @param[in]  deps       Events indicating availability of the `data` for reading or writing
 ///
-/// @return A tuple of two elements, where the first element is the resulting 2d array of correlation matrix
-/// of size `column_count` x `column_count` and the second element is a SYCL event indicating the availability
-/// of the correlation matrix array for reading and writing
+/// @return The resulting 2d array of correlation matrix of size `column_count` x `column_count`,
+/// ready on return
 template <typename Float>
 auto compute_correlation(sycl::queue& q,
                          std::int64_t row_count,
@@ -96,9 +95,9 @@ auto compute_correlation(sycl::queue& q,
 
     auto copy_event = copy(q, corr, xtx, { deps });
 
-    auto corr_event = pr::correlation(q, row_count, sums, corr, { copy_event });
+    pr::correlation(q, row_count, sums, corr, { copy_event });
 
-    return std::make_tuple(corr, corr_event);
+    return corr;
 }
 
 ///  A wrapper that computes 2d array of crossproduct matrix for the online algorthm

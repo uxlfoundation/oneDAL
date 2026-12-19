@@ -55,8 +55,7 @@ static result_t compute(const context_gpu& ctx, const descriptor_t& desc, const 
 
     // Use cosine distance primitive
     pr::cosine_distance<Float> distance(queue);
-    auto distance_event = distance(x_nd, y_nd, res_nd);
-    distance_event.wait_and_throw();
+    distance(x_nd, y_nd, res_nd);
 
     // Convert result back to table format
     const auto res_array = res_nd.flatten(queue);

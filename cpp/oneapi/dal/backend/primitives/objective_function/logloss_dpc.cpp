@@ -248,6 +248,11 @@ sycl::event compute_logloss_with_der_sparse(sycl::queue& q,
                           Float(0),
                           { loss_event, derw0_event });
     }
+
+    // `derivative_object` is freed on return and `sycl::free` does not wait for the sparse `gemv`.
+    // The event stays: callers chain it like the one of `compute_logloss` in the other branch.
+    gemv_event.wait_and_throw();
+
     return gemv_event;
 }
 
@@ -411,13 +416,13 @@ sycl::event compute_derivative(sycl::queue& q,
 }
 
 template <typename Float>
-sycl::event add_regularization_loss(sycl::queue& q,
-                                    const ndview<Float, 1>& parameters,
-                                    ndview<Float, 1>& out,
-                                    Float L1,
-                                    Float L2,
-                                    bool fit_intercept,
-                                    const event_vector& deps) {
+void add_regularization_loss(sycl::queue& q,
+                             const ndview<Float, 1>& parameters,
+                             ndview<Float, 1>& out,
+                             Float L1,
+                             Float L2,
+                             bool fit_intercept,
+                             const event_vector& deps) {
     ONEDAL_PROFILER_TASK(add_regularization_loss, q);
     using dal::backend::operator+;
     auto [out_reg, out_reg_e] = ndarray<Float, 1>::zeros(q, { 1 }, sycl::usm::alloc::device);
@@ -437,23 +442,24 @@ sycl::event add_regularization_loss(sycl::queue& q,
             sum += L1 * sycl::fabs(param) + L2 * param * param;
         });
     });
-    return q.submit([&](sycl::handler& cgh) {
-        cgh.depends_on({ reg_event });
-        cgh.single_task([=] {
-            *out_ptr += *reg_ptr;
-        });
-    });
+    // `out_reg` is freed on return and `sycl::free` does not wait for the accumulating task.
+    q.submit([&](sycl::handler& cgh) {
+         cgh.depends_on({ reg_event });
+         cgh.single_task([=] {
+             *out_ptr += *reg_ptr;
+         });
+     }).wait_and_throw();
 }
 
 template <typename Float>
-sycl::event add_regularization_gradient_loss(sycl::queue& q,
-                                             const ndview<Float, 1>& parameters,
-                                             ndview<Float, 1>& out,
-                                             ndview<Float, 1>& out_derivative,
-                                             Float L1,
-                                             Float L2,
-                                             bool fit_intercept,
-                                             const event_vector& deps) {
+void add_regularization_gradient_loss(sycl::queue& q,
+                                      const ndview<Float, 1>& parameters,
+                                      ndview<Float, 1>& out,
+                                      ndview<Float, 1>& out_derivative,
+                                      Float L1,
+                                      Float L2,
+                                      bool fit_intercept,
+                                      const event_vector& deps) {
     ONEDAL_PROFILER_TASK(add_regularization_grad_loss, q);
     using dal::backend::operator+;
     auto [reg_val, reg_val_e] = ndarray<Float, 1>::zeros(q, { 1 }, sycl::usm::alloc::device);
@@ -478,12 +484,13 @@ sycl::event add_regularization_gradient_loss(sycl::queue& q,
         });
     });
 
-    return q.submit([&](sycl::handler& cgh) {
-        cgh.depends_on({ reg_event });
-        cgh.single_task([=] {
-            *out_ptr += *reg_ptr;
-        });
-    });
+    // `reg_val` is freed on return and `sycl::free` does not wait for the accumulating task.
+    q.submit([&](sycl::handler& cgh) {
+         cgh.depends_on({ reg_event });
+         cgh.single_task([=] {
+             *out_ptr += *reg_ptr;
+         });
+     }).wait_and_throw();
 }
 
 template <typename Float>
@@ -654,21 +661,21 @@ sycl::event compute_raw_hessian(sycl::queue& q,
                                                ndview<F, 1>&,                               \
                                                bool,                                        \
                                                const event_vector&);                        \
-    template sycl::event add_regularization_loss<F>(sycl::queue&,                           \
-                                                    const ndview<F, 1>&,                    \
-                                                    ndview<F, 1>&,                          \
-                                                    F,                                      \
-                                                    F,                                      \
-                                                    bool,                                   \
-                                                    const event_vector&);                   \
-    template sycl::event add_regularization_gradient_loss<F>(sycl::queue&,                  \
-                                                             const ndview<F, 1>&,           \
-                                                             ndview<F, 1>&,                 \
-                                                             ndview<F, 1>&,                 \
-                                                             F,                             \
-                                                             F,                             \
-                                                             bool,                          \
-                                                             const event_vector&);          \
+    template void add_regularization_loss<F>(sycl::queue&,                                  \
+                                             const ndview<F, 1>&,                           \
+                                             ndview<F, 1>&,                                 \
+                                             F,                                             \
+                                             F,                                             \
+                                             bool,                                          \
+                                             const event_vector&);                          \
+    template void add_regularization_gradient_loss<F>(sycl::queue&,                         \
+                                                      const ndview<F, 1>&,                  \
+                                                      ndview<F, 1>&,                        \
+                                                      ndview<F, 1>&,                        \
+                                                      F,                                    \
+                                                      F,                                    \
+                                                      bool,                                 \
+                                                      const event_vector&);                 \
     template sycl::event add_regularization_gradient<F>(sycl::queue&,                       \
                                                         const ndview<F, 1>&,                \
                                                         ndview<F, 1>&,                      \

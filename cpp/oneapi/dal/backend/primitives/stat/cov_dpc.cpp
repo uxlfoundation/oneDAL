@@ -270,11 +270,11 @@ inline sycl::event finalize_correlation(sycl::queue& q,
 }
 
 template <typename Float>
-sycl::event correlation(sycl::queue& q,
-                        std::int64_t row_count,
-                        const ndview<Float, 1>& sums,
-                        ndview<Float, 2>& corr,
-                        const event_vector& deps) {
+void correlation(sycl::queue& q,
+                 std::int64_t row_count,
+                 const ndview<Float, 1>& sums,
+                 ndview<Float, 2>& corr,
+                 const event_vector& deps) {
     ONEDAL_ASSERT(sums.has_data());
     ONEDAL_ASSERT(corr.has_mutable_data());
     ONEDAL_ASSERT(corr.get_dimension(0) == corr.get_dimension(1),
@@ -284,8 +284,8 @@ sycl::event correlation(sycl::queue& q,
 
     auto tmp = ndarray<Float, 1>::empty(q, { corr.get_dimension(0) }, sycl::usm::alloc::device);
     auto prepare_event = prepare_correlation(q, row_count, sums, corr, tmp, deps);
-    auto finalize_event = finalize_correlation(q, row_count, sums, tmp, corr, { prepare_event });
-    return finalize_event;
+    // `tmp` is freed on return and `sycl::free` does not wait for `finalize_correlation`.
+    finalize_correlation(q, row_count, sums, tmp, corr, { prepare_event }).wait_and_throw();
 }
 
 template <typename Float>
@@ -507,12 +507,12 @@ INSTANTIATE_COV(double)
 INSTANTIATE_COR_FROM_COV(float)
 INSTANTIATE_COR_FROM_COV(double)
 
-#define INSTANTIATE_COR(F)                                   \
-    template sycl::event correlation<F>(sycl::queue&,        \
-                                        std::int64_t,        \
-                                        const ndview<F, 1>&, \
-                                        ndview<F, 2>&,       \
-                                        const event_vector&);
+#define INSTANTIATE_COR(F)                            \
+    template void correlation<F>(sycl::queue&,        \
+                                 std::int64_t,        \
+                                 const ndview<F, 1>&, \
+                                 ndview<F, 2>&,       \
+                                 const event_vector&);
 
 INSTANTIATE_COR(float)
 INSTANTIATE_COR(double)

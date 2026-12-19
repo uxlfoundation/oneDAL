@@ -27,12 +27,12 @@ namespace oneapi::dal::backend::primitives {
 namespace mkl = oneapi::mkl;
 
 template <mkl::job jobz, mkl::uplo uplo, typename Float>
-sycl::event syevd(sycl::queue& queue,
-                  std::int64_t column_count,
-                  ndview<Float, 2>& a,
-                  std::int64_t lda,
-                  ndview<Float, 1>& eigenvalues,
-                  const event_vector& deps = {});
+void syevd(sycl::queue& queue,
+           std::int64_t column_count,
+           ndview<Float, 2>& a,
+           std::int64_t lda,
+           ndview<Float, 1>& eigenvalues,
+           const event_vector& deps = {});
 
 #endif
 

@@ -100,16 +100,14 @@ public:
                                                               out_derivative,
                                                               true,
                                                               { fill_event1, fill_event2 });
-            auto logloss_event_reg = add_regularization_gradient_loss(this->get_queue(),
-                                                                      params_gpu,
-                                                                      out_logloss,
-                                                                      out_derivative,
-                                                                      L1,
-                                                                      L2,
-                                                                      true,
-                                                                      { logloss_event_der });
-
-            logloss_event_reg.wait_and_throw();
+            add_regularization_gradient_loss(this->get_queue(),
+                                             params_gpu,
+                                             out_logloss,
+                                             out_derivative,
+                                             L1,
+                                             L2,
+                                             true,
+                                             { logloss_event_der });
         };
         auto out_hessian = ndarray<float_t, 2>::empty(this->get_queue(),
                                                       { p_ + 1, p_ + 1 },

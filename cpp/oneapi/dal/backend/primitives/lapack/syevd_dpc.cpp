@@ -48,12 +48,12 @@ static sycl::event syevd_wrapper(sycl::queue& queue,
 }
 
 template <mkl::job jobz, mkl::uplo uplo, typename Float>
-sycl::event syevd(sycl::queue& queue,
-                  std::int64_t column_count,
-                  ndview<Float, 2>& a,
-                  std::int64_t lda,
-                  ndview<Float, 1>& eigenvalues,
-                  const event_vector& deps) {
+void syevd(sycl::queue& queue,
+           std::int64_t column_count,
+           ndview<Float, 2>& a,
+           std::int64_t lda,
+           ndview<Float, 1>& eigenvalues,
+           const event_vector& deps) {
     constexpr auto job = ident_job(jobz);
     constexpr auto ul = ident_uplo(uplo);
 
@@ -62,25 +62,29 @@ sycl::event syevd(sycl::queue& queue,
     auto scratchpad =
         ndarray<Float, 1>::empty(queue, { scratchpad_size }, sycl::usm::alloc::device);
 
-    return syevd_wrapper(queue,
-                         job,
-                         ul,
-                         column_count,
-                         a.get_mutable_data(),
-                         lda,
-                         eigenvalues.get_mutable_data(),
-                         scratchpad.get_mutable_data(),
-                         scratchpad_size,
-                         deps);
+    auto syevd_event = syevd_wrapper(queue,
+                                     job,
+                                     ul,
+                                     column_count,
+                                     a.get_mutable_data(),
+                                     lda,
+                                     eigenvalues.get_mutable_data(),
+                                     scratchpad.get_mutable_data(),
+                                     scratchpad_size,
+                                     deps);
+
+    // `scratchpad` is freed on return and `sycl::free` does not wait for LAPACK. Called once per
+    // fit, so the wait is cheaper than the caller-owned `opt_array` scratchpad of `potrf`.
+    syevd_event.wait_and_throw();
 }
 
-#define INSTANTIATE(jobz, uplo, F)                                               \
-    template ONEDAL_EXPORT sycl::event syevd<jobz, uplo, F>(sycl::queue & queue, \
-                                                            std::int64_t n,      \
-                                                            ndview<F, 2>& a,     \
-                                                            std::int64_t lda,    \
-                                                            ndview<F, 1>& w,     \
-                                                            const event_vector& deps);
+#define INSTANTIATE(jobz, uplo, F)                                        \
+    template ONEDAL_EXPORT void syevd<jobz, uplo, F>(sycl::queue & queue, \
+                                                     std::int64_t n,      \
+                                                     ndview<F, 2>& a,     \
+                                                     std::int64_t lda,    \
+                                                     ndview<F, 1>& w,     \
+                                                     const event_vector& deps);
 
 #define INSTANTIATE_FLOAT(jobz, uplo) \
     INSTANTIATE(jobz, uplo, float)    \
