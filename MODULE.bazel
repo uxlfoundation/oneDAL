@@ -21,7 +21,7 @@ bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_cc", version = "0.2.31")
 bazel_dep(name = "rules_shell", version = "0.10.0")
 bazel_dep(name = "fmt", version = "12.2.1")
-bazel_dep(name = "google_benchmark", version = "1.9.4")
+bazel_dep(name = "google_benchmark", version = "1.9.4", dev_dependency = True)
 
 cc_configure = use_extension("@rules_cc//cc:extensions.bzl", "cc_configure_extension")
 use_repo(cc_configure, "local_config_cc", "local_config_cc_toolchains")

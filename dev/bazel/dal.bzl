@@ -371,7 +371,9 @@ def dal_test_suite(
 def dal_benchmark_suite(name, srcs = [], tags = [], **kwargs):
     """Google Benchmark binaries, one per file of `srcs`, as `<file>_host` / `<file>_dpc`.
 
-    They are tagged `manual` and `bench`, so `bazel test //...` skips them. Run one with
+    Like every dal_test target they are `manual`, so `bazel test //...` skips them; the `bench`
+    tag selects them (`--build_tag_filters=bench`). `bench/` directories are left out of
+    `dal_module(auto = True)`, as `test/` ones are. Run one with
     `bazel run //<pkg>:<file>_host -- --benchmark_filter=...`; `--test_link_mode` picks
     sources or a release, as for tests.
     """

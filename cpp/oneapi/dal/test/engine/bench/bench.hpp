@@ -51,7 +51,13 @@ inline table make_uniform_table(std::int64_t rows, std::int64_t cols, std::uint3
 #ifdef ONEDAL_DATA_PARALLEL
     auto& q = get_queue();
     Float* data = sycl::malloc_device<Float>(host.size(), q);
-    q.copy(host.data(), data, host.size()).wait_and_throw();
+    try {
+        q.copy(host.data(), data, host.size()).wait_and_throw();
+    }
+    catch (...) {
+        sycl::free(data, q);
+        throw;
+    }
     return homogen_table{ q, data, rows, cols, [q](const Float* p) {
                              sycl::free(const_cast<Float*>(p), q);
                          } };
