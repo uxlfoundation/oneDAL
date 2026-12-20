@@ -25,6 +25,7 @@
 #include <benchmark/benchmark.h>
 
 #include "oneapi/dal/compute.hpp"
+#include "oneapi/dal/train.hpp"
 #include "oneapi/dal/table/homogen.hpp"
 
 #ifdef ONEDAL_DATA_PARALLEL
@@ -79,6 +80,18 @@ inline auto compute(Args&&... args) {
     return result;
 #else
     return dal::compute(std::forward<Args>(args)...);
+#endif
+}
+
+/// `dal::train` on the selected device.
+template <typename... Args>
+inline auto train(Args&&... args) {
+#ifdef ONEDAL_DATA_PARALLEL
+    auto result = dal::train(get_queue(), std::forward<Args>(args)...);
+    get_queue().wait_and_throw();
+    return result;
+#else
+    return dal::train(std::forward<Args>(args)...);
 #endif
 }
 
