@@ -66,12 +66,12 @@ def dal_module(
         **kwargs):
     """A oneAPI module: `name` for C++ and `name_dpc` for DPC++, with `_dpc` deps on the DPC++ side.
 
-    `auto` globs the package's `.hpp` and `.cpp` files, test files excluded; `*_dpc.cpp` is DPC++ only.
+    `auto` globs the package's `.hpp` and `.cpp` files, test and bench files excluded; `*_dpc.cpp` is DPC++ only.
     """
     _check_compile_as(name, compile_as)
     auto_hdrs, host_auto_srcs, dpc_auto_srcs = [], [], []
     if auto:
-        exclude = ["**/*_test*", "**/test/**"] + auto_exclude
+        exclude = ["**/*_test*", "**/test/**", "**/bench/**"] + auto_exclude
         auto_hdrs = native.glob(["**/*.hpp"], exclude = exclude)
         dpc_auto_srcs = native.glob(["**/*.cpp"], exclude = exclude, allow_empty = True)
         host_auto_srcs = native.glob(["**/*.cpp"], exclude = exclude + ["**/*_dpc.cpp"], allow_empty = True)
@@ -249,7 +249,7 @@ def dal_test(
         use_onedal_release_libs = True,
         target_compatible_with = [],
         **kwargs):
-    if not framework in ["catch2", "none"]:
+    if not framework in ["catch2", "gbench", "none"]:
         fail("Unknown test framework '{}' in test rule '{}'".format(framework, name))
     _check_compile_as(name, compile_as)
     is_catch2 = framework == "catch2"
@@ -270,6 +270,8 @@ def dal_test(
             "@onedal//cpp/oneapi/dal/test/engine:common",
             "@onedal//cpp/oneapi/dal/test/engine:catch2_main",
         ] if is_catch2 else []) + ([
+            "@onedal//cpp/oneapi/dal/test/engine/bench:main",
+        ] if framework == "gbench" else []) + ([
             "@onedal//cpp/oneapi/dal/test/engine:mpi",
         ] if mpi else []) + ([
             "@onedal//cpp/oneapi/dal/test/engine:ccl",
@@ -364,6 +366,21 @@ def dal_test_suite(
     native.test_suite(
         name = name,
         tests = tests + targets,
+    )
+
+def dal_benchmark_suite(name, srcs = [], tags = [], **kwargs):
+    """Google Benchmark binaries, one per file of `srcs`, as `<file>_host` / `<file>_dpc`.
+
+    They are tagged `manual` and `bench`, so `bazel test //...` skips them. Run one with
+    `bazel run //<pkg>:<file>_host -- --benchmark_filter=...`; `--test_link_mode` picks
+    sources or a release, as for tests.
+    """
+    dal_test_suite(
+        name = name,
+        srcs = srcs,
+        framework = "gbench",
+        tags = tags + ["bench"],
+        **kwargs
     )
 
 def dal_collect_test_suites(name, root, modules = [], target = "tests", tests = [], **kwargs):

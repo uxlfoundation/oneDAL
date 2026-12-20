@@ -1,5 +1,8 @@
 build -c opt
 
+# Google Benchmark builds with -pedantic; with icx it then warns on __COUNTER__, which -Werror rejects.
+build --per_file_copt=^external/google_benchmark@-Wno-c2y-extensions
+
 build --flag_alias=backend_config=@config//:backend_config
 build --flag_alias=test_link_mode=@config//:test_link_mode
 build --flag_alias=test_external_datasets=@config//:test_external_datasets
