@@ -69,17 +69,6 @@ public:
         const size_t nTrain = trainTable->getNumberOfRows();
         const size_t nTest  = testTable->getNumberOfRows();
 
-        FPType * trainLabel = nullptr;
-        BlockDescriptor<FPType> trainLabelBlock;
-
-        NumericTable * newTrainLabelTable = const_cast<NumericTable *>(trainLabelTable);
-        if (resultsToEvaluate & daal::algorithms::classifier::computeClassLabels)
-        {
-            newTrainLabelTable->getBlockOfRows(0, nTrain, readOnly, trainLabelBlock);
-            trainLabel = trainLabelBlock.getBlockPtr();
-            DAAL_CHECK_MALLOC(trainLabel);
-        }
-
         bool refine = false;
         services::SharedPtr<PairwiseDistances<FPType, cpu> > dist;
 
@@ -106,7 +95,19 @@ public:
             dist.reset(new EuclideanDistances<FPType, cpu>(*testTable, *trainTable, true));
         }
 
-        DAAL_CHECK_STATUS_VAR(dist->init());
+        const auto initStatus = dist->init();
+        DAAL_CHECK_STATUS_VAR(initStatus);
+
+        FPType * trainLabel = nullptr;
+        BlockDescriptor<FPType> trainLabelBlock;
+
+        NumericTable * newTrainLabelTable = const_cast<NumericTable *>(trainLabelTable);
+        if (resultsToEvaluate & daal::algorithms::classifier::computeClassLabels)
+        {
+            newTrainLabelTable->getBlockOfRows(0, nTrain, readOnly, trainLabelBlock);
+            trainLabel = trainLabelBlock.getBlockPtr();
+            DAAL_CHECK_MALLOC(trainLabel);
+        }
 
         const size_t outBlockSize = 128;
         const size_t inBlockSize  = 128;
@@ -125,10 +126,11 @@ public:
             const size_t outerEnd   = outerBlock + 1 == nOuterBlocks ? nTest : outerStart + outBlockSize;
             const size_t outerSize  = outerEnd - outerStart;
 
-            DAAL_CHECK_STATUS_THR(computeKNearestBlock(dist.get(), outerSize, inBlockSize, outerStart, nTrain, resultsToEvaluate, resultsToCompute,
-                                                       nClasses, k, voteWeights, trainLabel, trainTable, testTable, testLabelTable, indicesTable,
-                                                       distancesTable, tlsDistances, tlsIdx, tlsKDistances, tlsKIndexes, tlsVoting, nOuterBlocks,
-                                                       refine));
+            const auto blockStatus =
+                computeKNearestBlock(dist.get(), outerSize, inBlockSize, outerStart, nTrain, resultsToEvaluate, resultsToCompute, nClasses, k,
+                                     voteWeights, trainLabel, trainTable, testTable, testLabelTable, indicesTable, distancesTable, tlsDistances,
+                                     tlsIdx, tlsKDistances, tlsKIndexes, tlsVoting, nOuterBlocks, refine);
+            DAAL_CHECK_STATUS_THR(blockStatus);
         });
 
         if (resultsToEvaluate & daal::algorithms::classifier::computeClassLabels)
@@ -235,7 +237,8 @@ protected:
             DAAL_CHECK_BLOCK_STATUS_THR(outDataRows);
             const FPType * const trainData = outDataRows.get();
 
-            DAAL_CHECK_STATUS_THR(distancesInstance->computeBatch(testData, trainData, i1, iSize, j1, jSize, distancesBuff));
+            const auto batchStatus = distancesInstance->computeBatch(testData, trainData, i1, iSize, j1, jSize, distancesBuff);
+            DAAL_CHECK_STATUS_THR(batchStatus);
 
             for (size_t i = 0; i < iSize; i++)
             {
@@ -301,7 +304,7 @@ protected:
 
             delete tls;
         });
-        DAAL_CHECK_STATUS_VAR(safeStat.detach());
+        DAAL_CHECK_SAFE_STATUS();
 
         for (size_t i = 0; i < iSize; i++)
         {
