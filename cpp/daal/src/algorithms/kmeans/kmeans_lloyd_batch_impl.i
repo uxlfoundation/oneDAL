@@ -331,12 +331,35 @@ Status KMeansBatchKernel<method, algorithmFPType, cpu>::compute(const NumericTab
     size_t blockSize = 0;
     DAAL_SAFE_CPU_CALL((blockSize = BSHelper<method, algorithmFPType, cpu>::kmeansGetBlockSize(n, p, nClusters)), (blockSize = 512))
 
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+    AdaptiveBF16Operand<cpu> preparedData, preparedCenters;
+    bool adaptive = false;
+    if constexpr (method == lloydDense && std::is_same_v<algorithmFPType, float> && cpu == avx512)
+    {
+        AdaptiveBF16Budget budget;
+        adaptive = nIter && useAdaptiveBF16(n, nClusters, p, AdaptiveWorkload::lloyd) && budget.take(n, p) && budget.take(nClusters, p)
+                   && !(preparedData.needsSplit(*ntData) && preparedCenters.needsSplit(inClusters, p)) && preparedData.prepare(*ntData);
+    }
+#endif
+
     size_t kIter;
 
     for (kIter = 0; kIter < nIter; kIter++)
     {
         auto task = TaskKMeansLloyd<algorithmFPType, cpu>::create(p, nClusters, inClusters, blockSize);
         DAAL_CHECK(task.get(), services::ErrorMemoryAllocationFailed);
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+        if constexpr (method == lloydDense && std::is_same_v<algorithmFPType, float> && cpu == avx512)
+        {
+            // The center buffer is reused, but its contents change each iteration.
+            adaptive = adaptive && preparedCenters.prepare(inClusters, nClusters * p, !preparedData.hasResidual());
+            if (adaptive)
+            {
+                task->preparedData    = &preparedData;
+                task->preparedCenters = &preparedCenters;
+            }
+        }
+#endif
         {
             DAAL_PROFILER_TASK(addNTToTaskThreaded);
             /* For the last iteration we do not need to recount of assignmets */

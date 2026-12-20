@@ -18,6 +18,8 @@
 
 #include "oneapi/dal/test/engine/fixtures.hpp"
 #include "oneapi/dal/test/engine/math.hpp"
+#include <algorithm>
+#include <vector>
 
 namespace oneapi::dal::linear_kernel::test {
 
@@ -100,6 +102,28 @@ public:
 };
 
 using linear_kernel_types = COMBINE_TYPES((float, double), (linear_kernel::method::dense));
+
+TEMPLATE_LIST_TEST_M(linear_kernel_batch_test,
+                     "linear_kernel rectangular tiles with normalized pixels",
+                     "[linear_kernel][integration][batch]",
+                     linear_kernel_types) {
+    SKIP_IF(this->get_policy().is_gpu());
+    using value_t = std::tuple_element_t<0, TestType>;
+    constexpr std::int64_t m = 1025, d = 67;
+    const std::int64_t n = GENERATE(131, 257);
+    std::vector<value_t> x(m * d), y(n * d);
+    for (std::int64_t i = 0; i < m * d; ++i) {
+        x[i] = value_t((i * 13) % 211) / 255;
+    }
+    for (std::int64_t i = 0; i < n * d; ++i) {
+        y[i] = value_t((i * 7) % 199) / 255;
+    }
+    std::copy_n(x.data(), d, y.data() + (n - 1) * d);
+    const auto left = homogen_table::wrap(x.data(), m, d);
+    const auto right = homogen_table::wrap(y.data(), n, d);
+    const auto result = this->compute(this->get_descriptor(-2.0, 0.5), left, right);
+    this->check_compute_result(-2.0, 0.5, left, right, result);
+}
 
 TEMPLATE_LIST_TEST_M(linear_kernel_batch_test,
                      "linear_kernel common flow",

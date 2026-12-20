@@ -61,8 +61,10 @@ DAAL_EXPORT DAAL_UINT64 daal_serv_cpu_feature_detect();
  *     hardware, and allocation failures still fall back to the regular path.
  *
  *   adaptive_bf16
- *     Experimental dense FP32 Euclidean brute-force kNN filter.
- *     Use up to two BF16 products for pruning and refine candidates directly.
+ *     Experimental dense FP32 kNN, Lloyd, DBSCAN, HDBSCAN without the linkage tree,
+ *     linear and RBF kernels. Cluster assignments and kernel values can change.
+ *     ONEDAL_ADAPTIVE_SMALL_LLOYD=1 lowers the minimum center count from 128 to 32.
+ *     kNN uses up to two BF16 products for pruning and refines candidates directly.
  *     ONEDAL_ADAPTIVE_KNN_ONE_PRODUCT=1 allows rounding both operands.
  *     ONEDAL_ADAPTIVE_BF16_MAX_MB limits prepared buffers per call (default 256).
  *

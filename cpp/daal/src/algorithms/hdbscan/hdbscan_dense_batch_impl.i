@@ -167,6 +167,8 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         // MRD, alpha and clusterSelectionEpsilon all need real L2. finalize() clamps the squared
         // values at 0 before the root, which squared=false does not, so round-off cannot give NaN.
         EuclideanDistances<algorithmFPType, cpu> dist(*ntData, *ntData, /*squared=*/true);
+        // Small changes in distances can reorder merges in the exported hierarchy.
+        if (!ntSingleLinkageTree) dist.prepareSelfDistances();
         DAAL_CHECK_STATUS_VAR(dist.init());
         DAAL_CHECK_STATUS_VAR(dist.computeFull(distMatrix));
         const services::Status recomputeStatus = recomputeCancelledDistances<algorithmFPType, cpu>(data, nRows, nCols, distMatrix);

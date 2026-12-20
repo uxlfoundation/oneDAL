@@ -452,6 +452,12 @@ public:
 
     services::Status queryFull(Neighborhood<FPType, cpu> * neighs, bool doReset = false)
     {
+        if (_metric == PairwiseDistanceType::euclidean && _inTable == _outTable)
+        {
+            EuclideanDistances<FPType, cpu> distance(*_inTable, *_outTable, true);
+            distance.prepareSelfDistances(poweredEpsilon<FPType, cpu>(_metric, _eps, _p));
+            return queryFullImpl(distance, neighs, doReset);
+        }
         services::SharedPtr<PairwiseDistances<FPType, cpu> > metric(createPairwiseDistances<FPType, cpu>(*_inTable, *_outTable, _metric, (double)_p));
         DAAL_CHECK_MALLOC(metric.get());
         return queryFullImpl(*metric, neighs, doReset);

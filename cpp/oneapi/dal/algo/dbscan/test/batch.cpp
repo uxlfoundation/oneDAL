@@ -15,6 +15,7 @@
 *******************************************************************************/
 
 #include <array>
+#include <vector>
 
 #include "oneapi/dal/algo/dbscan/test/fixture.hpp"
 #include "oneapi/dal/test/engine/blobs.hpp"
@@ -25,6 +26,26 @@ template <typename TestType>
 class dbscan_batch_test : public dbscan_test<TestType, dbscan_batch_test<TestType>> {};
 
 using dbscan_types = COMBINE_TYPES((float, double), (dbscan::method::brute_force));
+
+TEMPLATE_LIST_TEST_M(dbscan_batch_test,
+                     "dbscan includes the radius boundary across distance blocks",
+                     "[dbscan][batch]",
+                     dbscan_types) {
+    SKIP_IF(this->get_policy().is_gpu());
+    using float_t = std::tuple_element_t<0, TestType>;
+    constexpr std::int64_t n = 257, d = 64;
+    std::vector<float_t> values(n * d, 1);
+    std::vector<std::int32_t> expected(n, 0);
+    for (std::int64_t i = 128; i < n; ++i) {
+        values[i * d] = i == n - 1 ? 4 : 2;
+    }
+    expected.back() = -1;
+    const auto x = homogen_table::wrap(values.data(), n, d);
+    const auto desc = this->get_descriptor(1.0, 2).set_mem_save_mode(false);
+    const auto result = te::compute(this->get_policy(), desc, x, table{});
+    this->check_responses_against_ref(result.get_responses(),
+                                      homogen_table::wrap(expected.data(), n, 1));
+}
 
 TEMPLATE_LIST_TEST_M(dbscan_batch_test,
                      "dbscan compute mode check",

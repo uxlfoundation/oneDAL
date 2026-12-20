@@ -249,6 +249,22 @@ public:
         : _a(a), _b(b), _squared(squared), _isSqrtNorm(isSqrtNorm)
     {}
 
+    void prepareSelfDistances(FPType radiusSquared = FPType(-1))
+    {
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+        if constexpr (std::is_same_v<FPType, float> && cpu == avx512)
+        {
+            const size_t n = _a.getNumberOfRows(), k = _a.getNumberOfColumns();
+            AdaptiveBF16Budget budget;
+            if (&_a != &_b || n < 256 || !useAdaptiveBF16(n, n, k) || !budget.take(n, k) || !_left.prepare(_a, false)) return;
+            _rhs           = &_left;
+            _radiusSquared = radiusSquared;
+        }
+#else
+        (void)radiusSquared;
+#endif
+    }
+
     bool prepareKnn(services::SharedPtr<AdaptiveBF16Cache> * cache, size_t neighbors)
     {
 #if !defined(DAAL_REF) && defined(__AVX512F__)
@@ -333,7 +349,7 @@ public:
         const FPType * const bb = (&_a == &_b) ? normBufferA.get() + bOffset : normBufferB.get() + bOffset;
 
 #if !defined(DAAL_REF) && defined(__AVX512F__)
-        if (_rhs)
+        if (_rhs && _rhs != &_left)
         {
             // Only the kNN filter consumes these lower bounds. It computes actual distances before heap insertion.
             for (size_t i = 0; i < nRowsC; ++i)
@@ -357,6 +373,23 @@ public:
             }
         }
 
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+        if (_rhs == &_left)
+        {
+            // Near zero or the DBSCAN boundary, subtraction of norms can obscure the decision.
+            const FPType boundary  = _radiusSquared >= 0 ? _radiusSquared : FPType(0);
+            const FPType tolerance = (nColsA + 8) * std::numeric_limits<FPType>::epsilon() * 4;
+            for (size_t i = 0; i < nRowsC; ++i)
+            {
+                for (size_t j = 0; j < nColsC; ++j)
+                {
+                    FPType & d         = res[i * nColsC + j];
+                    const FPType delta = _radiusSquared >= 0 ? std::abs(d - boundary) : d;
+                    if (delta <= tolerance * (aa[i] + bb[j] + boundary)) d = distancePow2<FPType, cpu>(a + i * nColsA, b + j * nColsA, nColsA);
+                }
+            }
+        }
+#endif
         if (!_squared)
         {
             daal::internal::MathInst<FPType, cpu> math;
@@ -523,6 +556,7 @@ protected:
 #if !defined(DAAL_REF) && defined(__AVX512F__)
     AdaptiveBF16Operand<cpu> _left, _right;
     const AdaptiveBF16Operand<cpu> * _rhs = nullptr;
+    FPType _radiusSquared                 = FPType(-1);
     FPType _error                         = 0;
 #endif
     TArray<FPType, cpu> normBufferA;

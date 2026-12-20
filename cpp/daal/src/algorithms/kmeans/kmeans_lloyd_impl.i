@@ -33,6 +33,7 @@
 #include "src/services/service_data_utils.h"
 
 #include "src/algorithms/kmeans/kmeans_lloyd_helper.h"
+#include "src/algorithms/service_adaptive_bf16.h"
 
 namespace daal
 {
@@ -127,6 +128,10 @@ struct TaskKMeansLloyd
     algorithmFPType * clSq;
     algorithmFPType * cCenters;
 
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+    const AdaptiveBF16Operand<cpu> * preparedData    = nullptr;
+    const AdaptiveBF16Operand<cpu> * preparedCenters = nullptr;
+#endif
     int dim;
     int clNum;
 
@@ -192,7 +197,21 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedDense(const Num
             }
         }
 
-        BlasInst<algorithmFPType, cpu>::xxgemm(&transa, &transb, &_m, &_n, &_k, &alpha, data, &lda, inClusters, &ldy, &beta, x_clusters, &ldaty);
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+        bool computed = false;
+        if constexpr (std::is_same_v<algorithmFPType, float> && cpu == avx512)
+        {
+            if (preparedData)
+            {
+                preparedCenters->multiply(*preparedData, 0, k * blockSizeDefault, _n, _m, _k, alpha, beta, x_clusters);
+                computed = true;
+            }
+        }
+        if (!computed)
+#endif
+        {
+            BlasInst<algorithmFPType, cpu>::xxgemm(&transa, &transb, &_m, &_n, &_k, &alpha, data, &lda, inClusters, &ldy, &beta, x_clusters, &ldaty);
+        }
 
         for (algIntType i = 0; i < (algIntType)blockSize; i++)
         {

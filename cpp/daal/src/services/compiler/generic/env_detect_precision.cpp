@@ -49,7 +49,7 @@
 namespace
 {
 
-/// Adaptive BF16 enables guarded Euclidean kNN filtering.
+/// Adaptive BF16 enables eligible dense CPU kernels.
 /// Parse ONEDAL_FLOAT32_MATMUL_PRECISION env var.
 /// Accept either all-uppercase or all-lowercase precision names.
 /// Everything else -> strict.
