@@ -216,7 +216,8 @@ protected:
         });
 
         const size_t nThreads = _daal_threader_get_max_threads();
-        daal::conditional_static_threader_for(nOuterBlocks < 2 * nThreads, nInBlocks, [&](size_t inBlock, size_t tid) {
+        // Guarded kNN already has one query tile per worker. Splitting train tiles would restart exact heaps.
+        daal::conditional_static_threader_for(!refine && nOuterBlocks < 2 * nThreads, nInBlocks, [&](size_t inBlock, size_t tid) {
             const size_t j1    = inBlock * inBlockSize;
             const size_t j2    = (inBlock + 1 == nInBlocks ? inRows : j1 + inBlockSize);
             const size_t jSize = j2 - j1;
