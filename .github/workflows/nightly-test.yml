@@ -236,25 +236,6 @@ jobs:
               --make-symlinks-dereferenced \
               "${flags[@]}"
           fi
-      # Warn-only build-time ratio from the jobs API step timestamps; no build step changes.
-      # Only the fetch holds the token; a failed API call leaves an empty file, reported as skipped.
-      - name: Fetch job timings (build-time check)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MAKE_RUN_ID: ${{ github.event.workflow_run.id || inputs.source_run_id }}
-        run: |
-          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MAKE_RUN_ID}/jobs?per_page=100" > "$RUNNER_TEMP/make_jobs.json" || true
-          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" > "$RUNNER_TEMP/bazel_jobs.json" || true
-      - name: Compare build times (warn only)
-        env:
-          ONEDAL_MAX_BUILD_TIME_RATIO: "1.5"
-        run: |
-          # workflow_run runs main's YAML against the tested checkout; skip when it predates the script.
-          if [ -f dev/release_tests/compare_build_time.sh ]; then
-            dev/release_tests/compare_build_time.sh "$RUNNER_TEMP/make_jobs.json" "$RUNNER_TEMP/bazel_jobs.json"
-          else
-            echo "::warning::build-time check skipped: checkout predates dev/release_tests/compare_build_time.sh"
-          fi
       # Full clang release, host-only (--release_dpc=false), as the per-PR check
       # only analyses it. Runs last: a clang build moves bazel-bin to its own config.
       - name: Install Clang
@@ -269,6 +250,48 @@ jobs:
           CC: clang
           CXX: clang++
         run: bazel build //:release --release_dpc=false --cpu=avx2
+
+  # Its fetch step holds GH_TOKEN, so this job checks out the default branch only.
+  # Runs after bazel_lnx so its step timings are final; warn-only.
+  build_time_lnx:
+    name: Linux Bazel vs Make build time (warn only)
+    runs-on: ubuntu-26.04
+    needs: bazel_lnx
+    if: >-
+      ${{ always() && needs.bazel_lnx.result != 'skipped' }}
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    # A failure here reports on this job only; it never fails the nightly.
+    continue-on-error: true
+
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Trusted script only: the default branch, never the tested commit.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: dev/release_tests
+          persist-credentials: false
+      # Only this step holds the token. A failed API call leaves an empty file, reported as skipped.
+      - name: Fetch job timings (build-time check)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAKE_RUN_ID: ${{ github.event.workflow_run.id || inputs.source_run_id }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MAKE_RUN_ID}/jobs?per_page=100" > "$RUNNER_TEMP/make_jobs.json" || true
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" > "$RUNNER_TEMP/bazel_jobs.json" || true
+      - name: Compare build times (warn only)
+        env:
+          ONEDAL_MAX_BUILD_TIME_RATIO: "1.5"
+        run: |
+          # Skip while the default branch predates the script.
+          if [ -f dev/release_tests/compare_build_time.sh ]; then
+            dev/release_tests/compare_build_time.sh "$RUNNER_TEMP/make_jobs.json" "$RUNNER_TEMP/bazel_jobs.json"
+          else
+            echo "::warning::build-time check skipped: default branch predates dev/release_tests/compare_build_time.sh"
+          fi
 
   bazel_win:
     name: oneDAL Windows Bazel test
