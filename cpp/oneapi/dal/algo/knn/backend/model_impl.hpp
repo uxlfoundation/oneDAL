@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <memory>
 #include "oneapi/dal/algo/knn/common.hpp"
 #include "oneapi/dal/algo/knn/backend/model_interop.hpp"
 #include "oneapi/dal/backend/serialization.hpp"
@@ -37,6 +38,8 @@ public:
 };
 
 namespace backend {
+
+struct cpu_distance_cache;
 
 template <typename Task>
 using model_impl = detail::model_impl<Task>;
@@ -66,6 +69,15 @@ public:
         ar(data_, responses_);
     }
 
+    // Each inference retains its own immutable snapshot. Only the input tables are serialized.
+    std::shared_ptr<const cpu_distance_cache> get_distance_cache() const {
+        return std::atomic_load(&cache_);
+    }
+
+    void set_distance_cache(std::shared_ptr<const cpu_distance_cache> cache) {
+        std::atomic_store(&cache_, std::move(cache));
+    }
+
     table get_data() {
         return data_;
     }
@@ -75,6 +87,7 @@ public:
     }
 
 private:
+    std::shared_ptr<const cpu_distance_cache> cache_;
     table data_;
     table responses_;
 };

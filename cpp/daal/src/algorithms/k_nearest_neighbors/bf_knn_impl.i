@@ -61,7 +61,7 @@ public:
                                 DAAL_UINT64 resultsToEvaluate, const NumericTable * trainTable, const NumericTable * testTable,
                                 const NumericTable * trainLabelTable, NumericTable * testLabelTable, NumericTable * indicesTable,
                                 NumericTable * distancesTable, bf_knn_classification::prediction::internal::PairwiseDistanceType pairwiseDistance,
-                                const double minkowskiDegree)
+                                const double minkowskiDegree, services::SharedPtr<AdaptiveBF16Cache> * cache = nullptr)
     {
         using bf_knn_classification::prediction::internal::PairwiseDistanceType;
 
@@ -80,11 +80,14 @@ public:
             DAAL_CHECK_MALLOC(trainLabel);
         }
 
+        bool refine = false;
         services::SharedPtr<PairwiseDistances<FPType, cpu> > dist;
 
-        if (pairwiseDistance == PairwiseDistanceType::minkowski && minkowskiDegree == 2.0)
+        if (pairwiseDistance == PairwiseDistanceType::euclidean || (pairwiseDistance == PairwiseDistanceType::minkowski && minkowskiDegree == 2.0))
         {
-            dist.reset(new EuclideanDistances<FPType, cpu>(*testTable, *trainTable, true));
+            auto * euclidean = new EuclideanDistances<FPType, cpu>(*testTable, *trainTable, true);
+            dist.reset(euclidean);
+            refine = euclidean->prepareKnn(cache, k);
         }
         else if (pairwiseDistance == PairwiseDistanceType::minkowski)
         {
@@ -103,7 +106,7 @@ public:
             dist.reset(new EuclideanDistances<FPType, cpu>(*testTable, *trainTable, true));
         }
 
-        dist->init();
+        DAAL_CHECK_STATUS_VAR(dist->init());
 
         const size_t outBlockSize = 128;
         const size_t inBlockSize  = 128;
@@ -124,7 +127,8 @@ public:
 
             DAAL_CHECK_STATUS_THR(computeKNearestBlock(dist.get(), outerSize, inBlockSize, outerStart, nTrain, resultsToEvaluate, resultsToCompute,
                                                        nClasses, k, voteWeights, trainLabel, trainTable, testTable, testLabelTable, indicesTable,
-                                                       distancesTable, tlsDistances, tlsIdx, tlsKDistances, tlsKIndexes, tlsVoting, nOuterBlocks));
+                                                       distancesTable, tlsDistances, tlsIdx, tlsKDistances, tlsKIndexes, tlsVoting, nOuterBlocks,
+                                                       refine));
         });
 
         if (resultsToEvaluate & daal::algorithms::classifier::computeClassLabels)
@@ -179,7 +183,7 @@ protected:
                                           const NumericTable * trainTable, const NumericTable * testTable, NumericTable * testLabelTable,
                                           NumericTable * indicesTable, NumericTable * distancesTable, TlsMem<FPType, cpu> & tlsDistances,
                                           TlsMem<int, cpu> & tlsIdx, TlsMem<FPType, cpu> & tlsKDistances, TlsMem<int, cpu> & tlsKIndexes,
-                                          TlsMem<FPType, cpu> & tlsVoting, size_t nOuterBlocks)
+                                          TlsMem<FPType, cpu> & tlsVoting, size_t nOuterBlocks, bool refine)
     {
         const size_t inBlockSize = trainBlockSize;
         const size_t inRows      = nTrain;
@@ -241,6 +245,30 @@ protected:
                 {
                     DAAL_ASSERT(inRows + j1 <= static_cast<size_t>(services::internal::MaxVal<int>::get()));
                     DAAL_ASSERT(inRows + i * jSize <= static_cast<size_t>(services::internal::MaxVal<int>::get()));
+                    if (refine)
+                    {
+                        const size_t dim = trainTable->getNumberOfColumns();
+                        const FPType * x = testData + i * dim;
+                        for (size_t pos = 0; pos < indexes; ++pos)
+                        {
+                            const size_t j = idx[pos];
+                            if (distancesBuff[i * jSize + j] >= maxs[i]) continue;
+                            const FPType * y = trainData + j * dim;
+                            double sum       = 0;
+                            PRAGMA_OMP_SIMD_ARGS(reduction(+ : sum))
+                            for (size_t l = 0; l < dim; ++l)
+                            {
+                                const double delta = double(x[l]) - y[l];
+                                sum += delta * delta;
+                            }
+                            Neighbors point;
+                            point.index    = j1 + j;
+                            point.distance = static_cast<FPType>(sum);
+                            heapsLocal[i].replaceMaxIfNeeded(point, k);
+                            if (heapsLocal[i].size() == k) maxs[i] = heapsLocal[i].getMax()->distance;
+                        }
+                        continue;
+                    }
                     updateLocalNeighbours(indexes, idx, jSize, i, k, maxs, distancesBuff, j1, heapsLocal[i]);
                 }
             }
@@ -260,6 +288,7 @@ protected:
         }
 
         tlsTask.reduce([&](BruteForceTask * tls) {
+            if (!tls) return;
             HeapType * heapsLocal = tls->heapsData;
             for (size_t i = 0; i < iSize; i++)
             {
@@ -272,6 +301,7 @@ protected:
 
             delete tls;
         });
+        DAAL_CHECK_STATUS_VAR(safeStat.detach());
 
         for (size_t i = 0; i < iSize; i++)
         {
@@ -371,7 +401,7 @@ protected:
             heap.replaceMaxIfNeeded(neigh, k);
         }
 
-        maxs[i] = heap.getMax()->distance;
+        if (heap.size() == k) maxs[i] = heap.getMax()->distance;
     }
 
     services::Status uniformWeightedVoting(const size_t nClasses, const size_t k, const size_t n, const size_t nTrain, int * indices,

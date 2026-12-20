@@ -40,9 +40,10 @@ using namespace algorithms::internal;
 
 struct KernelParameter : bf_knn_classification::Parameter
 {
-    bf_knn_classification::VoteWeights voteWeights = bf_knn_classification::VoteWeights::voteUniform;
-    PairwiseDistanceType pairwiseDistance          = PairwiseDistanceType::minkowski;
-    double minkowskiDegree                         = 2.0;
+    bf_knn_classification::VoteWeights voteWeights                 = bf_knn_classification::VoteWeights::voteUniform;
+    PairwiseDistanceType pairwiseDistance                          = PairwiseDistanceType::minkowski;
+    services::SharedPtr<daal::internal::AdaptiveBF16Cache> * cache = nullptr;
+    double minkowskiDegree                                         = 2.0;
 };
 
 template <typename algorithmFpType, CpuType cpu>

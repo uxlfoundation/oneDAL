@@ -31,6 +31,10 @@ namespace oneapi::dal::knn::backend {
 
 using dal::backend::context_cpu;
 
+struct cpu_distance_cache {
+    daal::services::SharedPtr<daal::internal::AdaptiveBF16Cache> value;
+};
+
 namespace daal_knn = daal::algorithms::bf_knn_classification;
 namespace daal_classifier = daal::algorithms::classifier;
 namespace interop = dal::backend::interop;
@@ -107,10 +111,16 @@ static infer_result<Task> call_daal_kernel(const context_cpu& ctx,
     const auto daal_voting_mode = convert_to_daal_bf_voting_mode(desc.get_voting_mode());
     daal_parameter.voteWeights = daal_voting_mode;
 
-    check_infer_column_count(dynamic_cast_to_knn_model<Task, brute_force_model_impl<Task>>(m)
-                                 ->get_data()
-                                 .get_column_count(),
-                             data.get_column_count());
+    const auto trained = dynamic_cast_to_knn_model<Task, brute_force_model_impl<Task>>(m);
+    check_infer_column_count(trained->get_data().get_column_count(), data.get_column_count());
+    std::shared_ptr<const cpu_distance_cache> previous;
+    cpu_distance_cache local;
+    if constexpr (std::is_same_v<Float, float>) {
+        previous = trained->get_distance_cache();
+        if (previous)
+            local.value = previous->value;
+        daal_parameter.cache = &local.value;
+    }
     const auto model_ptr = convert_onedal_to_daal_knn_model<Float, Task>(m);
 
     interop::status_to_exception(
@@ -121,6 +131,10 @@ static infer_result<Task> call_daal_kernel(const context_cpu& ctx,
                                                                daal_indices.get(),
                                                                daal_distances.get(),
                                                                &daal_parameter));
+
+    if (local.value.get() && (!previous || previous->value.get() != local.value.get())) {
+        trained->set_distance_cache(std::make_shared<cpu_distance_cache>(local));
+    }
 
     auto result = infer_result<Task>{}.set_result_options(desc.get_result_options());
 

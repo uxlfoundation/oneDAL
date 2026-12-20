@@ -60,8 +60,14 @@ DAAL_EXPORT DAAL_UINT64 daal_serv_cpu_feature_detect();
  *     and explicit user/frontend opt-in. Unsupported algorithms, unsupported
  *     hardware, and allocation failures still fall back to the regular path.
  *
+ *   adaptive_bf16
+ *     Experimental dense FP32 Euclidean brute-force kNN filter.
+ *     Use up to two BF16 products for pruning and refine candidates directly.
+ *     ONEDAL_ADAPTIVE_KNN_ONE_PRODUCT=1 allows rounding both operands.
+ *     ONEDAL_ADAPTIVE_BF16_MAX_MB limits prepared buffers per call (default 256).
+ *
  * Activation:
- *   env var:       ONEDAL_FLOAT32_MATMUL_PRECISION=ALLOW_BF16 or REQUIRE_BF16
+ *   env var:       ONEDAL_FLOAT32_MATMUL_PRECISION=ALLOW_BF16, REQUIRE_BF16 or ADAPTIVE_BF16
  *   programmatic:  daal_set_float32_matmul_precision(daal::internal::Float32MatmulPrecision::allow_bf16)
  *                 or daal_set_float32_matmul_precision(daal::internal::Float32MatmulPrecision::require_bf16)
  *
@@ -74,11 +80,12 @@ namespace internal
 {
 enum Float32MatmulPrecision
 {
-    strict       = 0, /*!< Full float32, IEEE-754, bit-exact (default). */
-    allow_bf16   = 1, /*!< Allow BF16 operands where oneDAL deems accuracy impact acceptable.
+    strict        = 0, /*!< Full float32, IEEE-754, bit-exact (default). */
+    allow_bf16    = 1, /*!< Allow BF16 operands where oneDAL deems accuracy impact acceptable.
                        *   Accumulation and output remain float32. */
-    require_bf16 = 2, /*!< Use BF16 operands for supported operations on supported hardware.
+    require_bf16  = 2, /*!< Use BF16 operands for supported operations on supported hardware.
                        *   Accumulation and output remain float32. */
+    adaptive_bf16 = 3
 };
 } // namespace internal
 } // namespace daal
