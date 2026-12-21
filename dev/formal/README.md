@@ -21,7 +21,8 @@ a model checker (TLA+) and a proof assistant (Lean 4) find, and what do they
 cost? It covers a single code path, the GPU dense `basic_statistics` compute
 (`cpp/oneapi/dal/algo/basic_statistics/backend/gpu/compute_kernel_dense_impl_dpc.cpp`),
 plus the CPU (DAAL) `low_order_moments` merge that implements the same math.
-Nothing here is built or run by the library build or CI.
+The models and experiments run on demand. A CI notice flags edits to the
+mapped GPU declarations.
 
 ## The idea
 
@@ -230,6 +231,8 @@ IEEE rounding. The cost grows faster than the benefit there.
 | Numeric harness per algorithm | 0.5 day | none unless the API changes |
 | CI, if adopted | one path-filtered job: TLC in seconds, Lean 3-5 min with a cached Mathlib | the cache is about 5 GB |
 
-The main long-term risk is drift: a model that still passes after the code
-changed proves nothing. A path filter that flags a PR changing a mapped file
-without touching its model would keep the two together.
+The [Formal model drift workflow](../../.github/workflows/formal-model-drift.yml)
+posts a non-blocking annotation if a PR changes `get_row_block_count`,
+`block_processor_kernel`, `compute_by_blocks`, `merge_blocks`, or
+`merge_blocks_kernel` without updating `dev/formal/`. When an annotation
+appears, check the mapping table and update the recorded `main` revision.
