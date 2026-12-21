@@ -164,12 +164,13 @@ cached actions excluded from compile time.
 `CANDIDATES.md` sorts components into removal tiers:
 
 - T1 drop: no A and no P lines. Only examples or oneDAL tests run it, or nothing does.
-- T1i review API: as T1, with documented public API, headers included by another
-  algorithm, or a shared kernel that still runs. The report assigns zero removable
-  lines until a source review identifies what can go. `newton_cg` supplies the
+- T1i review API: as T1, with an explicit public API entry in `candidates.py`,
+  headers included by another algorithm, or a shared kernel that still runs.
+  The report assigns zero removable lines. `newton_cg` supplies the
   public optimizer descriptor for logistic regression, and `logloss_objective`
   supplies the descriptor accepted by the public `objective_function` API.
-  These descriptors have no separate compute entry point. See the
+  These descriptors have no separate compute entry point. The script explicitly
+  lists `logloss_objective` and `objective_function` for API review. See the
   [objective-function API docs](../../../docs/source/api/algorithms/objective-function/logloss.rst).
 - T2 deprecate: no A lines, but the daal4py public API runs it. Removal needs a
   daal4py deprecation cycle.

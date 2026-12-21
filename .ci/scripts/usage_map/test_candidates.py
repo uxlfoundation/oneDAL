@@ -43,6 +43,11 @@ class CandidatesTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             output = Path(directory, "out-cov2")
             output.mkdir()
+            intent = Path(directory, "intent.json")
+            intent.write_text(json.dumps({
+                "oneapi:cosine_distance": {"intent": "grow", "why": "planned use"},
+                "oneapi:newton_cg": {"intent": "keep", "why": "public descriptor"},
+            }), encoding="utf-8")
             (output / "data.json").write_text(json.dumps(data), encoding="utf-8")
             (output / "functions.csv").write_text(
                 "groups,file,api,component,sub\n"
@@ -50,7 +55,7 @@ class CandidatesTest(unittest.TestCase):
                 encoding="utf-8",
             )
             env = dict(os.environ, USAGE_MAP_WORK=directory, USAGE_MAP_SRC=str(SCRIPTS.parents[2]),
-                       USAGE_MAP_INTENT=str(SCRIPTS / "intent.json"))
+                       USAGE_MAP_INTENT=str(intent))
             result = subprocess.run(
                 [sys.executable, str(SCRIPTS / "candidates.py"), "cov2"],
                 env=env,

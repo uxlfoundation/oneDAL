@@ -18,8 +18,8 @@
 
 Removal candidates per component/sub: tier by what still runs it.
   T1 drop: no real (A) and no daal4py-public (P) lines -> only examples/own tests or nothing
-  T1i review API: as T1, with documented public API, an include from another algorithm,
-      or shared-kernel coverage. Review the API before estimating removable lines.
+  T1i review API: as T1, with an explicit public API entry, an include from another
+      algorithm, or shared-kernel coverage. Review the API before estimating removable lines.
   T2 deprecate: no A, some P -> only daal4py public API keeps it (needs deprecation cycle)
   T2s deprecate API: has P and sklearnex runs the same algorithm (here or in its oneAPI
       counterpart) -> daal4py wrapper and DAAL public API can be deprecated, the kernel stays
@@ -66,7 +66,7 @@ def t2m_note(p):
             f"move off daal4py, bridges: {br}")
 
 T1I = "T1i review API"
-DOCUMENTED_PUBLIC_API = {"logloss_objective", "objective_function"}
+PUBLIC_APIS_TO_REVIEW = {"logloss_objective", "objective_function"}
 
 # Public-API components whose kernel lives in a shared primitive.
 KERNELS = {"logloss_objective": "backend/primitives/objective_function",
@@ -112,7 +112,7 @@ rows = []
 for c in d["components"]:
     api, comp = c["api"], c["comp"]
     users, k = internal(api, comp)
-    public_api = api == "oneapi" and comp in DOCUMENTED_PUBLIC_API
+    public_api = api == "oneapi" and comp in PUBLIC_APIS_TO_REVIEW
     for s, v in c["subs"].items():
         L = v["lines"]
         dead = v["C"] + v["B"] + v["E"]
