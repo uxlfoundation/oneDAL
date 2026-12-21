@@ -39,4 +39,24 @@ TEST("set_compute_intercept sets the flag and chains", "[linear_regression][desc
     REQUIRE(desc.get_compute_intercept());
 }
 
+// The intercept result option needs compute_intercept, whichever of the two is set first.
+TEST("intercept result option and compute_intercept(false) conflict in either order",
+     "[linear_regression][descriptor]") {
+    using desc_t = descriptor<float, method::norm_eq, task::regression>;
+
+    desc_t intercept_first;
+    intercept_first.set_result_options(result_options::intercept);
+    REQUIRE_THROWS_AS(intercept_first.set_compute_intercept(false), domain_error);
+    REQUIRE(intercept_first.get_compute_intercept());
+
+    desc_t flag_first;
+    flag_first.set_compute_intercept(false);
+    REQUIRE_THROWS_AS(flag_first.set_result_options(result_options::intercept), domain_error);
+
+    desc_t coefficients_only;
+    coefficients_only.set_result_options(result_options::coefficients);
+    REQUIRE_NOTHROW(coefficients_only.set_compute_intercept(false));
+    REQUIRE_FALSE(coefficients_only.get_compute_intercept());
+}
+
 } // namespace oneapi::dal::linear_regression::test
