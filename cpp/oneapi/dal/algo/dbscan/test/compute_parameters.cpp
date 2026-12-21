@@ -138,6 +138,11 @@ TEMPLATE_LIST_TEST_M(dbscan_params_test,
             this->template pull<std::int32_t>(brute.get_responses()));
     REQUIRE(this->template pull<std::int32_t>(kd_tree.get_core_flags()) ==
             this->template pull<std::int32_t>(brute.get_core_flags()));
+    // Zero core observations give empty tables on both paths, not 0 x 0 homogen
+    REQUIRE(kd_tree.get_core_observation_indices().get_kind() ==
+            brute.get_core_observation_indices().get_kind());
+    REQUIRE(kd_tree.get_core_observations().get_kind() ==
+            brute.get_core_observations().get_kind());
     REQUIRE(this->template pull<std::int32_t>(kd_tree.get_core_observation_indices()) ==
             this->template pull<std::int32_t>(brute.get_core_observation_indices()));
     REQUIRE(this->template pull<float_t>(kd_tree.get_core_observations()) ==

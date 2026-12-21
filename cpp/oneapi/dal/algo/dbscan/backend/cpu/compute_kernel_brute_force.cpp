@@ -189,12 +189,13 @@ static result_t compute_kd_tree(const descriptor_t& desc, const table& data, con
             core_count += flag;
         }
         if (core_count == 0) {
-            // No core observations: empty tables, as the DAAL kernel returns
+            // No core observations: empty tables (kind "empty", not a 0 x 0
+            // homogen table), as the DAAL kernel returns
             if (need_indices) {
-                results.set_core_observation_indices(dal::homogen_table{});
+                results.set_core_observation_indices(dal::table{});
             }
             if (need_observations) {
-                results.set_core_observations(dal::homogen_table{});
+                results.set_core_observations(dal::table{});
             }
             return results;
         }
