@@ -29,6 +29,7 @@ inline constexpr size_t adaptiveBF16BudgetBytes = 256 * 1024 * 1024;
     #include <cstring>
     #include <limits>
     #include <type_traits>
+    #include "data_management/data/homogen_numeric_table.h"
     #include "src/data_management/service_numeric_table.h"
     #include "src/externals/service_blas.h"
     #include "src/threading/threading.h"
@@ -131,8 +132,9 @@ public:
         const size_t blocks    = 1 + (count - 1) / chunk;
         if (_flags.size() != blocks && !_flags.reset(blocks)) return false;
 
+        const unsigned prefix = classify(src, services::internal::min<cpu, size_t>(count, 128));
         // A mixed prefix fixes the representation. Validate the remaining magnitudes while packing.
-        if (allowResidual && !roundOnly && needsSplit(src, count))
+        if (allowResidual && !roundOnly && (prefix & needsResidual) && (prefix & offGrid))
         {
             if (_lo.size() != count && !_lo.reset(count)) return false;
             _scale   = 1.f;
@@ -163,10 +165,13 @@ public:
             return true;
         }
 
+        // Predict the scale only for packing. The full scan decides whether the packed values are usable.
+        const bool packBytes = (prefix & needsResidual) && !(prefix & offGrid);
         threader_for_optional(blocks, 1, [&](size_t block) {
             const size_t begin = block * chunk;
             const size_t end   = services::internal::min<cpu, size_t>(begin + chunk, count);
-            _flags[block]      = classify(src + begin, end - begin);
+            _flags[block]      = packBytes ? classify<true>(src + begin, end - begin, _hi.get() + begin) :
+                                             classify<false>(src + begin, end - begin, _hi.get() + begin);
         });
         unsigned flags = 0;
         for (size_t i = 0; i < blocks; i++) flags |= _flags[i];
@@ -175,11 +180,14 @@ public:
         _rounded = (flags & needsResidual) && (flags & offGrid);
         _split   = _rounded && !roundOnly;
         if (_split && !allowResidual) return false;
+        const bool repack = packBytes != (_scale == byteScale);
+        if (!repack && !_split) return true;
         if (_split && _lo.size() != count && !_lo.reset(count)) return false;
         threader_for_optional(blocks, 1, [&](size_t block) {
             const size_t begin = block * chunk;
             const size_t end   = services::internal::min<cpu, size_t>(begin + chunk, count);
-            for (size_t i = begin; i < end; i++) _hi[i] = roundToBF16(src[i] * _scale);
+            if (repack)
+                for (size_t i = begin; i < end; i++) _hi[i] = roundToBF16(src[i] * _scale);
             if (_split)
             {
                 for (size_t i = begin; i < end; i++)
@@ -223,7 +231,8 @@ private:
         offGrid       = 4
     };
     static bool invalidMagnitude(uint32_t magnitude) { return (magnitude && magnitude < 0x26800000U) || magnitude >= 0x59800000U; }
-    static unsigned classify(const float * src, size_t count)
+    template <bool packBytes = false>
+    static unsigned classify(const float * src, size_t count, MKL_BF16 * dst = nullptr)
     {
         unsigned flags = 0;
         PRAGMA_OMP_SIMD_ARGS(reduction(| : flags))
@@ -237,6 +246,7 @@ private:
             flags |= (bits & 0xffffU) ? needsResidual : 0;
             // A normalized byte can be recovered without a second component.
             const float scaled = magnitude <= 0x3f800000U ? src[i] * byteScale : -1.f;
+            if (dst) dst[i] = roundToBF16(packBytes ? scaled : src[i]);
             // Division by 255 may be compiled as multiplication by a rounded reciprocal.
             const float error = std::abs(scaled - std::floor(scaled + 0.5f));
             flags |= (scaled < 0 || error > scaled * std::numeric_limits<float>::epsilon()) ? offGrid : 0;
@@ -285,17 +295,35 @@ template <CpuType cpu>
 struct AdaptiveKernelProduct
 {
     AdaptiveBF16Operand<cpu> left, right;
-    bool ready = false;
+    bool ready  = false;
+    bool shared = false;
+
+    const AdaptiveBF16Operand<cpu> & rhs() const { return shared ? left : right; }
 
     void prepare(const NumericTable & a, const NumericTable & b, AdaptiveWorkload op, const AdaptiveGemmParameters & params)
     {
         const size_t m = a.getNumberOfRows(), n = b.getNumberOfRows(), k = a.getNumberOfColumns();
+        ready = shared = false;
         if (!useAdaptiveBF16(m, n, k, params) || k != b.getNumberOfColumns()) return;
+        // Share only within this call, while both tables own the same contiguous FP32 storage.
+        if (m == n && a.getDataLayout() == NumericTableIface::aos && b.getDataLayout() == NumericTableIface::aos)
+        {
+            using Table    = data_management::HomogenNumericTable<float>;
+            const auto * x = dynamic_cast<const Table *>(&a);
+            const auto * y = dynamic_cast<const Table *>(&b);
+            shared         = x && y && x->getArray() && x->getArray() == y->getArray();
+        }
         AdaptiveBF16Budget budget;
-        if (!budget.take(m, k) || !budget.take(n, k)) return;
+        if (!budget.take(m, k) || (!shared && !budget.take(n, k))) return;
         // Only linear products can use the two first-order corrections together.
         const bool linear = op == AdaptiveWorkload::linear && params.maxProducts >= 2;
         const bool three  = linear && params.maxProducts == 3;
+        if (shared)
+        {
+            if (!three && left.needsSplit(a)) return;
+            ready = left.prepare(a, three);
+            return;
+        }
         if (left.needsSplit(a) && (!linear || (!three && right.needsSplit(b)))) return;
         ready = left.prepare(a, linear) && right.prepare(b, linear && (three || !left.hasResidual()));
     }

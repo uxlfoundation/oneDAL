@@ -205,7 +205,7 @@ services::Status KernelImplPolynomial<defaultDense, algorithmFPType, cpu>::compu
                 {
                     if (product.ready)
                     {
-                        product.left.multiply(product.right, startRow1, startRow2, nRowsInBlock1, nRowsInBlock2, nFeatures, alpha, beta, dataR,
+                        product.left.multiply(product.rhs(), startRow1, startRow2, nRowsInBlock1, nRowsInBlock2, nFeatures, alpha, beta, dataR,
                                               nVectors2);
                         if (shift != 0)
                             for (size_t i = 0; i < nRowsInBlock1; ++i)

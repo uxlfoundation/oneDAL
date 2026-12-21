@@ -113,7 +113,16 @@ radius. Small changes can still affect clustering and the ordering of
 near-equal distances. No speedup or bitwise equivalence is guaranteed.
 
 Prepared operands share an internal budget of 256 MiB per operation.
-If preparation would exceed it, the operation can use FP32 instead.
+Linear and RBF kernels can reuse a single packed operand within a call
+when both inputs have the same shape and refer to the same contiguous
+row-major FP32 buffer. This counts once against the budget. Equal values
+in separate buffers are packed separately. These kernels prepare the
+inputs again on the next call.
+
+Preparation can check and pack values in one pass. The first values
+suggest a scale, but the full input determines the representation.
+A later value can require another pass or FP32.
+If preparation would exceed the budget, the operation can use FP32 instead.
 The budget does not cap process memory, output tables or backend workspace.
 A model can retain a training snapshot across calls. Benchmark the first
 call and repeated calls separately, including the cost of validation,

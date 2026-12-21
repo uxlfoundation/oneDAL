@@ -228,7 +228,7 @@ services::Status KernelImplRBF<defaultDense, algorithmFPType, cpu>::computeInter
                 {
                     if (product.ready)
                     {
-                        product.left.multiply(product.right, startRow1, startRow2, nRowsInBlock1, nRowsInBlock2, nFeatures, 1.f, 0.f, mklBuff,
+                        product.left.multiply(product.rhs(), startRow1, startRow2, nRowsInBlock1, nRowsInBlock2, nFeatures, 1.f, 0.f, mklBuff,
                                               blockSize);
                         for (size_t i = 0; i < nRowsInBlock1; ++i)
                         {
