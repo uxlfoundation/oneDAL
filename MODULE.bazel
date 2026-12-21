@@ -18,7 +18,7 @@ module(name = "onedal")
 
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
-bazel_dep(name = "rules_cc", version = "0.2.29")
+bazel_dep(name = "rules_cc", version = "0.2.31")
 bazel_dep(name = "rules_shell", version = "0.10.0")
 bazel_dep(name = "fmt", version = "12.2.1")
 
@@ -76,6 +76,10 @@ ccl_repo(name = "ccl")
 dpl_repo = use_repo_rule("@onedal//dev/bazel/deps:dpl.bzl", "dpl_repo")
 
 dpl_repo(name = "dpl")
+
+simd_sort_repo = use_repo_rule("@onedal//dev/bazel/deps:simd_sort.bzl", "simd_sort_repo")
+
+simd_sort_repo(name = "simd_sort")
 
 mkl_repo = use_repo_rule("@onedal//dev/bazel/deps:mkl.bzl", "mkl_repo")
 

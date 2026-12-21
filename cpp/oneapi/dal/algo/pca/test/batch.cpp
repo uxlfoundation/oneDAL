@@ -75,6 +75,38 @@ TEMPLATE_LIST_TEST_M(pca_batch_test,
 }
 
 TEMPLATE_LIST_TEST_M(pca_batch_test,
+                     "pca explained variances ratio is eigenvalues over total variance",
+                     "[pca][integration][batch]",
+                     pca_types_cov) {
+    SKIP_IF(this->not_float64_friendly());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    const auto pca_desc = this->get_descriptor(0, true).set_result_options(
+        pca::result_options::eigenvectors | pca::result_options::eigenvalues |
+        pca::result_options::vars | pca::result_options::means |
+        pca::result_options::explained_variances_ratio);
+    const auto gold_data = this->get_gold_data();
+
+    for (int fit = 0; fit < 4; ++fit) {
+        const auto result = te::train(this->get_policy(), pca_desc, gold_data);
+        const auto eigenvalues = row_accessor<const Float>(result.get_eigenvalues()).pull();
+        const auto vars = row_accessor<const Float>(result.get_variances()).pull();
+        const auto ratios =
+            row_accessor<const Float>(result.get_explained_variances_ratio()).pull();
+
+        double total = 0;
+        for (std::int64_t j = 0; j < vars.get_count(); ++j) {
+            total += vars[j];
+        }
+        REQUIRE(ratios.get_count() == eigenvalues.get_count());
+        for (std::int64_t i = 0; i < ratios.get_count(); ++i) {
+            CAPTURE(fit, i, ratios[i], eigenvalues[i], total);
+            REQUIRE(std::abs(double(ratios[i]) - double(eigenvalues[i]) / total) <= 1e-5);
+        }
+    }
+}
+
+TEMPLATE_LIST_TEST_M(pca_batch_test,
                      "pca common flow higgs",
                      "[external-dataset][pca][integration][batch]",
                      pca_types) {
