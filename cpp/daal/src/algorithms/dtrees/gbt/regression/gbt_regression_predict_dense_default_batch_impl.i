@@ -583,8 +583,8 @@ algorithmFPType PredictRegressionTask<algorithmFPType, cpu>::predictByTrees(size
 #if defined(__AVX2__)
         if constexpr (std::is_same<algorithmFPType, float>::value && !hasUnorderedFeatures && !hasAnyMissing)
         {
-            if (_compactPlan)
-                gbt::prediction::internal::compactWalk<cpu>(*_compactPlan, x, iTree, iTree + nInBlock, v);
+            if (const auto plan = _compactPlan ? _compactPlan : _batchPlan)
+                gbt::prediction::internal::compactWalk<cpu>(*plan, x, iTree, iTree + nInBlock, v);
             else
                 gbt::prediction::internal::predictForTreesVector<algorithmFPType, TreeType, cpu, hasUnorderedFeatures, hasAnyMissing, maxBlockSize>(
                     _aTree.get() + iTree, nInBlock, _featHelper, x, v, dispatcher);

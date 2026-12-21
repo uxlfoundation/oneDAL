@@ -103,7 +103,8 @@ services::Status PredictRegressionTaskBase<algorithmFPType, cpu>::run(algorithmF
         dtrees::prediction::internal::ForestBlock<cpu> packed;
         // Keep block reads for converted inputs and avoid packing small batches.
         if (dim.nRowsTotal >= 128 && dim.nTreeBlocks == 1 && dynamic_cast<const data_management::HomogenNumericTable<float> *>(_data)
-            && !_featHelper.hasUnorderedFeatures() && packed.prepare(cache, _aTree.get(), nTreesTotal, dim.nCols, dim.nRowsTotal))
+            && !_featHelper.hasUnorderedFeatures()
+            && packed.prepare(cache, _aTree.get(), nTreesTotal, dim.nCols, dim.nRowsTotal, dim.nRowsTotal >= 1024 ? 8 : 2))
         {
             ReadRows<algorithmFPType, cpu> input(const_cast<NumericTable *>(_data), 0, dim.nRowsTotal);
             DAAL_CHECK_BLOCK_STATUS(input);

@@ -313,7 +313,7 @@ class ForestBlock
     const ForestPlan * packed = nullptr;
 
 public:
-    bool prepare(ForestCache & cache, const DecisionTreeTable * const * trees, size_t count, size_t cols, size_t rows)
+    bool prepare(ForestCache & cache, const DecisionTreeTable * const * trees, size_t count, size_t cols, size_t rows, size_t nodesPerRow = 2)
     {
         if (rows > INT32_MAX || rows < 128 || cols > 32768 || !cols || !count) return false;
         packed = cache.get([&]() -> std::unique_ptr<ForestPlan> {
@@ -324,7 +324,7 @@ public:
                 if (!n || n > 65535 || n > INT32_MAX - total) return nullptr;
                 total += n;
             }
-            if (total / count / 2 > rows || total > (1u << 23)) return nullptr;
+            if (total / count / nodesPerRow > rows || total > (1u << 23)) return nullptr;
             std::unique_ptr<ForestPlan> plan(new (std::nothrow) ForestPlan);
             if (!plan) return nullptr;
             plan->columns   = cols;
