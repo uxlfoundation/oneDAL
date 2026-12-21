@@ -21,8 +21,7 @@ namespace oneapi::dal::kmeans::bench {
 
 namespace tb = oneapi::dal::test::bench;
 
-// Lloyd's method from fixed random centroids. A zero accuracy threshold makes every case run
-// exactly `max_iteration_count` iterations, so the work does not depend on convergence.
+// Lloyd's method can converge before the iteration limit even with a zero threshold.
 template <typename Float>
 static void kmeans_lloyd_train(benchmark::State& state) {
     const std::int64_t rows = state.range(0);
@@ -40,12 +39,12 @@ static void kmeans_lloyd_train(benchmark::State& state) {
     tb::train(desc, x, centroids);
     for (auto _ : state) {
         auto result = tb::train(desc, x, centroids);
-        done_iterations = result.get_iteration_count();
+        done_iterations += result.get_iteration_count();
         benchmark::DoNotOptimize(result);
     }
-    // Shows when a case converged before `iterations`, which would make it cheaper.
-    state.counters["lloyd_iters"] = static_cast<double>(done_iterations);
-    state.SetItemsProcessed(state.iterations() * rows * iterations);
+    state.counters["lloyd_iters"] = benchmark::Counter(static_cast<double>(done_iterations),
+                                                       benchmark::Counter::kAvgIterations);
+    state.SetItemsProcessed(rows * done_iterations);
 }
 
 // Shapes from the onedal-benchmarks synthetic k-means cases.
