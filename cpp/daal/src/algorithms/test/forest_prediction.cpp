@@ -104,5 +104,72 @@ TEST("Forest normalizes hard and soft votes across a vector boundary", "[unit][f
         }
     }
 }
+
+struct OutputTable : HomogenNumericTable<double>
+{
+    OutputTable(double * data, size_t columns) : HomogenNumericTable<double>(data, columns, 1) {}
+
+    using HomogenNumericTable<double>::getBlockOfRows;
+    using HomogenNumericTable<double>::releaseBlockOfRows;
+
+    services::Status getBlockOfRows(size_t start, size_t count, ReadWriteMode mode, BlockDescriptor<float> & block) override
+    {
+        if (failGet) return services::ErrorIncorrectParameter;
+        auto status = HomogenNumericTable<double>::getBlockOfRows(start, count, mode, block);
+        if (status.ok() && mode == writeOnly) std::fill_n(block.getBlockPtr(), getNumberOfColumns(), -99.0f);
+        return status;
+    }
+
+    services::Status releaseBlockOfRows(BlockDescriptor<float> & block) override
+    {
+        ++releases;
+        auto status = HomogenNumericTable<double>::releaseBlockOfRows(block);
+        if (failRelease) return services::ErrorIncorrectParameter;
+        return status;
+    }
+
+    bool failGet     = false;
+    bool failRelease = false;
+    int releases     = 0;
+};
+
+TEST("Forest reports output errors and never publishes an unwritten label", "[unit][forest][output_error]")
+{
+    for (int failure : { 0, 1, 2 })
+    {
+        CAPTURE(failure);
+        float x      = 1;
+        double label = -7, probabilities[2] = { -7, -7 };
+        prediction::Batch<float> batch(2);
+        batch.input.set(cp::model, makeForest(1));
+        batch.input.set(cp::data, HomogenNumericTable<float>::create(&x, 1, 1));
+        batch.parameter().resultsToEvaluate = classifier::computeClassLabels | classifier::computeClassProbabilities;
+        services::SharedPtr<OutputTable> labels(new OutputTable(&label, 1));
+        services::SharedPtr<OutputTable> probs(new OutputTable(probabilities, 2));
+        cp::ResultPtr result(new cp::Result());
+        result->set(cp::prediction, labels);
+        result->set(cp::probabilities, probs);
+        REQUIRE(batch.setResult(result).ok());
+        probs->failGet      = failure == 0;
+        probs->failRelease  = failure == 1;
+        labels->failRelease = failure == 2;
+#ifdef DAAL_NOTHROW_EXCEPTIONS
+        CHECK_FALSE(batch.compute().ok());
+#else
+        CHECK_THROWS_AS(batch.compute(), services::Exception);
+#endif
+        if (failure != 2) CHECK(label == -7);
+        CHECK(labels->releases == (failure == 2 ? 1 : 0));
+        CHECK(probs->releases == (failure == 0 ? 0 : 1));
+        label = probabilities[0] = probabilities[1] = -7;
+        probs->failGet = probs->failRelease = labels->failRelease = false;
+        REQUIRE(batch.compute().ok());
+        CHECK(label == 1);
+        CHECK(probabilities[0] == 0);
+        CHECK(labels->releases == (failure == 2 ? 2 : 1));
+        CHECK(probs->releases == (failure == 0 ? 1 : 2));
+        CHECK(probabilities[1] == 1);
+    }
+}
 } // namespace
 } // namespace daal::algorithms::decision_forest::classification

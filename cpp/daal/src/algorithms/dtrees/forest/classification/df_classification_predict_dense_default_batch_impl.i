@@ -178,6 +178,8 @@ protected:
 
     Status predictByBlocksOfTrees(const size_t nTreesTotal, const DimType & dim, algorithmFPType * const aClsCounters);
 
+    Status publishOneRow(const double * votes, size_t nTrees);
+
     Status predictOneRowByAllTrees(const size_t nTreesTotal);
 
     size_t getMaxClass(const algorithmFPType * const counts) const
@@ -722,11 +724,39 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByAllTrees(const 
     return safeStat.detach();
 }
 
+// Acquire only when the complete row is ready. A converted write-only block
+// publishes its contents on release, even when a later acquisition fails.
+template <typename FPType, typename Fill>
+DAAL_FORCEINLINE Status publishForestRow(NumericTable * table, Fill fill)
+{
+    if (!table) return Status();
+    if (auto * direct = dynamic_cast<HomogenNumericTable<FPType> *>(table))
+    {
+        fill(direct->getArray());
+        return Status();
+    }
+    BlockDescriptor<FPType> block;
+    const Status status = table->getBlockOfRows(0, 1, writeOnly, block);
+    DAAL_CHECK_STATUS_VAR(status);
+    fill(block.getBlockPtr());
+    return table->releaseBlockOfRows(block);
+}
+
+template <typename algorithmFPType, CpuType cpu>
+Status PredictClassificationTask<algorithmFPType, cpu>::publishOneRow(const double * votes, size_t nTrees)
+{
+    const Status status = publishForestRow<algorithmFPType>(_prob, [&](algorithmFPType * probabilities) {
+        PRAGMA_OMP_SIMD
+        for (size_t j = 0; j < _nClasses; ++j) probabilities[j] = votes[j] / nTrees;
+    });
+    DAAL_CHECK_STATUS_VAR(status);
+    return publishForestRow<algorithmFPType>(
+        _res, [&](algorithmFPType * label) { label[0] = algorithmFPType(services::internal::getMaxElementIndex<double, cpu>(votes, _nClasses)); });
+}
+
 template <typename algorithmFPType, CpuType cpu>
 DAAL_FORCEINLINE Status PredictClassificationTask<algorithmFPType, cpu>::predictOneRowByAllTrees(const size_t nTreesTotal)
 {
-    WriteOnlyRows<algorithmFPType, cpu> resBD;
-    WriteOnlyRows<algorithmFPType, cpu> probBD;
     ReadRows<algorithmFPType, cpu> xBD;
     if (_nClasses != _cachedNClasses)
     {
@@ -749,36 +779,6 @@ DAAL_FORCEINLINE Status PredictClassificationTask<algorithmFPType, cpu>::predict
         _sumTreeSize     = 0;
     }
 
-    algorithmFPType * resPtr  = nullptr;
-    algorithmFPType * probPtr = nullptr;
-
-    const HomogenNumericTable<algorithmFPType> * const resNT  = dynamic_cast<HomogenNumericTable<algorithmFPType> *>(_res);
-    const HomogenNumericTable<algorithmFPType> * const probNT = dynamic_cast<HomogenNumericTable<algorithmFPType> *>(_prob);
-    const size_t nRows                                        = _data->getNumberOfRows();
-    if (resNT == nullptr)
-    {
-        resBD.set(_res, 0, nRows);
-        DAAL_CHECK_BLOCK_STATUS(resBD);
-        resPtr = resBD.get();
-    }
-    else
-    {
-        resPtr = resNT->getArray();
-    }
-
-    if (probNT == nullptr)
-    {
-        probBD.set(_prob, 0, nRows);
-        DAAL_CHECK_BLOCK_STATUS(probBD);
-        probPtr = probBD.get();
-    }
-    else
-    {
-        probPtr = probNT->getArray();
-    }
-
-    daal::SafeStatus safeStat;
-
     const HomogenNumericTable<algorithmFPType> * const hmgData = dynamic_cast<const HomogenNumericTable<algorithmFPType> *>(_data);
     if (hmgData == nullptr)
     {
@@ -795,27 +795,13 @@ DAAL_FORCEINLINE Status PredictClassificationTask<algorithmFPType, cpu>::predict
     const Status step = predictByTreesWithoutConversion(0, nTreesTotal, x_ptr, prob_d);
     DAAL_CHECK_STATUS_VAR(step);
 
-    if (_res)
-    {
-        resPtr[0] = algorithmFPType(services::internal::getMaxElementIndex<double, cpu>(prob_d, _nClasses));
-    }
-    if (probPtr != nullptr)
-    {
-        for (size_t j = 0; j < _nClasses; ++j)
-        {
-            probPtr[j] = prob_d[j] / nTreesTotal;
-        }
-    }
-
-    return safeStat.detach();
+    return publishOneRow(prob_d, nTreesTotal);
 }
 
 #if defined(__AVX512F__) && defined(DAAL_INTEL_CPP_COMPILER)
 template <>
 DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowByAllTrees(const size_t nTreesTotal)
 {
-    WriteOnlyRows<float, avx512> resBD;
-    WriteOnlyRows<float, avx512> probBD;
     ReadRows<float, avx512> xBD;
     if (_cachedModel != _model)
     {
@@ -854,41 +840,6 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowB
         _tFI.reset(_sumTreeSize);
         _tLC.reset(_sumTreeSize);
         _tFV.reset(_sumTreeSize);
-    }
-
-    float * resPtr                      = nullptr;
-    float * probPtr                     = nullptr;
-    HomogenNumericTable<float> * resNT  = dynamic_cast<HomogenNumericTable<float> *>(_res);
-    HomogenNumericTable<float> * probNT = dynamic_cast<HomogenNumericTable<float> *>(_prob);
-    const size_t nRows                  = _data->getNumberOfRows();
-    if (resNT == nullptr)
-    {
-        resBD.set(_res, 0, nRows);
-        DAAL_CHECK_BLOCK_STATUS(resBD);
-        resPtr = resBD.get();
-    }
-    else
-    {
-        resPtr = resNT->getArray();
-    }
-
-    if (probNT == nullptr)
-    {
-        probBD.set(_prob, 0, nRows);
-        DAAL_CHECK_BLOCK_STATUS(probBD);
-        probPtr = probBD.get();
-    }
-    else
-    {
-        probPtr = probNT->getArray();
-    }
-
-    Status status;
-
-    if (_prob != nullptr)
-    {
-        DAAL_ASSERT(probPtr);
-        services::internal::service_memset_seq<float, avx512>(probPtr, float(0), _nClasses);
     }
 
     const HomogenNumericTable<float> * hmgData = dynamic_cast<const HomogenNumericTable<float> *>(_data);
@@ -1039,20 +990,7 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowB
         const Status step     = predictByTreesWithoutConversion(iTree, tailSize, x_ptr, prob_d);
         DAAL_CHECK_STATUS_VAR(step);
     }
-    if (_res)
-    {
-        resPtr[0] = float(services::internal::getMaxElementIndex<double, avx512>(prob_d, _nClasses));
-    }
-    if (probPtr != nullptr)
-    {
-        PRAGMA_OMP_SIMD
-        for (size_t j = 0; j < _nClasses; ++j)
-        {
-            probPtr[j] = prob_d[j] / nTreesTotal;
-        }
-    }
-
-    return status;
+    return publishOneRow(prob_d, nTreesTotal);
 }
 #endif
 
