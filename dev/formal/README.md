@@ -115,6 +115,9 @@ python cancellation.py > cancellation.md
 
 ### A. TLA+: `compute_by_blocks` -> `merge_blocks`
 
+The mapping was last checked against oneDAL `main` at
+[`3d36c305a`](https://github.com/uxlfoundation/oneDAL/commit/3d36c305a0593c2884d18a3c6eda4c7383460644).
+
 | Model step | Code |
 | --- | --- |
 | `SubmitK1`, `K1Write` | `compute_by_blocks`: `q_.submit` of `block_processor_kernel`, writes `ndbuf` |
@@ -122,7 +125,7 @@ python cancellation.py > cancellation.md
 | `Load` | `merge_blocks_kernel` bounded loop `for (i = id; i < block_count; i += local_size)` |
 | `Barrier` | `sycl::group_barrier` at the top of each tree round |
 | `Reduce` | `if (stride > id)` merge the partner slot; `if (0 < id)` store own slot |
-| `Finish` | `if (0 == id)` write the group result |
+| `Finish` | work-item completion after the tree; result writes and result-option masks in `if (0 == id)` are outside the model |
 | `Wait` | `last_event.wait_and_throw()` at the end of `merge_blocks` |
 | `Free` | `ndbuf` (a local of `compute_by_blocks`) destroyed on return; `usm_deleter` calls `sycl::free`, which does not wait |
 
@@ -130,6 +133,10 @@ The runtime rules come from SYCL 2020: `depends_on` delays the command group
 until the event completes, `wait_and_throw` returns after the command completes,
 `group_barrier` orders work-group local memory, and freeing USM that a running
 command still uses is undefined (the model treats free as not waiting).
+
+[#4092](https://github.com/uxlfoundation/oneDAL/pull/4092) changed the masks
+that guard the result writes. The modeled dependency, lifetime and barrier
+protocol is unchanged by that fix.
 
 The model excludes the initial `bmin_ptr` and `bmax_ptr` reads before the bounded
 loop. When the corresponding result is requested, those reads also execute for
