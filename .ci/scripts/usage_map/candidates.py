@@ -18,8 +18,8 @@
 
 Removal candidates per component/sub: tier by what still runs it.
   T1 drop: no real (A) and no daal4py-public (P) lines -> only examples/own tests or nothing
-  T1i drop API only: as T1, but other algorithms include its headers or run its kernel
-      (backend/primitives) -> only the public compute API goes, the kernel stays
+  T1i review API: as T1, with documented public API, an include from another algorithm,
+      or shared-kernel coverage. Review the API before estimating removable lines.
   T2 deprecate: no A, some P -> only daal4py public API keeps it (needs deprecation cycle)
   T2s deprecate API: has P and sklearnex runs the same algorithm (here or in its oneAPI
       counterpart) -> daal4py wrapper and DAAL public API can be deprecated, the kernel stays
@@ -65,6 +65,9 @@ def t2m_note(p):
             f"{p['lost_breakdown']['daal4py-only']}, sk-public {p['lost_breakdown']['sk-public']}); "
             f"move off daal4py, bridges: {br}")
 
+T1I = "T1i review API"
+DOCUMENTED_PUBLIC_API = {"logloss_objective", "objective_function"}
+
 # Public-API components whose kernel lives in a shared primitive.
 KERNELS = {"logloss_objective": "backend/primitives/objective_function",
            "objective_function": "backend/primitives/objective_function",
@@ -109,6 +112,7 @@ rows = []
 for c in d["components"]:
     api, comp = c["api"], c["comp"]
     users, k = internal(api, comp)
+    public_api = api == "oneapi" and comp in DOCUMENTED_PUBLIC_API
     for s, v in c["subs"].items():
         L = v["lines"]
         dead = v["C"] + v["B"] + v["E"]
@@ -118,7 +122,7 @@ for c in d["components"]:
         # that sklearnex replaces the DAAL path an estimator uses.
         has_skl = skl[(api, comp, s)] > 0
         if v["A"] + v["P"] == 0:
-            t = "T1i drop API only" if users or k else "T1 drop"
+            t = T1I if public_api or users or k else "T1 drop"
         elif api == "daal" and not comp.startswith("shared:") and v["P"] > 0 and has_skl:
             t = "T2s deprecate API"
         elif v["A"] == 0:
@@ -128,6 +132,8 @@ for c in d["components"]:
         else:
             continue
         note = []
+        if public_api:
+            note.append("documented public API; removal requires deprecation")
         if users: note.append("included by " + ", ".join(users))
         if k: note.append(f"kernel in {k} is run")
         cp = COUNTERPART.get(comp, comp)
@@ -150,23 +156,29 @@ for c in d["components"]:
         elif api == "daal" and v["P"] and skl[("oneapi", cp)]:
             note.append(f"sklearnex runs oneapi:{cp}")
         it = intent.get(f"{api}:{comp}")
-        if it and it["intent"] in ("grow", "keep"):
+        keep = it and it["intent"] in ("grow", "keep")
+        if keep:
             note.insert(0, f"keep (intent: {it['intent']}, {it['why']})")
         elif it and it["intent"] == "deprecate":
             note.insert(0, f"deprecate (intent: {it['why']})")
-        if t.startswith(("T2s", "T2m", "T2d")):
-            dead = v["P"]          # only the daal4py-API-only lines go; A lines are the kernel sklearnex runs
-        rows.append((t, api, comp, s, L, v["A"], v["P"], dead, c["sec"] * (L / max(c["lines"], 1)), "; ".join(note)))
-ORDER = ["T1 drop", "T1i drop API only", "T2 deprecate", "T2s deprecate API now", "T2d deprecate daal4py API",
+        if keep or t == T1I:
+            removable = 0
+        elif t.startswith(("T2s", "T2m", "T2d")):
+            removable = v["P"]
+        else:
+            removable = dead
+        rows.append((t, api, comp, s, L, v["A"], v["P"], removable,
+                     c["sec"] * (L / max(c["lines"], 1)), "; ".join(note)))
+ORDER = ["T1 drop", T1I, "T2 deprecate", "T2s deprecate API now", "T2d deprecate daal4py API",
          "T2s deprecate API", "T2m migrate sklearnex first", "T3 trim"]
 rows.sort(key=lambda r: (ORDER.index(r[0]), -r[7]))
-md = ["Tiers: T1 drop; T1i drop public API only (kernel used elsewhere); T2 deprecate (daal4py API only);",
+md = ["Tiers: T1 drop; T1i review API (no removable lines estimated); T2 deprecate (daal4py API only);",
       "T2s deprecate API now: sklearnex covers the estimator and path_attr.py checked the entry path (kernel stays, removable = P lines);",
       "T2m migrate sklearnex first: same, but a line is reached only through daal4py (not-safe) or has no entry evidence (unclear);",
       "T2d deprecate daal4py API: only daal4py reaches it, no sklearnex route needs it (no bridge, no sk-public loss);",
       "T2s deprecate API (no path check): same, paths.json absent; T3 trim dead branches.",
       "Rows marked `keep (intent)` are planned for use (intent.json) and are not removal proposals.", "",
-      "| tier | api | component | sub | lines | A | P | removable (C+B+E; P for T2s) | ~build s | note |",
+      "| tier | api | component | sub | lines | A | P | removable | ~build s | note |",
       "|---|---|---|---|---:|---:|---:|---:|---:|---|"]
 md += [f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {r[4]} | {r[5]} | {r[6]} | {r[7]} | {r[8]:.0f} | {r[9]} |" for r in rows]
 open(f"{U}/out-{B}/CANDIDATES.md", "w").write("\n".join(md) + "\n")
@@ -176,4 +188,4 @@ json.dump([dict(tier=r[0], api=r[1], component=r[2], sub=r[3], lines=r[4], A=r[5
 for t in ORDER:
     rs = [r for r in rows if r[0] == t and not r[9].startswith("keep")]
     print(t, len(rs), "subs,", sum(r[7] for r in rs), "removable lines,", round(sum(r[8] for r in rs)), "build-s")
-    for r in rs[:8]: print("  ", r[1], r[2], r[3], r[4], "dead", r[7], f"{r[8]:.0f}s", r[9])
+    for r in rs[:8]: print("  ", r[1], r[2], r[3], r[4], "removable", r[7], f"{r[8]:.0f}s", r[9])

@@ -148,9 +148,13 @@ python gpu_report.py cov2
 `CANDIDATES.md` sorts components into removal tiers:
 
 - T1 drop: no A and no P lines. Only examples or oneDAL tests run it, or nothing does.
-- T1i drop API only: as T1, but other algorithms include its headers or run its kernel
-  in `backend/primitives` (for example `logloss_objective` inside logistic regression).
-  Only the public compute API can go.
+- T1i review API: as T1, with documented public API, headers included by another
+  algorithm, or a shared kernel that still runs. The report assigns zero removable
+  lines until a source review identifies what can go. `newton_cg` supplies the
+  public optimizer descriptor for logistic regression, and `logloss_objective`
+  supplies the descriptor accepted by the public `objective_function` API.
+  These descriptors have no separate compute entry point. See the
+  [objective-function API docs](../../../docs/source/api/algorithms/objective-function/logloss.rst).
 - T2 deprecate: no A lines, but the daal4py public API runs it. Removal needs a
   daal4py deprecation cycle.
 - T2s deprecate API now: sklearnex already runs the same algorithm, so the daal4py wrapper
@@ -172,13 +176,16 @@ python gpu_report.py cov2
 
 Usage today is not the plan. `intent.json` lets maintainers mark components `grow` or
 `keep` (for example distances, as a backend for estimators sklearnex does not patch yet);
-those rows are shown as `keep (intent)` and are not removal proposals. `deprecate` keeps the
+those rows are shown as `keep (intent)`, report zero removable lines, and are
+excluded from the console removal totals. `deprecate` keeps the
 row and puts the reason in the note as `deprecate (intent: why)`.
 
 Limits:
 
 - Coverage only sees what the test suites run. Users outside the tests are
   invisible, so T2 needs outside evidence such as code search or user reports.
+  Coverage misses compile-time uses, and the include scan only sees oneDAL
+  sources. It cannot distinguish public headers from internal ones.
 - GPU hits come from the host side of the icpx build (consumer `sklearnex-gpu`). That build has
   no call graph, so its never-run functions all count as E. Lines registered at library load
   (`__DAAL_REGISTER_SERIALIZATION_CLASS`) are dropped from GPU hits, since llvm-cov counts them

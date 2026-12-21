@@ -53,5 +53,7 @@ jobs:
         run: |
           pip install pyflakes==3.2.0
           python -m pyflakes .ci/scripts/usage_map
-      - name: diff_runs.py self-test
-        run: python .ci/scripts/usage_map/diff_runs.py --self-test
+      - name: Test usage map scripts
+        run: |
+          python .ci/scripts/usage_map/diff_runs.py --self-test
+          python .ci/scripts/usage_map/test_candidates.py
