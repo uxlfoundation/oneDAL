@@ -43,7 +43,8 @@ public:
 
     /// On CPU, the data with at most this number of columns is clustered with a k-d tree
     /// radius search instead of computing all pairwise distances. The k-d tree route is used
-    /// only for the Euclidean metric (or Minkowski with degree 2). Zero disables it.
+    /// only for Euclidean distance (including Minkowski of degree 2), finite data and
+    /// non-negative weights. Memory saving mode or a zero threshold disables it.
     std::int64_t get_cpu_kd_tree_max_column_count() const;
     auto& set_cpu_kd_tree_max_column_count(std::int64_t val) {
         set_cpu_kd_tree_max_column_count_impl(val);

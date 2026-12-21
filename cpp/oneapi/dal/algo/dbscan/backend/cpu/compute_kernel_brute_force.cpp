@@ -249,7 +249,7 @@ static result_t compute(const context_cpu& ctx,
                         const detail::compute_parameters<task::clustering>& params,
                         const input_t& input) {
     const auto& data = input.get_data();
-    if (is_euclidean(desc) &&
+    if (!desc.get_mem_save_mode() && is_euclidean(desc) &&
         data.get_column_count() <= params.get_cpu_kd_tree_max_column_count()) {
         return compute_kd_tree<Float>(ctx, desc, data, input.get_weights());
     }
