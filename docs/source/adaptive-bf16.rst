@@ -77,7 +77,16 @@ BF16 products accumulate in FP32. Where supported, a second product
 includes the rounding residual of one operand. If both operands require
 correction, only the dense linear kernel can use a third product.
 This requires at least 2048 output rows, 1024 output columns, 512 features
-and 2 MiB of L2 with a known worker count. For inputs split into high and
+and 2 MiB of L2 with a known worker count. To estimate work per worker,
+the selector counts complete 256 by 1024 output regions (256 by 512
+for 1024 or more features). It permits three products only when there
+are at least as many regions as workers. For example, a 2048 by 1024
+output with 784 features qualifies with up to eight workers. If both
+operands require correction and only two products are allowed, the
+kernel uses FP32. Inputs needing just one correction remain eligible
+for two products.
+
+For inputs split into high and
 low parts, the kernel adds high times high, high times low and low times
 high. It omits low times low. This saves one multiplication at the cost
 of an extra source of error. Smaller two-residual cases fall back to FP32.

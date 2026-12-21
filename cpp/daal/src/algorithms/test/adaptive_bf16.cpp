@@ -66,6 +66,14 @@ TEST("CPU GEMM parameters respect workload, cache and worker count", "[unit]")
     REQUIRE(Params::select(AdaptiveWorkload::knn, 1024, 784, 28, l2).queryBlock == 64);
     REQUIRE(Params::select(AdaptiveWorkload::knn, 1024, 784, 56, l2 / 2).queryBlock == 64);
     REQUIRE(Params::select(AdaptiveWorkload::linear, 2048, 784, 8, l2, 1024).maxProducts == 3);
+    REQUIRE(Params::select(AdaptiveWorkload::linear, 2048, 784, 9, l2, 1024).maxProducts == 2);
+    REQUIRE(Params::select(AdaptiveWorkload::linear, 2049, 785, 28, l2, 1025).maxProducts == 2);
+    REQUIRE(Params::select(AdaptiveWorkload::linear, 2048, 1024, 16, l2, 1024).maxProducts == 3);
+    REQUIRE(Params::select(AdaptiveWorkload::linear, 2048, 1024, 17, l2, 1024).maxProducts == 2);
+    REQUIRE(Params::select(AdaptiveWorkload::linear, 4096, 1024, 56, l2, 2048).maxProducts == 3);
+    REQUIRE(Params::select(AdaptiveWorkload::linear, 4096, 1024, 65, l2, 2048).maxProducts == 2);
+    REQUIRE(Params::select(AdaptiveWorkload::linear, 2048, 784, 0, l2, 1024).maxProducts == 2);
+    REQUIRE(Params::select(AdaptiveWorkload::linear, 2048, 784, SIZE_MAX, l2, 1024).maxProducts == 2);
     REQUIRE(Params::select(AdaptiveWorkload::linear, 2048, 784, 8, l2, 1023).maxProducts == 2);
     REQUIRE(Params::select(AdaptiveWorkload::linear, 2048, 784, 8, 0, 1024).maxProducts == 2);
     REQUIRE(Params::select(AdaptiveWorkload::radial, 2048, 784, 8, l2).maxProducts == 1);

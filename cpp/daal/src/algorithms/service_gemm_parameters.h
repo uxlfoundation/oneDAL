@@ -60,7 +60,13 @@ struct AdaptiveGemmParameters
         {
             p.minRows    = 1024;
             p.minColumns = 256;
-            if (threads && rows >= 2048 && columns >= 1024 && features >= 512 && l2 >= 2 * 1024 * 1024) p.maxProducts = 3;
+            if (threads && rows >= 2048 && columns >= 1024 && features >= 512 && l2 >= 2 * 1024 * 1024)
+            {
+                // Require one full output region per worker to amortize both corrections.
+                // Compare region counts by division to avoid multiplying the matrix dimensions.
+                const size_t columnRegions = columns / (features >= 1024 ? 512 : 1024);
+                if ((threads - 1) / columnRegions < rows / 256) p.maxProducts = 3;
+            }
         }
         if (op == AdaptiveWorkload::radial)
         {
