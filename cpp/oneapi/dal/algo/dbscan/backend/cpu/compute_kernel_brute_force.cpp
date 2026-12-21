@@ -14,6 +14,8 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <algorithm>
+
 #include "oneapi/dal/backend/interop/common.hpp"
 #include "oneapi/dal/backend/interop/table_conversion.hpp"
 #include "oneapi/dal/algo/dbscan/backend/cpu/compute_kernel.hpp"
@@ -147,7 +149,10 @@ static bool is_euclidean(const descriptor_t& desc) {
 }
 
 template <typename Float>
-static result_t compute_kd_tree(const descriptor_t& desc, const table& data, const table& weights) {
+static result_t compute_kd_tree(const context_cpu& ctx,
+                                const descriptor_t& desc,
+                                const table& data,
+                                const table& weights) {
     const std::int64_t row_count = data.get_row_count();
     const std::int64_t column_count = data.get_column_count();
 
@@ -155,20 +160,25 @@ static result_t compute_kd_tree(const descriptor_t& desc, const table& data, con
     array<Float> weight_rows;
     if (weights.has_data()) {
         weight_rows = row_accessor<const Float>(weights).pull();
+        // Cancellation makes signed weight sums sensitive to tree traversal order.
+        const auto* w = weight_rows.get_data();
+        if (!std::all_of(w, w + row_count, [](Float x) {
+                return x >= Float(0);
+            })) {
+            return call_daal_kernel<Float>(ctx, desc, data, weights);
+        }
     }
 
-    const auto clusters = kd_tree::compute<Float>(data_rows.get_data(),
-                                                  weights.has_data() ? weight_rows.get_data()
-                                                                     : nullptr,
-                                                  row_count,
-                                                  column_count,
-                                                  desc.get_epsilon(),
-                                                  static_cast<double>(desc.get_min_observations()));
+    const auto clusters =
+        kd_tree::compute<Float>(data_rows.get_data(),
+                                weights.has_data() ? weight_rows.get_data() : nullptr,
+                                row_count,
+                                column_count,
+                                desc.get_epsilon(),
+                                static_cast<double>(desc.get_min_observations()));
 
     const auto& options = desc.get_result_options();
-    auto results = result_t()
-                       .set_cluster_count(clusters.cluster_count)
-                       .set_result_options(options);
+    auto results = result_t().set_cluster_count(clusters.cluster_count).set_result_options(options);
 
     if (options.test(result_options::responses)) {
         auto arr = array<std::int32_t>::empty(row_count);
@@ -231,8 +241,9 @@ static result_t compute(const context_cpu& ctx,
                         const detail::compute_parameters<task::clustering>& params,
                         const input_t& input) {
     const auto& data = input.get_data();
-    if (is_euclidean(desc) && data.get_column_count() <= params.get_cpu_kd_tree_max_column_count()) {
-        return compute_kd_tree<Float>(desc, data, input.get_weights());
+    if (is_euclidean(desc) &&
+        data.get_column_count() <= params.get_cpu_kd_tree_max_column_count()) {
+        return compute_kd_tree<Float>(ctx, desc, data, input.get_weights());
     }
     return call_daal_kernel<Float>(ctx, desc, data, input.get_weights());
 }

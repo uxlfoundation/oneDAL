@@ -276,7 +276,7 @@ struct clustering {
 };
 
 /// @param[in] data       Row-major `row_count x column_count` observations
-/// @param[in] weights    `row_count` observation weights, or `nullptr` for unit weights
+/// @param[in] weights    `row_count` non-negative observation weights, or `nullptr` for unit weights
 template <typename Float>
 clustering compute(const Float* data,
                    const Float* weights,
@@ -302,11 +302,6 @@ clustering compute(const Float* data,
         });
     }
 
-    // A negative weight can bring the sum back below the threshold, so the count may stop
-    // early only when all the weights are non-negative
-    const bool can_stop_early =
-        !weights || std::all_of(weights, weights + n, [](Float x) { return x >= Float(0); });
-
     // 1. Core flags, in the leaf order; the count stops as soon as it reaches the threshold
     std::vector<std::uint8_t> core(n, 0);
     de::threader_for_blocked(n, grain, [&](std::int64_t first, std::int64_t last) {
@@ -314,7 +309,7 @@ clustering compute(const Float* data,
             Float total = 0;
             t.radius_visit(t.get_point(pos), sq_eps, [&](std::int64_t q) {
                 total += w[q];
-                return can_stop_early && total >= min_obs;
+                return total >= min_obs;
             });
             core[pos] = total >= min_obs ? 1 : 0;
         }

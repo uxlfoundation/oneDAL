@@ -14,6 +14,8 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <limits>
+#include <numeric>
 #include <random>
 
 #include "oneapi/dal/algo/dbscan/test/fixture.hpp"
@@ -94,6 +96,37 @@ public:
 using dbscan_types = COMBINE_TYPES((float, double), (dbscan::method::brute_force));
 
 TEMPLATE_LIST_TEST_M(dbscan_params_test,
+                     "dbscan preserves signed weight cancellation",
+                     "[dbscan][params]",
+                     dbscan_types) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->get_policy().is_gpu());
+    using float_t = std::tuple_element_t<0, TestType>;
+
+    constexpr std::int64_t n = 33;
+    std::vector<float_t> data(n);
+    data[1] = 32;
+    std::iota(data.begin() + 2, data.end(), float_t(1));
+    std::vector<float_t> weights(n);
+    weights[0] = float_t(1) / std::numeric_limits<float_t>::epsilon() * 4;
+    weights[1] = -weights[0];
+    weights[2] = 1;
+    const auto x = homogen_table::wrap(data.data(), n, 1);
+    const auto w = homogen_table::wrap(weights.data(), n, 1);
+    const auto desc = dbscan::descriptor<float_t, method::brute_force>(64, 1)
+                          .set_mem_save_mode(false)
+                          .set_result_options(result_options::core_flags |
+                                              result_options::core_observation_indices);
+
+    const auto brute = this->run(desc, 0, x, w);
+    const auto routed = this->run(desc, 1, x, w);
+    REQUIRE(brute.get_cluster_count() == 1);
+    REQUIRE(routed.get_cluster_count() == brute.get_cluster_count());
+    REQUIRE(this->template pull<std::int32_t>(routed.get_core_flags()) ==
+            this->template pull<std::int32_t>(brute.get_core_flags()));
+}
+
+TEMPLATE_LIST_TEST_M(dbscan_params_test,
                      "dbscan k-d tree matches brute force",
                      "[dbscan][params]",
                      dbscan_types) {
@@ -118,11 +151,11 @@ TEMPLATE_LIST_TEST_M(dbscan_params_test,
     const auto x = homogen_table::wrap(data.data(), row_count, column_count);
     const auto w = weighted ? homogen_table::wrap(weights.data(), row_count, 1) : table{};
 
-    const auto desc = dbscan::descriptor<float_t, method::brute_force>(epsilon, min_observations)
-                          .set_result_options(result_options::responses |
-                                              result_options::core_flags |
-                                              result_options::core_observation_indices |
-                                              result_options::core_observations);
+    const auto desc =
+        dbscan::descriptor<float_t, method::brute_force>(epsilon, min_observations)
+            .set_result_options(result_options::responses | result_options::core_flags |
+                                result_options::core_observation_indices |
+                                result_options::core_observations);
 
     const auto brute = this->run(desc, 0, x, w);
     const auto kd_tree = this->run(desc, column_count, x, w);
@@ -141,8 +174,7 @@ TEMPLATE_LIST_TEST_M(dbscan_params_test,
     // Zero core observations give empty tables on both paths, not 0 x 0 homogen
     REQUIRE(kd_tree.get_core_observation_indices().get_kind() ==
             brute.get_core_observation_indices().get_kind());
-    REQUIRE(kd_tree.get_core_observations().get_kind() ==
-            brute.get_core_observations().get_kind());
+    REQUIRE(kd_tree.get_core_observations().get_kind() == brute.get_core_observations().get_kind());
     REQUIRE(this->template pull<std::int32_t>(kd_tree.get_core_observation_indices()) ==
             this->template pull<std::int32_t>(brute.get_core_observation_indices()));
     REQUIRE(this->template pull<float_t>(kd_tree.get_core_observations()) ==
