@@ -68,6 +68,13 @@ def test_ratio_within_bound_passes(monkeypatch, tmp_path, capsys):
     assert "Compared library sizes: 1" in out
 
 
+@pytest.mark.parametrize("make_size,bazel_size,expected", [
+    (23, 20, 0), (20, 23, 0), (24, 20, 1), (20, 24, 1), (10, 0, 1),
+])
+def test_ratio_boundary_is_symmetric(monkeypatch, tmp_path, make_size, bazel_size, expected):
+    assert run(monkeypatch, tmp_path, {LIB: make_size}, {LIB: bazel_size}, "--max-size-ratio", "1.15") == expected
+
+
 def test_bazel_larger_than_ratio_fails(monkeypatch, tmp_path, capsys):
     rc = run(monkeypatch, tmp_path, {LIB: 1000}, {LIB: 1600}, "--max-size-ratio", "1.5")
     assert rc == 1

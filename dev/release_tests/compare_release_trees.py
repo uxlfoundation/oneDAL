@@ -702,7 +702,10 @@ def compare_library_sizes(make_root, bazel_root, files, max_ratio):
             ratio = 1.0 if bazel_size == 0 else float("inf")
         else:
             ratio = bazel_size / make_size
-        within = 1 / max_ratio <= ratio <= max_ratio
+        # Compare in the larger-to-smaller direction to avoid rounding the reciprocal.
+        smaller = min(make_size, bazel_size)
+        larger = max(make_size, bazel_size)
+        within = larger == 0 if smaller == 0 else larger / smaller <= max_ratio
         rows.append((path, make_size, bazel_size, ratio, within))
 
     print(f"Bazel/Make size ratio must stay within [{1 / max_ratio:.3f}, {max_ratio:.3f}]")
