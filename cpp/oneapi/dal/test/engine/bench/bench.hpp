@@ -25,8 +25,14 @@
 #include <benchmark/benchmark.h>
 
 #include "oneapi/dal/compute.hpp"
+#include "oneapi/dal/exceptions.hpp"
+#include "oneapi/dal/finalize_compute.hpp"
+#include "oneapi/dal/finalize_train.hpp"
 #include "oneapi/dal/infer.hpp"
+#include "oneapi/dal/partial_compute.hpp"
+#include "oneapi/dal/partial_train.hpp"
 #include "oneapi/dal/train.hpp"
+#include "oneapi/dal/table/csr.hpp"
 #include "oneapi/dal/table/homogen.hpp"
 
 #ifdef ONEDAL_DATA_PARALLEL
@@ -148,5 +154,154 @@ inline auto infer(Args&&... args) {
     return dal::infer(std::forward<Args>(args)...);
 #endif
 }
+
+/// Row blocks `[i * rows / block_count, (i + 1) * rows / block_count)` of the row-major
+/// `host` data, each as its own table, for the online (partial + finalize) benchmarks.
+template <typename Float>
+inline std::vector<table> to_row_blocks(const std::vector<Float>& host,
+                                        std::int64_t cols,
+                                        std::int64_t block_count) {
+    const std::int64_t rows = std::int64_t(host.size()) / cols;
+    std::vector<table> blocks;
+    for (std::int64_t i = 0; i < block_count; ++i) {
+        const std::int64_t first = i * rows / block_count;
+        const std::int64_t last = (i + 1) * rows / block_count;
+        std::vector<Float> part(host.begin() + first * cols, host.begin() + last * cols);
+        blocks.push_back(to_table(part, last - first, cols));
+    }
+    return blocks;
+}
+
+namespace detail {
+template <typename T>
+inline T* to_device(const std::vector<T>& host) {
+#ifdef ONEDAL_DATA_PARALLEL
+    auto& q = get_queue();
+    T* data = sycl::malloc_device<T>(host.size(), q);
+    try {
+        q.copy(host.data(), data, host.size()).wait_and_throw();
+    }
+    catch (...) {
+        sycl::free(data, q);
+        throw;
+    }
+    return data;
+#else
+    T* data = new T[host.size()];
+    std::copy(host.begin(), host.end(), data);
+    return data;
+#endif
+}
+
+template <typename T>
+inline auto deleter() {
+#ifdef ONEDAL_DATA_PARALLEL
+    return [q = get_queue()](const T* p) {
+        sycl::free(const_cast<T*>(p), q);
+    };
+#else
+    return [](const T* p) {
+        delete[] p;
+    };
+#endif
+}
+} // namespace detail
+
+/// A `rows` x `cols` CSR table (zero-based) where each row has `nnz_per_row` non-zero
+/// uniform [-1, 1) values in random, sorted, distinct columns.
+template <typename Float>
+inline table make_random_csr(std::int64_t rows,
+                             std::int64_t cols,
+                             std::int64_t nnz_per_row,
+                             std::uint32_t seed = 777) {
+    std::mt19937 gen(seed);
+    std::uniform_real_distribution<Float> value(Float(-1), Float(1));
+    std::vector<std::int64_t> all_cols(cols);
+    for (std::int64_t j = 0; j < cols; ++j) {
+        all_cols[j] = j;
+    }
+    std::vector<Float> data;
+    std::vector<std::int64_t> col_idx;
+    std::vector<std::int64_t> row_ofs{ 0 };
+    data.reserve(rows * nnz_per_row);
+    col_idx.reserve(rows * nnz_per_row);
+    for (std::int64_t i = 0; i < rows; ++i) {
+        // Partial Fisher-Yates: the first nnz_per_row entries are a random subset.
+        for (std::int64_t j = 0; j < nnz_per_row; ++j) {
+            std::uniform_int_distribution<std::int64_t> pick(j, cols - 1);
+            std::swap(all_cols[j], all_cols[pick(gen)]);
+        }
+        std::vector<std::int64_t> row(all_cols.begin(), all_cols.begin() + nnz_per_row);
+        std::sort(row.begin(), row.end());
+        for (auto c : row) {
+            col_idx.push_back(c);
+            data.push_back(value(gen));
+        }
+        row_ofs.push_back(std::int64_t(col_idx.size()));
+    }
+    const Float* d = detail::to_device(data);
+    const std::int64_t* ci = detail::to_device(col_idx);
+    const std::int64_t* ro = detail::to_device(row_ofs);
+#ifdef ONEDAL_DATA_PARALLEL
+    return csr_table{ get_queue(),
+                      d,
+                      ci,
+                      ro,
+                      rows,
+                      cols,
+                      detail::deleter<Float>(),
+                      detail::deleter<std::int64_t>(),
+                      detail::deleter<std::int64_t>(),
+                      sparse_indexing::zero_based };
+#else
+    return csr_table{ d,
+                      ci,
+                      ro,
+                      rows,
+                      cols,
+                      detail::deleter<Float>(),
+                      detail::deleter<std::int64_t>(),
+                      detail::deleter<std::int64_t>(),
+                      sparse_indexing::zero_based };
+#endif
+}
+
+/// Runs `f` once, untimed. When oneDAL has no implementation for this device, method or
+/// type, reports the case as skipped and returns false instead of aborting the binary.
+template <typename F>
+inline bool supported(benchmark::State& state, F&& f) {
+    try {
+        f();
+        return true;
+    }
+    catch (const dal::unimplemented& e) {
+        state.SkipWithError(e.what());
+        return false;
+    }
+}
+
+#ifdef ONEDAL_DATA_PARALLEL
+#define ONEDAL_BENCH_WRAP(fn)                                            \
+    template <typename... Args>                                          \
+    inline auto fn(Args&&... args) {                                     \
+        auto result = dal::fn(get_queue(), std::forward<Args>(args)...); \
+        get_queue().wait_and_throw();                                    \
+        return result;                                                   \
+    }
+#else
+#define ONEDAL_BENCH_WRAP(fn)                        \
+    template <typename... Args>                      \
+    inline auto fn(Args&&... args) {                 \
+        return dal::fn(std::forward<Args>(args)...); \
+    }
+#endif
+
+/// `dal::partial_compute` and the rest of the online API on the selected device.
+ONEDAL_BENCH_WRAP(partial_compute)
+ONEDAL_BENCH_WRAP(finalize_compute)
+ONEDAL_BENCH_WRAP(partial_train)
+ONEDAL_BENCH_WRAP(finalize_train)
+
+#undef ONEDAL_BENCH_WRAP
 
 } // namespace oneapi::dal::test::bench

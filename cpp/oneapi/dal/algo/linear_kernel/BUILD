@@ -1,5 +1,6 @@
 load(
     "@onedal//dev/bazel:dal.bzl",
+    "dal_benchmark_suite",
     "dal_module",
     "dal_test_suite",
 )
@@ -33,5 +34,14 @@ dal_test_suite(
     name = "tests",
     tests = [
         ":interface_tests",
+    ],
+)
+
+# bazel run //cpp/oneapi/dal/algo/linear_kernel:bench_<file>_host -- --benchmark_filter=float
+dal_benchmark_suite(
+    name = "benchmarks",
+    srcs = glob(["bench/*.cpp"]),
+    dal_deps = [
+        ":linear_kernel",
     ],
 )
