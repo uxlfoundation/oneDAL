@@ -181,11 +181,16 @@ outside the kernel's contract, and today they do.
 `daal_term_eq` says DAAL's expanded term is exact over the reals. In double, with
 means near 1e8, the squares are near 1e16 and their difference is rounding noise.
 On `1e8 + N(0, 1e-3)` data in double, released daal4py 2025.10.0 streamed in 3 or
-more chunks returns the variance with over 1e5 relative error, sometimes
-negative. The host copy of the GPU arithmetic stays within 3e-6 in the supported configurations.
+more chunks returns the variance with over 1e5 relative error with multi-row chunks, sometimes
+negative. The harness also streams one row per call to cover DAAL's single-row
+path. The host copy of the GPU arithmetic stays within 3e-6 in the supported configurations.
 In float the question is ill-posed (the ulp at 1e8 is 8, larger than the spread),
-and both implementations return noise. The fix
-and a regression test are in uxlfoundation/oneDAL#4014.
+and both implementations return noise. These measurements use the released
+package. [#4014](https://github.com/uxlfoundation/oneDAL/pull/4014) replaced the
+expanded correction with the squared difference of means.
+[#4096](https://github.com/uxlfoundation/oneDAL/pull/4096) then took the incoming
+block's mean directly from the block instead of reconstructing it by subtracting
+accumulated sums, for both single-row and multi-row blocks.
 
 ## Proved, checked, tested, assumed
 
@@ -194,7 +199,7 @@ and a regression test are in uxlfoundation/oneDAL#4014.
 | Merge formulas give the statistics of the union, in any order; empty is neutral | proved in Lean, exact arithmetic only |
 | `merge_blocks` dependency, lifetime and barrier protocol | model-checked for the three unmutated configurations above |
 | Removing any of the three synchronisation points breaks it | model-checked (mutations of the model, not of the kernel) |
-| DAAL CPU online merge loses the variance at large offsets in double | tested with daal4py; fixed in #4014 with a red/green test |
+| DAAL CPU online merge loses the variance at large offsets in double | tested with released daal4py; fixes in #4014 and #4096 |
 | GPU kernel arithmetic is accurate at offset 1e8 in double (3e-6) | host copy only, not the device |
 | Sub-group sizes are powers of two; `sycl::free` does not wait | assumed |
 

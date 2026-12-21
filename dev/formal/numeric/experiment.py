@@ -85,7 +85,7 @@ for name, x in datasets():
                     if B and B > len(x) // R: continue
                     m, v = replica(path, f"{HERE}/{exe}", ftype, B, L, order, 7, R)
                     add(exe, f"B={B or 'auto'} L={L} order={order} ranks={R}", m, v)
-        for chunks in (None, 1, 3, 64, 1000):
+        for chunks in dict.fromkeys((None, 1, 3, 64, 1000, len(x))):
             if chunks and chunks > len(x): continue
             try:
                 m, v = daal(x, ftype, chunks)
