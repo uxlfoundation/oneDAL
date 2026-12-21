@@ -377,7 +377,15 @@ typedef services::SharedPtr<const DecisionTreeTable> DecisionTreeTableConstPtr;
 struct CompactTreePlan
 {
     using Node = dtrees::internal::CompactNode;
-    services::internal::TArray<Node, DAAL_BASE_CPU> nodes;
+    // Packing writes each reachable node. Default-initialize to avoid zeroing capacity on the calling thread.
+    struct NodeConstruction : services::internal::DoConstruct<Node, DAAL_BASE_CPU>
+    {
+        static void construct(Node * first, Node * last)
+        {
+            for (; first != last; ++first) ::new (static_cast<void *>(first)) Node;
+        }
+    };
+    services::internal::TArray<Node, DAAL_BASE_CPU, NodeConstruction> nodes;
     services::internal::TArray<uint32_t, DAAL_BASE_CPU> roots;
     size_t count   = 0;
     size_t columns = 0;
