@@ -24,21 +24,20 @@
 
 namespace daal::algorithms::gbt::classification
 {
-TEST("Multiclass GBT keeps interleaved class scores across SIMD blocks", "[unit][gbt][multiclass]")
+static void checkMulticlass(size_t columns, size_t classes, size_t rounds, const std::vector<size_t> & sizes)
 {
     using namespace data_management;
-    namespace cp            = classifier::prediction;
-    constexpr size_t rounds = 345;
-    ModelBuilder builder(1, rounds, 3);
+    namespace cp = classifier::prediction;
+    ModelBuilder builder(columns, rounds, classes);
     for (size_t i = 0; i < rounds; ++i)
     {
-        for (size_t c = 0; c < 3; ++c)
+        for (size_t c = 0; c < classes; ++c)
         {
             auto tree   = builder.createTree(17, c);
             auto parent = builder.noParent;
             for (size_t depth = 0; depth < 8; ++depth)
             {
-                parent = builder.addSplitNode(tree, parent, 0, 0, double(8 - depth), depth == 0, 2);
+                parent = builder.addSplitNode(tree, parent, 0, columns - 1, double(8 - depth), depth == 0, 2);
                 builder.addLeafNode(tree, parent, 1, c == depth % 3 ? 1.0 / 256 : 0, 1);
             }
             builder.addLeafNode(tree, parent, 0, c == 2 ? 1.0 / 256 : 0, 1);
@@ -46,31 +45,47 @@ TEST("Multiclass GBT keeps interleaved class scores across SIMD blocks", "[unit]
     }
     auto model = builder.getModel();
     REQUIRE(model);
-    for (size_t rows : { 23, 24, 25, 28, 30, 31, 32, 33, 55, 56, 57, 63, 64, 65, 127, 128, 129, 257, 1025 })
+    for (size_t rows : sizes)
     {
-        std::vector<float> x(rows), labels(rows), scores(rows * 3);
-        for (size_t i = 0; i < rows; ++i) x[i] = float(i % 10);
-        if (rows % 2) x.front() = x.back() = std::numeric_limits<float>::quiet_NaN();
-        prediction::Batch<float> batch(3);
-        batch.input.set(cp::data, HomogenNumericTable<float>::create(x.data(), 1, rows));
+        std::vector<float> x(rows * columns), labels(rows), scores(rows * classes);
+        for (size_t i = 0; i < rows; ++i) x[(i + 1) * columns - 1] = float(i % 10);
+        if (rows % 2) x[columns - 1] = x.back() = std::numeric_limits<float>::quiet_NaN();
+        prediction::Batch<float> batch(classes);
+        batch.input.set(cp::data, HomogenNumericTable<float>::create(x.data(), columns, rows));
         batch.input.set(cp::model, model);
         batch.parameter().resultsToEvaluate = classifier::computeClassLabels | classifier::computeClassProbabilities;
         cp::ResultPtr result(new cp::Result());
         result->set(cp::prediction, HomogenNumericTable<float>::create(labels.data(), 1, rows));
-        result->set(cp::probabilities, HomogenNumericTable<float>::create(scores.data(), 3, rows));
+        result->set(cp::probabilities, HomogenNumericTable<float>::create(scores.data(), classes, rows));
         REQUIRE(batch.setResult(result).ok());
         REQUIRE(batch.compute().ok());
         const double weight = std::exp(rounds / 256.0);
         for (size_t i = 0; i < rows; ++i)
         {
-            const size_t best = (rows % 2 && (i == 0 || i == rows - 1)) ? 1 : (x[i] <= 1 ? 2 : (9 - size_t(x[i])) % 3);
+            const size_t best =
+                (rows % 2 && (i == 0 || i == rows - 1)) ? 1 : (x[(i + 1) * columns - 1] <= 1 ? 2 : (9 - size_t(x[(i + 1) * columns - 1])) % 3);
             CHECK(labels[i] == best);
-            for (size_t c = 0; c < 3; ++c)
+            for (size_t c = 0; c < classes; ++c)
             {
-                const double expected = (best == c ? weight : 1) / (weight + 2);
-                CHECK(std::abs(scores[i * 3 + c] - expected) < 1e-5);
+                const double expected = (best == c ? weight : 1) / (weight + (classes - 1));
+                CHECK(std::abs(scores[i * classes + c] - expected) < 1e-5);
             }
         }
     }
+}
+
+TEST("Multiclass GBT keeps interleaved class scores across SIMD blocks", "[unit][gbt][multiclass]")
+{
+    checkMulticlass(1, 3, 345, { 23, 24, 25, 28, 30, 31, 32, 33, 55, 56, 57, 63, 64, 65, 127, 128, 129, 257, 1025 });
+}
+
+TEST("Multiclass GBT checks the last feature at both scratch buffer limits", "[unit][gbt][multiclass]")
+{
+    for (size_t columns : { 32, 33 })
+        for (size_t classes : { 16, 17 })
+        {
+            CAPTURE(columns, classes);
+            checkMulticlass(columns, classes, 65, { 23, 24, 25, 31, 32, 55, 56, 57, 63 });
+        }
 }
 } // namespace daal::algorithms::gbt::classification

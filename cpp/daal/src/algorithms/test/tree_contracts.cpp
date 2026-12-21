@@ -163,6 +163,10 @@ TEST("Prediction cache retries failed allocation and does not share mutable stat
         return nullptr;
     };
     CHECK(cache.get(fail) == nullptr);
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+    auto interrupted = []() -> std::unique_ptr<int> { throw std::bad_alloc(); };
+    CHECK(cache.get(interrupted) == nullptr);
+#endif
     auto first = cache.get(create);
     REQUIRE(first);
     CHECK(cache.get(create) == first);
@@ -176,3 +180,28 @@ TEST("Prediction cache retries failed allocation and does not share mutable stat
     CHECK(*cache.get(create) == 4);
 }
 } // namespace daal::algorithms::dtrees::internal
+
+namespace daal::algorithms::gbt::classification
+{
+TEST("A multiclass builder rejects conflicting tree orders", "[unit][gbt][order]")
+{
+    struct Builder : ModelBuilder
+    {
+        using ModelBuilder::ModelBuilder;
+        using ModelBuilder::createTreeInternal;
+    };
+    Builder interleaved(1, 2, 3);
+    interleaved.createTree(1, 0);
+    ModelBuilder::TreeId id = 0;
+    CHECK_FALSE(interleaved.createTreeInternal(1, 1, id).ok());
+    CHECK(id == static_cast<ModelBuilder::TreeId>(-1));
+    Builder legacy(1, 2, 3);
+    REQUIRE(legacy.createTreeInternal(1, 0, id).ok());
+#ifdef DAAL_NOTHROW_EXCEPTIONS
+    CHECK(legacy.createTree(1, 1) == static_cast<ModelBuilder::TreeId>(-1));
+    CHECK_FALSE(legacy.getStatus().ok());
+#else
+    CHECK_THROWS(legacy.createTree(1, 1));
+#endif
+}
+} // namespace daal::algorithms::gbt::classification

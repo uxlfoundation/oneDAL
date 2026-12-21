@@ -80,6 +80,7 @@ services::Status ModelBuilder::createTreeInternal(size_t nNodes, size_t classLab
 
 services::Status ModelBuilder::createTreeForClass(size_t nNodes, size_t classLabel, TreeId & resId, bool interleaved)
 {
+    resId = static_cast<TreeId>(-1);
     gbt::classification::internal::ModelImpl & modelImplRef =
         daal::algorithms::dtrees::internal::getModelRef<daal::algorithms::gbt::classification::internal::ModelImpl, ModelPtr>(_model);
     if (_nClasses == 1)
@@ -97,6 +98,11 @@ services::Status ModelBuilder::createTreeForClass(size_t nNodes, size_t classLab
         {
             return Status(ErrorID::ErrorIncorrectParameter);
         }
+        // Old and rebuilt callers can share a builder. Mixing their slot conventions would silently change class scores.
+        using Order      = gbt::classification::internal::ModelImpl::BuilderOrder;
+        const auto order = interleaved ? Order::interleaved : Order::contiguous;
+        if (_nIterations > 1 && modelImplRef._builderOrder != Order::unset && modelImplRef._builderOrder != order)
+            return Status(ErrorID::ErrorIncorrectParameter);
         const size_t stride = interleaved ? _nClasses : 1;
         const size_t start  = interleaved ? classLabel : classLabel * _nIterations;
         size_t iteration    = 0;
@@ -121,6 +127,7 @@ services::Status ModelBuilder::createTreeForClass(size_t nNodes, size_t classLab
         }
 
         (*(modelImplRef._serializationData))[treeId] = treeTablePtr;
+        modelImplRef._builderOrder                   = order;
         resId                                        = treeId;
 
         return s;

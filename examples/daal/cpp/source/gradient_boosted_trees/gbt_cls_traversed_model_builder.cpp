@@ -211,7 +211,7 @@ daal::algorithms::gbt::classification::ModelPtr buildModel(Tree *trees) {
     for (size_t i = 0; i < nTrees; i++) {
         const size_t nNodes = trees[i].nNodes;
         /* allocate the memory for certain tree */
-        ModelBuilder::TreeId treeId = builder.createTree(nNodes, i / nTreesInClass);
+        ModelBuilder::TreeId treeId = builder.createTree(nNodes, i % nClasses);
         bool isRoot = true;
         /* recursive DFS traversing of certain tree with building model */
         buildTree(treeId, trees[i].root, isRoot, builder, ParentPlace(0, 0));

@@ -90,15 +90,25 @@ public:
     {
         if (auto ready = peek()) return ready;
         if (started.test_and_set(std::memory_order_acquire)) return nullptr;
-        auto plan = build();
-        if (!plan)
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+        try
+#endif
         {
-            started.clear(std::memory_order_release);
-            return nullptr;
+            if (auto plan = build())
+            {
+                auto ready = plan.release();
+                published.store(ready, std::memory_order_release);
+                return ready;
+            }
         }
-        auto ready = plan.release();
-        published.store(ready, std::memory_order_release);
-        return ready;
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+        catch (...)
+        {
+            // Plan construction is optional. Fall back to the table and allow the next reader to retry.
+        }
+#endif
+        started.clear(std::memory_order_release);
+        return nullptr;
     }
 };
 

@@ -73,6 +73,21 @@ struct Prediction
     }
 };
 
+TEST("Forest normalizes accepted rounded probabilities across row counts", "[unit][forest][rounded]")
+{
+    ModelBuilder builder(2, 1);
+    builder.setNFeatures(1);
+    auto tree        = builder.createTree(3);
+    auto root        = builder.addSplitNode(tree, builder.noParent, 0, 0, 0, 1, 2);
+    double weights[] = { 0.5, 0.499995 };
+    builder.addLeafNodeByProba(tree, root, 0, weights, 1);
+    builder.addLeafNodeByProba(tree, root, 1, weights, 1);
+    Prediction<float, float> state;
+    state.batch.input.set(cp::model, builder.getModel());
+    state.batch.parameter().votingMethod = prediction::weighted;
+    for (size_t rows : { 1, 2 }) state.check(rows, 1, weights[0] / (weights[0] + weights[1]));
+}
+
 TEST("Forest publishes converted outputs before compute returns", "[unit][forest][publish]")
 {
     Prediction<float, double> state;
