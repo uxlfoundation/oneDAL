@@ -27,9 +27,9 @@ def _two(number):
     return ("0" + str(number))[-2:]
 
 def _stamp(seconds):
-    """A GitHub timestamp `seconds` after the fixture's start, or null for an unfinished step."""
-    if seconds == None:
-        return None
+    """Pass through explicit timestamps and null, or convert elapsed seconds to UTC."""
+    if seconds == None or type(seconds) == "string":
+        return seconds
     return "2026-12-01T%s:%s:%sZ" % (
         _two(seconds // 3600),
         _two(seconds % 3600 // 60),

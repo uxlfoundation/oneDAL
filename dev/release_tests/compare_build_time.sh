@@ -28,10 +28,19 @@ fi
 # The jq program compares the Make daal + onedal steps of the Nightly-build run with
 # the Bazel release step. Seconds are logged, not gated; only the ratio warns.
 filter='
+def epoch_seconds:
+  # jq only parses whole seconds in UTC. Convert the signed offset to seconds.
+  (capture("^(?<date>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?<fraction>[.][0-9]+)?(Z|(?<sign>[+-])(?<h>[01][0-9]|2[0-3]):(?<m>[0-5][0-9]))$")
+   // error("invalid step timestamp"))
+  | (.date + "Z" | fromdateiso8601) + ("0" + (.fraction // "") | tonumber)
+    - (if .sign then ((.h | tonumber) * 3600 + (.m | tonumber) * 60)
+                      * (if .sign == "-" then -1 else 1 end)
+       else 0 end);
+
 def step_seconds(job; name):
   ([job.steps[]? | select(.name == name)][0]) as $s
   | if $s.conclusion != "success" or $s.started_at == null or $s.completed_at == null then null
-    else ($s.completed_at | fromdateiso8601) - ($s.started_at | fromdateiso8601) end;
+    else ($s.completed_at | epoch_seconds) - ($s.started_at | epoch_seconds) end;
 
 def measure(doc; job_name; step_names):
   ([doc.jobs[]? | select(.name == job_name)][0]) as $job

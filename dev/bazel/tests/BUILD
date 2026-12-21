@@ -385,3 +385,27 @@ compare_build_time_test(
     absent = ["ratio:"],
     grep = ["::warning::build-time check skipped: a step of oneDAL Linux Bazel test"],
 )
+
+compare_build_time_test(
+    name = "build_time_offset_test",
+    make = MAKE_STEPS,
+    bazel = [("Bazel release", "2019-08-08T08:00:00-07:00", "2019-08-08T20:51:43+05:30")],
+    absent = ["::warning::"],
+    grep = ["make 1276 s, bazel 1303 s"],
+)
+
+compare_build_time_test(
+    name = "build_time_fractional_test",
+    make = MAKE_STEPS,
+    bazel = [("Bazel release", "2019-08-08T15:00:00.500Z", "2019-08-08T15:21:43Z")],
+    absent = ["::warning::"],
+    grep = ["make 1276 s, bazel 1302.5 s"],
+)
+
+compare_build_time_test(
+    name = "build_time_invalid_offset_test",
+    make = MAKE_STEPS,
+    bazel = [("Bazel release", "2019-08-08T15:00:00+25:00", "2019-08-08T15:21:43Z")],
+    absent = ["ratio:"],
+    grep = ["::warning::build-time check skipped"],
+)
