@@ -437,8 +437,9 @@ inline FPType poweredEpsilon(PairwiseDistanceType metric, FPType eps, FPType p)
 
 /// Distance between `a` and `b` in the form `poweredEpsilon` is compared with: squared for
 /// euclidean, raised to `p` for minkowski, the distance itself otherwise. Not for cosine.
+/// Minkowski uses `scratch`, of at least `dim` values.
 template <typename FPType, CpuType cpu>
-inline FPType poweredDistance(PairwiseDistanceType metric, FPType p, const FPType * a, const FPType * b, size_t dim)
+inline FPType poweredDistance(PairwiseDistanceType metric, FPType p, const FPType * a, const FPType * b, size_t dim, FPType * scratch)
 {
     FPType acc = FPType(0);
     switch (metric)
@@ -452,6 +453,7 @@ inline FPType poweredDistance(PairwiseDistanceType metric, FPType p, const FPTyp
         for (size_t k = 0; k < dim; k++) acc += (a[k] > b[k]) ? a[k] - b[k] : b[k] - a[k];
         return acc;
     case PairwiseDistanceType::chebyshev:
+        PRAGMA_OMP_SIMD_ARGS(reduction(max : acc))
         for (size_t k = 0; k < dim; k++)
         {
             const FPType d = (a[k] > b[k]) ? a[k] - b[k] : b[k] - a[k];
@@ -459,7 +461,11 @@ inline FPType poweredDistance(PairwiseDistanceType metric, FPType p, const FPTyp
         }
         return acc;
     default:
-        for (size_t k = 0; k < dim; k++) acc += MathInst<FPType, cpu>::sPowx((a[k] > b[k]) ? a[k] - b[k] : b[k] - a[k], p);
+        PRAGMA_OMP_SIMD
+        for (size_t k = 0; k < dim; k++) scratch[k] = (a[k] > b[k]) ? a[k] - b[k] : b[k] - a[k];
+        MathInst<FPType, cpu>::vPowx(dim, scratch, p, scratch);
+        PRAGMA_OMP_SIMD_ARGS(reduction(+ : acc))
+        for (size_t k = 0; k < dim; k++) acc += scratch[k];
         return acc;
     }
 }
@@ -561,8 +567,11 @@ private:
         const FPType * const outData = _tree.data();
         const FPType epsP            = poweredEpsilon<FPType, cpu>(_metric, _eps, _p);
 
+        TlsMem<FPType, cpu> tlsScratch(dim);
         SafeStatus safeStat;
         daal::threader_for(n, 1, [&](size_t i) {
+            FPType * const scratch = tlsScratch.local();
+            DAAL_CHECK_MALLOC_THR(scratch);
             const size_t row                  = indices ? indices[i] : i;
             const FPType * const queryRow     = inData + row * dim;
             Neighborhood<FPType, cpu> & neigh = neighs[i];
@@ -570,7 +579,7 @@ private:
             bool failed = false;
             _tree.forEachCandidate(queryRow, _eps, [&](size_t j) {
                 // A row is always in its own neighborhood, as in brute force.
-                if ((sameTable && j == row) || poweredDistance<FPType, cpu>(_metric, _p, queryRow, outData + j * outDim, dim) <= epsP)
+                if ((sameTable && j == row) || poweredDistance<FPType, cpu>(_metric, _p, queryRow, outData + j * outDim, dim, scratch) <= epsP)
                 {
                     failed |= (neigh.add(j, weights ? weights[j] : FPType(1)) != 0);
                 }
