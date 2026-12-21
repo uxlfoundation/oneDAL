@@ -192,6 +192,7 @@ repositories.
 | `@mpi`            | `MPIROOT`            | yes               |
 | `@ccl`            | `CCL_ROOT`           | yes               |
 | `@dpl`            | `DPL_ROOT`           | yes               |
+| `@simd_sort`      | `SIMD_SORT_ROOT`     | yes               |
 | `@openmp`         | `GOMPROOT`           | yes               |
 | `@openblas`       | `OPENBLASROOT`       | no                |
 | `@openrng`        | `OPENRNGROOT`        | no                |
@@ -398,6 +399,16 @@ The most used Bazel commands are `build`, `test` and `run`.
   bazel build //cpp/daal:core_static --stdalloc=true
   ```
 
+- `--simd_sort` Uses [x86-simd-sort](https://github.com/intel/x86-simd-sort)
+  for DAAL key-value sorts in AVX2 and AVX-512 kernels on x86-64. Enabled by default.
+  Set it to `false` to build without fetching `@simd_sort`, for example
+  offline; sorts then use the scalar implementation.
+
+  Example:
+  ```sh
+  bazel build //cpp/daal:core_static --simd_sort=false
+  ```
+
 ## Build recipes for oneDAL
 ### Build release artifacts
 - To build the Bazel release artifacts, run:
@@ -578,6 +589,12 @@ is listed here with its cause.
   the correct ones, so the difference is kept; fixing Make's is left to a
   separate decision.
 
+Not a difference: both releases set the same RUNPATH on the two DPC libraries,
+`$ORIGIN/../../..:$ORIGIN/../../../` (`makefile:840, 870`; `dynamic` and
+`dynamic_parameters` in `cpp/oneapi/dal/BUILD` pass it through
+`dpc_linkopts`), and none on the host libraries. Make does not set it on
+Windows, where RUNPATH does not exist.
+
 ### Run oneAPI examples
 - To run all oneAPI C++ example use the following commands:
   ```sh
@@ -671,6 +688,12 @@ TEST("my test that uses external dataset", "[external-dataset]") {
     // Code that reads some external dataset
 }
 ```
+
+### CPU variant ISA flags
+`isa_flags_*_test` in `dev/bazel/tests/analysis.bzl` check the compile actions of each CPU variant
+(sse2, avx2, avx512) against Make's `-march` and CPU define, with the table's source lines cited.
+Negative switches such as `-mno-avx2` fail too. They run with `bazel test //dev/bazel/tests:all`,
+on the host compiler, which must be gcc or icx (`CC` picks it); other compilers have no table and fail.
 
 ### Nightly tests
 Nightly tests are disabled by default. `--test_tier=nightly` enables tests

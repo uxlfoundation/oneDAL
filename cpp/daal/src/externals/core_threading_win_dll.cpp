@@ -169,6 +169,7 @@ typedef void (*_daal_parallel_index_sort_fp32_int32_t)(size_t, float *, int *);
 typedef void (*_daal_parallel_index_sort_fp64_int32_t)(size_t, double *, int *);
 typedef void (*_daal_parallel_index_sort_uint64_fp32_t)(size_t, size_t *, float *);
 typedef void (*_daal_parallel_index_sort_uint64_fp64_t)(size_t, size_t *, double *);
+typedef void (*_daal_parallel_index_sort_uint32_uint32_t)(size_t, uint32_t *, uint32_t *);
 typedef void (*_daal_parallel_index_sort_uint64_fp32_uint64_t)(size_t, size_t *, float *, size_t *);
 typedef void (*_daal_parallel_index_sort_uint64_fp64_uint64_t)(size_t, size_t *, double *, size_t *);
 
@@ -344,6 +345,14 @@ DAAL_EXPORT void _daal_parallel_index_sort_uint64_fp64(size_t n, size_t * data_p
     static _daal_parallel_index_sort_uint64_fp64_t _daal_parallel_index_sort_uint64_fp64_ptr =
         (_daal_parallel_index_sort_uint64_fp64_t)load_daal_thr_func("_daal_parallel_index_sort_uint64_fp64");
     _daal_parallel_index_sort_uint64_fp64_ptr(n, data_ptr, index_ptr);
+}
+
+DAAL_EXPORT void _daal_parallel_index_sort_uint32_uint32(size_t n, uint32_t * data_ptr, uint32_t * index_ptr)
+{
+    load_daal_thr_dll();
+    static _daal_parallel_index_sort_uint32_uint32_t _daal_parallel_index_sort_uint32_uint32_ptr =
+        (_daal_parallel_index_sort_uint32_uint32_t)load_daal_thr_func("_daal_parallel_index_sort_uint32_uint32");
+    _daal_parallel_index_sort_uint32_uint32_ptr(n, data_ptr, index_ptr);
 }
 
 DAAL_EXPORT void _daal_parallel_index_sort_uint64_fp32_uint64(size_t n, size_t * data_ptr, float * index1_ptr, size_t * index2_ptr)
