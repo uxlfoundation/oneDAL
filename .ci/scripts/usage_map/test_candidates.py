@@ -71,6 +71,7 @@ class CandidatesTest(unittest.TestCase):
                 self.assertEqual(rows[name]["removable"], 0)
         self.assertEqual(rows["unused_algorithm"]["tier"], "T1 drop")
         self.assertEqual(rows["unused_algorithm"]["removable"], 60)
+        self.assertIn("T1 drop 1 subs, 60 removable lines, 1 build-s", result.stdout)
         self.assertIn("T1i review API 2 subs, 0 removable lines", result.stdout)
 
 
