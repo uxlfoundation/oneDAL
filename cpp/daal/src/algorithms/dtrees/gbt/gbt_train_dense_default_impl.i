@@ -554,6 +554,13 @@ services::Status computeTypeDisp(const NumericTable * x, const NumericTable * y,
         for (size_t i = 0; i < nStor; ++i)
             if (allWeight[i] != 0) ptrGain[i] = ptrGain[i] / allWeight[i];
 
+#if defined(__AVX2__)
+    if constexpr (std::is_same<algorithmFPType, float>::value)
+    {
+        if (s && !par.memorySavingMode && !featTypes.hasUnorderedFeatures() && md.useCompactBatch(md.numberOfTrees()))
+            md.compactPlan(x->getNumberOfColumns());
+    }
+#endif
     return s;
 }
 

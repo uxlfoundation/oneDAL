@@ -24,6 +24,7 @@
 
 #ifndef __DTREES_REGRESSION_PREDICT_DENSE_DEFAULT_IMPL_I__
 #define __DTREES_REGRESSION_PREDICT_DENSE_DEFAULT_IMPL_I__
+#include "data_management/data/homogen_numeric_table.h"
 
 #include "src/algorithms/dtrees/dtrees_model_impl.h"
 #include "src/services/service_data_utils.h"
@@ -76,7 +77,7 @@ protected:
         for (size_t iTree = iFirstTree; iTree < iLastTree; ++iTree) val += predict(*_aTree[iTree], _featHelper, x);
         return val;
     }
-    services::Status run(algorithmFPType factor);
+    services::Status run(algorithmFPType factor, dtrees::internal::ForestCache & cache);
 
 protected:
     dtrees::internal::FeatureTypes _featHelper;
@@ -86,16 +87,37 @@ protected:
 };
 
 template <typename algorithmFPType, CpuType cpu>
-services::Status PredictRegressionTaskBase<algorithmFPType, cpu>::run(algorithmFPType factor)
+services::Status PredictRegressionTaskBase<algorithmFPType, cpu>::run(algorithmFPType factor, dtrees::internal::ForestCache & cache)
 {
     const auto nTreesTotal = _aTree.size();
     const auto treeSize    = _aTree[0]->getNumberOfRows() * sizeof(dtrees::internal::DecisionTreeNode);
 
     dtrees::prediction::internal::TileDimensions<algorithmFPType> dim(*_data, nTreesTotal, treeSize);
-    WriteOnlyRows<algorithmFPType, cpu> resBD(_res, 0, 1);
+    WriteOnlyRows<algorithmFPType, cpu> resBD(_res, 0, dim.nRowsTotal);
     DAAL_CHECK_BLOCK_STATUS(resBD);
     services::internal::service_memset<algorithmFPType, cpu>(resBD.get(), 0, dim.nRowsTotal);
     const size_t nThreads = daal::threader_get_threads_number();
+#if defined(__AVX2__)
+    if constexpr (std::is_same_v<algorithmFPType, float>)
+    {
+        dtrees::prediction::internal::ForestBlock<cpu> packed;
+        // Keep block reads for converted inputs and avoid packing small batches.
+        if (dim.nRowsTotal >= 1024 && dim.nTreeBlocks == 1 && dynamic_cast<const data_management::HomogenNumericTable<float> *>(_data)
+            && !_featHelper.hasUnorderedFeatures() && packed.prepare(cache, _aTree.get(), nTreesTotal, dim.nCols, dim.nRowsTotal))
+        {
+            ReadRows<algorithmFPType, cpu> input(const_cast<NumericTable *>(_data), 0, dim.nRowsTotal);
+            DAAL_CHECK_BLOCK_STATUS(input);
+            auto output = resBD.get();
+            packed.visit(input.get(), dim.nRowsTotal, dim.nCols, nTreesTotal, [&](size_t tree, size_t first, size_t count, const uint32_t * leaves) {
+                const auto nodes = static_cast<const dtrees::internal::DecisionTreeNode *>(_aTree[tree]->getArray());
+                for (size_t i = 0; i < count; ++i) output[first + i] += static_cast<float>(nodes[leaves[i]].featureValueOrResponse);
+                if (tree + 1 == nTreesTotal)
+                    for (size_t i = 0; i < count; ++i) output[first + i] *= factor;
+            });
+            return services::Status();
+        }
+    }
+#endif
     SafeStatus safeStat;
     services::Status s;
     for (size_t iTree = 0; iTree < nTreesTotal; iTree += dim.nTreesInBlock)
@@ -108,7 +130,31 @@ services::Status PredictRegressionTaskBase<algorithmFPType, cpu>::run(algorithmF
             ReadRows<algorithmFPType, cpu> xBD(const_cast<NumericTable *>(_data), iStartRow, nRowsToProcess);
             DAAL_CHECK_BLOCK_STATUS_THR(xBD);
             algorithmFPType * res = resBD.get() + iStartRow;
-            if (nRowsToProcess < 2 * nThreads)
+            constexpr size_t tile = 64;
+            if (dim.nCols > 1 && nRowsToProcess >= tile && dim.nRowsTotal / tile >= nThreads && nTreesToUse > 1
+                && !_featHelper.hasUnorderedFeatures())
+            {
+                const size_t tiles = (nRowsToProcess + tile - 1) / tile;
+                daal::threader_for(tiles, 1, [&](size_t block) {
+                    const size_t first         = block * tile;
+                    const size_t count         = (nRowsToProcess - first < tile) ? nRowsToProcess - first : tile;
+                    algorithmFPType sums[tile] = {};
+                    const auto x               = xBD.get() + first * dim.nCols;
+                    for (size_t tree = iTree; tree < iTree + nTreesToUse; ++tree)
+                    {
+                        const auto root = static_cast<const dtrees::internal::DecisionTreeNode *>(_aTree[tree]->getArray());
+                        if (!root) continue;
+                        const size_t nNodes = _aTree[tree]->getNumberOfRows();
+                        for (size_t row = 0; row < count; ++row)
+                        {
+                            const auto node = dtrees::prediction::internal::findOrderedNode(root, nNodes, x + row * dim.nCols);
+                            sums[row] += static_cast<algorithmFPType>(node->featureValueOrResponse);
+                        }
+                    }
+                    for (size_t row = 0; row < count; ++row) res[first + row] += factor * sums[row];
+                });
+            }
+            else if (nRowsToProcess < 2 * nThreads)
             {
                 for (size_t iRow = 0; iRow < nRowsToProcess; ++iRow)
                     res[iRow] += factor * predictByTrees(iTree, nTreesToUse, xBD.get() + iRow * dim.nCols);

@@ -22,6 +22,7 @@
 */
 #ifndef __GBT_CLASSIFICATION_MODEL_BUILDER_H__
 #define __GBT_CLASSIFICATION_MODEL_BUILDER_H__
+#define DAAL_GBT_INTERLEAVED_CLASSES 1
 
 #include "algorithms/gradient_boosted_trees/gbt_classification_model.h"
 
@@ -98,7 +99,7 @@ public:
     TreeId createTree(size_t nNodes, size_t classLabel)
     {
         TreeId resId;
-        _status |= createTreeInternal(nNodes, classLabel, resId);
+        _status |= createTreeForClass(nNodes, classLabel, resId, true);
         services::throwIfPossible(_status);
         return resId;
     }
@@ -167,6 +168,9 @@ protected:
     services::Status convertModelInternal();
     size_t _nClasses;
     size_t _nIterations;
+
+private:
+    services::Status createTreeForClass(size_t nNodes, size_t classLabel, TreeId & resId, bool interleaved);
 };
 /** @} */
 } // namespace interface1

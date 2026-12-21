@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include "oneapi/dal/test/engine/common.hpp"
 #include "algorithms/decision_forest/decision_forest_classification_model_builder.h"
 #include "algorithms/decision_forest/decision_forest_classification_predict.h"
@@ -101,6 +102,53 @@ TEST("Forest normalizes hard and soft votes across a vector boundary", "[unit][f
             state.batch.parameter().votingMethod = vote;
             const double probability             = 9.0 / count * (vote == prediction::weighted ? 0.5625 : 1.0);
             state.check(1, 0, probability);
+        }
+    }
+}
+
+TEST("Forest walks all four SIMD groups and the final partial tile", "[unit][forest][batch]")
+{
+    ModelBuilder builder(2, 33);
+    builder.setNFeatures(2);
+    for (size_t t = 0; t < 33; ++t)
+    {
+        const auto tree  = builder.createTree(5);
+        const auto root  = builder.addSplitNode(tree, builder.noParent, 0, 0, 0.0, 1, 3);
+        const auto child = builder.addSplitNode(tree, root, 0, 1, 0.5, 1, 2);
+        double a[] = { 0.75, 0.25 }, b[] = { 0.125, 0.875 }, c[] = { 0.0, 1.0 };
+        builder.addLeafNodeByProba(tree, child, 0, a, 1);
+        builder.addLeafNodeByProba(tree, child, 1, b, 1);
+        builder.addLeafNodeByProba(tree, root, 1, c, 1);
+    }
+    auto model = builder.getModel();
+    for (auto vote : { prediction::weighted, prediction::unweighted })
+    {
+        prediction::Batch<float> batch(2);
+        batch.input.set(cp::model, model);
+        batch.parameter().votingMethod      = vote;
+        batch.parameter().resultsToEvaluate = classifier::computeClassLabels | classifier::computeClassProbabilities;
+        for (size_t rows : { 127, 128, 129, 1025 })
+        {
+            std::vector<float> x(rows * 2), labels(rows), scores(rows * 2);
+            for (size_t i = 0; i < rows; ++i)
+            {
+                x[2 * i]     = float(i % 3) - 1;
+                x[2 * i + 1] = (i % 5) * 0.25f;
+            }
+            batch.input.set(cp::data, HomogenNumericTable<float>::create(x.data(), 2, rows));
+            cp::ResultPtr result(new cp::Result());
+            result->set(cp::prediction, HomogenNumericTable<float>::create(labels.data(), 1, rows));
+            result->set(cp::probabilities, HomogenNumericTable<float>::create(scores.data(), 2, rows));
+            REQUIRE(batch.setResult(result).ok());
+            REQUIRE(batch.compute().ok());
+            for (size_t i = 0; i < rows; ++i)
+            {
+                const double p        = x[2 * i] > 0 ? 0 : (x[2 * i + 1] > 0.5f ? 0.125 : 0.75);
+                const double expected = vote == prediction::weighted ? p : double(p > 0.5);
+                CHECK(labels[i] == (p > 0.5 ? 0 : 1));
+                CHECK(std::abs(scores[2 * i] - expected) < 1e-6);
+                CHECK(std::abs(scores[2 * i + 1] - (1 - expected)) < 1e-6);
+            }
         }
     }
 }

@@ -13,5 +13,7 @@ dal_test_suite(
         "@onedal//cpp/daal:core",
         "@onedal//cpp/daal/src/algorithms/dtrees:kernel",
         "@onedal//cpp/daal/src/algorithms/dtrees/forest/classification:kernel",
+        "@onedal//cpp/daal/src/algorithms/dtrees/forest/regression:kernel",
+        "@onedal//cpp/daal/src/algorithms/dtrees/gbt/classification:kernel",
     ],
 )

@@ -24,6 +24,8 @@
 #ifndef __DTREES_MODEL_IMPL__
 #define __DTREES_MODEL_IMPL__
 
+#include <atomic>
+#include <memory>
 #include "services/env_detect.h"
 #include "services/daal_shared_ptr.h"
 #include "src/services/service_defines.h"
@@ -47,6 +49,67 @@ namespace dtrees
 {
 namespace internal
 {
+struct CompactNode
+{
+    uint32_t bits;
+    float value;
+
+    static constexpr uint32_t missingRight = 1u << 15;
+    static bool canEncode(size_t feature, size_t offset) { return feature < 32768 && offset > 0 && offset < 65536; }
+
+    static CompactNode split(size_t feature, size_t offset, float cut) { return { uint32_t((offset << 16) | feature), cut }; }
+};
+static_assert(sizeof(CompactNode) == 8, "SIMD gather stride");
+
+// Only immutable models admit concurrent prediction. A reset requires exclusive access.
+template <typename Plan>
+class PredictionCache
+{
+    std::atomic<Plan *> published { nullptr };
+    std::atomic_flag started = ATOMIC_FLAG_INIT;
+
+public:
+    PredictionCache() = default;
+    PredictionCache(const PredictionCache &) {}
+    PredictionCache & operator=(const PredictionCache & other)
+    {
+        if (this != &other) reset();
+        return *this;
+    }
+    ~PredictionCache() { reset(); }
+    void reset()
+    {
+        delete published.exchange(nullptr);
+        started.clear();
+    }
+
+    const Plan * peek() const { return published.load(std::memory_order_acquire); }
+
+    template <typename Build>
+    const Plan * get(const Build & build)
+    {
+        if (auto ready = peek()) return ready;
+        if (started.test_and_set(std::memory_order_acquire)) return nullptr;
+        auto plan = build();
+        if (!plan)
+        {
+            started.clear(std::memory_order_release);
+            return nullptr;
+        }
+        auto ready = plan.release();
+        published.store(ready, std::memory_order_release);
+        return ready;
+    }
+};
+
+struct ForestPlan
+{
+    size_t columns, treeCount;
+    std::unique_ptr<CompactNode[]> nodes;
+    std::unique_ptr<size_t[]> starts;
+};
+using ForestCache = PredictionCache<ForestPlan>;
+
 struct DecisionTreeNode
 {
     int featureIndex;                   //split: index of the feature, leaf: -1

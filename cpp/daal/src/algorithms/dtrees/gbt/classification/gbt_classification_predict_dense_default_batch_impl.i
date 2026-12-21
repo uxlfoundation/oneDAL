@@ -404,8 +404,9 @@ protected:
     NumericTable * _prob;
     dtrees::internal::FeatureTypes _featHelper;
     TArray<const TreeType *, cpu> _aTree;
-    bool _treeParallel     = false;
-    bool _hasMissingValues = false;
+    const gbt::internal::CompactTreePlan * _compactPlan = nullptr;
+    bool _treeParallel                                  = false;
+    bool _hasMissingValues                              = false;
 };
 
 //////////////////////////////////////////////////////////////////////////////////////////
@@ -421,8 +422,6 @@ services::Status PredictBinaryClassificationTask<algorithmFPType, cpu>::run(cons
     DAAL_ASSERT(!nIterations || nIterations <= m->size());
     DAAL_CHECK_MALLOC(this->_featHelper.init(*this->_data));
     const auto nTreesTotal = (nIterations ? nIterations : m->size());
-    this->_aTree.reset(nTreesTotal);
-    DAAL_CHECK_MALLOC(this->_aTree.get());
 
     const auto nRows = this->_data->getNumberOfRows();
     services::Status s;
@@ -449,7 +448,7 @@ services::Status PredictBinaryClassificationTask<algorithmFPType, cpu>::run(cons
         TArray<algorithmFPType, cpu> expValPtr(nRows);
         algorithmFPType * expVal = expValPtr.get();
         DAAL_CHECK_MALLOC(expVal);
-        s = super::runInternal(*m, this->_res, margin, predShapContributions, predShapInteractions);
+        s = super::runInternal(*m, nTreesTotal, this->_res, margin, predShapContributions, predShapInteractions);
         if (!s) return s;
 
         auto nBlocks           = daal::threader_get_threads_number();
@@ -482,7 +481,7 @@ services::Status PredictBinaryClassificationTask<algorithmFPType, cpu>::run(cons
         algorithmFPType * expVal = expValPtr.get();
         NumericTablePtr expNT    = HomogenNumericTableCPU<algorithmFPType, cpu>::create(expVal, 1, nRows, &s);
         DAAL_CHECK_MALLOC(expVal);
-        s = super::runInternal(*m, expNT.get(), margin, predShapContributions, predShapInteractions);
+        s = super::runInternal(*m, nTreesTotal, expNT.get(), margin, predShapContributions, predShapInteractions);
         if (!s) return s;
 
         auto nBlocks           = daal::threader_get_threads_number();
@@ -506,7 +505,7 @@ services::Status PredictBinaryClassificationTask<algorithmFPType, cpu>::run(cons
         DAAL_CHECK_BLOCK_STATUS(resBD);
         const algorithmFPType label[2] = { algorithmFPType(1.), algorithmFPType(0.) };
         algorithmFPType * res          = resBD.get();
-        s                              = super::runInternal(*m, this->_res, margin, predShapContributions, predShapInteractions);
+        s                              = super::runInternal(*m, nTreesTotal, this->_res, margin, predShapContributions, predShapInteractions);
         if (!s) return s;
 
         // for SHAP values, the score from runInternal is what we need
@@ -764,8 +763,21 @@ void PredictMulticlassTask<algorithmFPType, cpu>::predictByTrees(algorithmFPType
     for (size_t iTree = iFirstTree, iLastTree = iFirstTree + nTrees, nInBlock = 0; iTree < iLastTree; iTree += nInBlock)
     {
         nInBlock = iLastTree - iTree < maxBlockSize ? iLastTree - iTree : blockSize;
-        gbt::prediction::internal::predictForTreesVector<algorithmFPType, TreeType, cpu, hasUnorderedFeatures, hasAnyMissing, maxBlockSize>(
-            this->_aTree.get() + iTree, nInBlock, this->_featHelper, x, v, dispatcher);
+#if defined(__AVX2__)
+        if constexpr (std::is_same<algorithmFPType, float>::value && !hasUnorderedFeatures)
+        {
+            if (_compactPlan)
+                gbt::prediction::internal::compactWalk<cpu, hasAnyMissing>(*_compactPlan, x, iTree, iTree + nInBlock, v);
+            else
+                gbt::prediction::internal::predictForTreesVector<algorithmFPType, TreeType, cpu, hasUnorderedFeatures, hasAnyMissing, maxBlockSize>(
+                    this->_aTree.get() + iTree, nInBlock, this->_featHelper, x, v, dispatcher);
+        }
+        else
+#endif
+        {
+            gbt::prediction::internal::predictForTreesVector<algorithmFPType, TreeType, cpu, hasUnorderedFeatures, hasAnyMissing, maxBlockSize>(
+                this->_aTree.get() + iTree, nInBlock, this->_featHelper, x, v, dispatcher);
+        }
         for (size_t k = 0; k < nInBlock; ++k) val[(iTree + k) % nClasses] += v[k];
     }
 }
@@ -776,6 +788,18 @@ void PredictMulticlassTask<algorithmFPType, cpu>::predictByTreesVector(algorithm
                                                                        const algorithmFPType * x,
                                                                        const dispatcher_t<hasUnorderedFeatures, hasAnyMissing> & dispatcher)
 {
+#if defined(__AVX2__)
+    if constexpr (std::is_same<algorithmFPType, float>::value && !hasUnorderedFeatures && vectorBlockSize % 32 == 0)
+    {
+        if (_compactPlan)
+        {
+            const auto done = gbt::prediction::internal::predictCompactRows<cpu, true, hasAnyMissing>(
+                *_compactPlan, x, this->_featHelper.getNumberOfFeatures(), vectorBlockSize, iFirstTree, nTrees, val, nClasses);
+            iFirstTree += done;
+            nTrees -= done;
+        }
+    }
+#endif
     algorithmFPType v[vectorBlockSize];
     for (size_t iTree = iFirstTree, iLastTree = iFirstTree + nTrees; iTree < iLastTree; ++iTree)
     {
@@ -799,12 +823,29 @@ services::Status PredictMulticlassTask<algorithmFPType, cpu>::predictByAllTrees(
 
     daal::SafeStatus safeStat;
     const size_t nTreeBlocks = DimType::getNumberOfTreeParallelBlocks(nTreesTotal, nRows);
+#if defined(__AVX2__)
+    if constexpr (std::is_same<algorithmFPType, float>::value)
+    {
+        if (!this->_featHelper.hasUnorderedFeatures())
+            // Below one row tile the compact kernel vectorizes across trees.
+            _compactPlan = gbt::prediction::internal::batchPlan(model, nTreesTotal, nRows, nCols, 1);
+    }
+#endif
     if (nTreeBlocks)
     {
         ReadRows<algorithmFPType, cpu> xBD(const_cast<NumericTable *>(_data), 0, nRows);
         DAAL_CHECK_BLOCK_STATUS(xBD);
         _treeParallel     = true;
         _hasMissingValues = gbt::prediction::internal::hasMissingValues(xBD.get(), nRows * nCols);
+#if defined(__AVX2__)
+        if (!_compactPlan && std::is_same<algorithmFPType, float>::value
+            && gbt::prediction::internal::useCompactTrees<cpu>(nRows, nTreesTotal, nTreeBlocks) && !this->_featHelper.hasUnorderedFeatures()
+            && !_hasMissingValues)
+        {
+            const auto plan = model.compactPlan(nCols);
+            if (plan && nTreesTotal <= plan->count) _compactPlan = plan;
+        }
+#endif
         TArray<algorithmFPType, cpu> valPtr(nRows * nClasses);
         algorithmFPType * val = valPtr.get();
         DAAL_CHECK_MALLOC(val);
