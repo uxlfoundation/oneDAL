@@ -137,8 +137,9 @@ static infer_result<Task> call_daal_kernel(const context_cpu& ctx,
                                                                daal_distances.get(),
                                                                &daal_parameter));
 
-    if (local.value.get() && (!previous || previous->value.get() != local.value.get())) {
-        trained->set_distance_cache(std::make_shared<cpu_distance_cache>(local));
+    if (local.value.get() != (previous ? previous->value.get() : nullptr)) {
+        auto next = local.value.get() ? std::make_shared<cpu_distance_cache>(local) : nullptr;
+        trained->replace_distance_cache(previous, std::move(next));
     }
 
     auto result = infer_result<Task>{}.set_result_options(desc.get_result_options());

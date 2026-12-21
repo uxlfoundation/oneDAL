@@ -142,7 +142,15 @@ TEMPLATE_LIST_TEST_M(knn_batch_test,
     REQUIRE(impl->get_distance_cache() == first);
     this->exact_nearest_indices_check(train, query, this->infer(desc, query, model));
     if (first) {
-        REQUIRE(impl->get_distance_cache() != first);
+        const auto replacement = impl->get_distance_cache();
+        REQUIRE(replacement);
+        REQUIRE(replacement != first);
+        impl->replace_distance_cache(first, nullptr);
+        REQUIRE(impl->get_distance_cache() == replacement);
+        impl->replace_distance_cache(replacement, nullptr);
+        REQUIRE_FALSE(impl->get_distance_cache());
+        this->exact_nearest_indices_check(train, query, this->infer(desc, query, model));
+        REQUIRE(impl->get_distance_cache());
     }
 }
 

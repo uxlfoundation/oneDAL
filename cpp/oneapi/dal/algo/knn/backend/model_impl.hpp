@@ -74,8 +74,10 @@ public:
         return std::atomic_load(&cache_);
     }
 
-    void set_distance_cache(std::shared_ptr<const cpu_distance_cache> cache) {
-        std::atomic_store(&cache_, std::move(cache));
+    void replace_distance_cache(std::shared_ptr<const cpu_distance_cache> expected,
+                                std::shared_ptr<const cpu_distance_cache> replacement) {
+        // A delayed inference must not retire or replace a newer snapshot.
+        std::atomic_compare_exchange_strong(&cache_, &expected, std::move(replacement));
     }
 
     table get_data() {

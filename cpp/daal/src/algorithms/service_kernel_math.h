@@ -296,7 +296,12 @@ public:
             }
             else if (!cached)
             {
-                if (cache->get() && !budget.take(n, k, true)) return false;
+                if (cache->get() && !budget.take(n, k, true))
+                {
+                    // Signal a confirmed mismatch so the next inference can budget just one snapshot.
+                    cache->reset();
+                    return false;
+                }
                 services::SharedPtr<AdaptiveBF16Cache> next(new AdaptiveBF16Cache());
                 if (!next.get() || !next->prepare(block.get(), n * k, !_left.hasResidual(), one)) return false;
                 *cache = next;
