@@ -42,6 +42,31 @@ public:
     result_option_id result_options;
 };
 
+template <typename Task>
+struct detail::v1::compute_parameters_impl : public base {
+    /// The value proposed for the data is set by `parameters::compute_parameters_cpu`
+    std::int64_t cpu_kd_tree_max_column_count = 0;
+};
+
+namespace detail::v1 {
+
+template <typename Task>
+compute_parameters<Task>::compute_parameters() : impl_(new compute_parameters_impl<Task>{}) {}
+
+template <typename Task>
+std::int64_t compute_parameters<Task>::get_cpu_kd_tree_max_column_count() const {
+    return impl_->cpu_kd_tree_max_column_count;
+}
+
+template <typename Task>
+void compute_parameters<Task>::set_cpu_kd_tree_max_column_count_impl(std::int64_t val) {
+    impl_->cpu_kd_tree_max_column_count = val;
+}
+
+template class ONEDAL_EXPORT compute_parameters<task::clustering>;
+
+} // namespace detail::v1
+
 using detail::v1::compute_input_impl;
 using detail::v1::compute_result_impl;
 

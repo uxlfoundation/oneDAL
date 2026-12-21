@@ -14,6 +14,7 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include "oneapi/dal/algo/dbscan/parameters/cpu/compute_parameters.hpp"
 #include "oneapi/dal/algo/dbscan/detail/compute_ops.hpp"
 #include "oneapi/dal/algo/dbscan/backend/cpu/compute_kernel.hpp"
 #include "oneapi/dal/backend/dispatcher.hpp"
@@ -27,10 +28,26 @@ template <typename Policy, typename Float, typename Method, typename Task>
 struct compute_ops_dispatcher<Policy, Float, Method, Task> {
     compute_result<Task> operator()(const Policy& policy,
                                     const descriptor_base<Task>& desc,
+                                    const compute_parameters<Task>& params,
                                     const compute_input<Task>& input) const {
         using kernel_dispatcher_t = dal::backend::kernel_dispatcher< //
             KERNEL_SINGLE_NODE_CPU(backend::compute_kernel_cpu<Float, Method, Task>)>;
+        return kernel_dispatcher_t()(policy, desc, params, input);
+    }
+
+    compute_parameters<Task> select_parameters(const Policy& policy,
+                                               const descriptor_base<Task>& desc,
+                                               const compute_input<Task>& input) const {
+        using kernel_dispatcher_t = dal::backend::kernel_dispatcher< //
+            KERNEL_SINGLE_NODE_CPU(parameters::compute_parameters_cpu<Float, Method, Task>)>;
         return kernel_dispatcher_t()(policy, desc, input);
+    }
+
+    compute_result<Task> operator()(const Policy& policy,
+                                    const descriptor_base<Task>& desc,
+                                    const compute_input<Task>& input) const {
+        const auto params = select_parameters(policy, desc, input);
+        return this->operator()(policy, desc, params, input);
     }
 };
 

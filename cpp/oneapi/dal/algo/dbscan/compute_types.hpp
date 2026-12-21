@@ -17,6 +17,7 @@
 #pragma once
 
 #include "oneapi/dal/algo/dbscan/common.hpp"
+#include "oneapi/dal/detail/parameters/system_parameters.hpp"
 
 namespace oneapi::dal::dbscan {
 
@@ -27,10 +28,37 @@ class compute_input_impl;
 
 template <typename Task>
 class compute_result_impl;
+
+template <typename Task>
+struct compute_parameters_impl;
+
+/// Hyperparameters of the DBSCAN algorithm. They change the speed of the computations,
+/// not the result.
+template <typename Task = task::by_default>
+class compute_parameters : public dal::detail::system_parameters {
+public:
+    explicit compute_parameters();
+    compute_parameters(compute_parameters&&) = default;
+    compute_parameters(const compute_parameters&) = default;
+
+    /// On CPU, the data with at most this number of columns is clustered with a k-d tree
+    /// radius search instead of computing all pairwise distances. The k-d tree route is used
+    /// only for the Euclidean metric (or Minkowski with degree 2). Zero disables it.
+    std::int64_t get_cpu_kd_tree_max_column_count() const;
+    auto& set_cpu_kd_tree_max_column_count(std::int64_t val) {
+        set_cpu_kd_tree_max_column_count_impl(val);
+        return *this;
+    }
+
+private:
+    void set_cpu_kd_tree_max_column_count_impl(std::int64_t val);
+    dal::detail::pimpl<compute_parameters_impl<Task>> impl_;
+};
 } // namespace v1
 
 using v1::compute_input_impl;
 using v1::compute_result_impl;
+using v1::compute_parameters;
 
 } // namespace detail
 

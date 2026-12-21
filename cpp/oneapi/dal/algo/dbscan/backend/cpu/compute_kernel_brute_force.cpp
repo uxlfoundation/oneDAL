@@ -18,8 +18,10 @@
 #include "oneapi/dal/backend/interop/table_conversion.hpp"
 #include "oneapi/dal/algo/dbscan/backend/cpu/compute_kernel.hpp"
 #include "oneapi/dal/algo/dbscan/backend/fill_core_flags.hpp"
+#include "oneapi/dal/algo/dbscan/backend/cpu/kd_tree_impl.hpp"
 #include "oneapi/dal/detail/error_messages.hpp"
 #include "oneapi/dal/exceptions.hpp"
+#include "oneapi/dal/table/row_accessor.hpp"
 
 #include <daal/src/algorithms/dbscan/dbscan_kernel.h>
 
@@ -138,18 +140,109 @@ static result_t call_daal_kernel(const context_cpu& ctx,
     return results;
 }
 
+/// The k-d tree route supports the Euclidean distance only
+static bool is_euclidean(const descriptor_t& desc) {
+    return desc.get_metric() == distance_metric::euclidean ||
+           (desc.get_metric() == distance_metric::minkowski && desc.get_degree() == 2.0);
+}
+
 template <typename Float>
-static result_t compute(const context_cpu& ctx, const descriptor_t& desc, const input_t& input) {
-    auto ret = call_daal_kernel<Float>(ctx, desc, input.get_data(), input.get_weights());
-    return ret;
+static result_t compute_kd_tree(const descriptor_t& desc, const table& data, const table& weights) {
+    const std::int64_t row_count = data.get_row_count();
+    const std::int64_t column_count = data.get_column_count();
+
+    const auto data_rows = row_accessor<const Float>(data).pull();
+    array<Float> weight_rows;
+    if (weights.has_data()) {
+        weight_rows = row_accessor<const Float>(weights).pull();
+    }
+
+    const auto clusters = kd_tree::compute<Float>(data_rows.get_data(),
+                                                  weights.has_data() ? weight_rows.get_data()
+                                                                     : nullptr,
+                                                  row_count,
+                                                  column_count,
+                                                  desc.get_epsilon(),
+                                                  static_cast<double>(desc.get_min_observations()));
+
+    const auto& options = desc.get_result_options();
+    auto results = result_t()
+                       .set_cluster_count(clusters.cluster_count)
+                       .set_result_options(options);
+
+    if (options.test(result_options::responses)) {
+        auto arr = array<std::int32_t>::empty(row_count);
+        std::copy(clusters.responses.begin(), clusters.responses.end(), arr.get_mutable_data());
+        results.set_responses(dal::homogen_table::wrap(arr, row_count, 1));
+    }
+    if (options.test(result_options::core_flags)) {
+        auto arr = array<std::int32_t>::empty(row_count);
+        std::copy(clusters.is_core.begin(), clusters.is_core.end(), arr.get_mutable_data());
+        results.set_core_flags(dal::homogen_table::wrap(arr, row_count, 1));
+    }
+
+    const bool need_indices = options.test(result_options::core_observation_indices);
+    const bool need_observations = options.test(result_options::core_observations);
+    if (need_indices || need_observations) {
+        std::int64_t core_count = 0;
+        for (const auto flag : clusters.is_core) {
+            core_count += flag;
+        }
+        if (core_count == 0) {
+            // No core observations: empty tables, as the DAAL kernel returns
+            if (need_indices) {
+                results.set_core_observation_indices(dal::homogen_table{});
+            }
+            if (need_observations) {
+                results.set_core_observations(dal::homogen_table{});
+            }
+            return results;
+        }
+        auto indices = array<std::int32_t>::empty(core_count);
+        auto observations = array<Float>::empty(core_count * column_count);
+        auto indices_ptr = indices.get_mutable_data();
+        auto observations_ptr = observations.get_mutable_data();
+        const Float* data_ptr = data_rows.get_data();
+        std::int64_t k = 0;
+        for (std::int64_t i = 0; i < row_count; ++i) {
+            if (clusters.is_core[i]) {
+                indices_ptr[k] = dal::detail::integral_cast<std::int32_t>(i);
+                std::copy(data_ptr + i * column_count,
+                          data_ptr + (i + 1) * column_count,
+                          observations_ptr + k * column_count);
+                ++k;
+            }
+        }
+        if (need_indices) {
+            results.set_core_observation_indices(dal::homogen_table::wrap(indices, core_count, 1));
+        }
+        if (need_observations) {
+            results.set_core_observations(
+                dal::homogen_table::wrap(observations, core_count, column_count));
+        }
+    }
+    return results;
+}
+
+template <typename Float>
+static result_t compute(const context_cpu& ctx,
+                        const descriptor_t& desc,
+                        const detail::compute_parameters<task::clustering>& params,
+                        const input_t& input) {
+    const auto& data = input.get_data();
+    if (is_euclidean(desc) && data.get_column_count() <= params.get_cpu_kd_tree_max_column_count()) {
+        return compute_kd_tree<Float>(desc, data, input.get_weights());
+    }
+    return call_daal_kernel<Float>(ctx, desc, data, input.get_weights());
 }
 
 template <typename Float>
 struct compute_kernel_cpu<Float, method::brute_force, task::clustering> {
     result_t operator()(const context_cpu& ctx,
                         const descriptor_t& desc,
+                        const detail::compute_parameters<task::clustering>& params,
                         const input_t& input) const {
-        return compute<Float>(ctx, desc, input);
+        return compute<Float>(ctx, desc, params, input);
     }
 };
 

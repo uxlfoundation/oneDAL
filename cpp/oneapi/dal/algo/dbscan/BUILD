@@ -7,16 +7,29 @@ load(
 package(default_visibility = ["//visibility:public"])
 
 dal_module(
-    name = "dbscan",
+    name = "core",
     auto = True,
     dal_deps = [
         "@onedal//cpp/oneapi/dal:core",
-        "@onedal//cpp/oneapi/dal/backend/primitives:common",
-        "@onedal//cpp/oneapi/dal/backend/primitives:distance",
-        "@onedal//cpp/oneapi/dal/backend/primitives:selection",
+        "@onedal//cpp/oneapi/dal/detail/parameters",
     ],
-    extra_deps = [
-        "@onedal//cpp/daal/src/algorithms/dbscan:kernel",
+)
+
+dal_module(
+    name = "parameters",
+    dal_deps = [
+        "@onedal//cpp/oneapi/dal/algo/dbscan/parameters",
+        "@onedal//cpp/oneapi/dal/detail/parameters",
+    ],
+)
+
+dal_module(
+    name = "dbscan",
+    dal_deps = [
+        ":core",
+        ":parameters",
+        "@onedal//cpp/oneapi/dal/algo/dbscan/detail",
+        "@onedal//cpp/oneapi/dal/algo/dbscan/backend",
     ],
 )
 

@@ -389,6 +389,7 @@ template <typename Float>
 struct compute_kernel_gpu<Float, method::brute_force, task::clustering> {
     result_t operator()(const context_gpu& ctx,
                         const descriptor_t& desc,
+                        const detail::compute_parameters<task::clustering>& params,
                         const input_t& input) const {
         return compute<Float>(ctx, desc, input);
     }
