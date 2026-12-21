@@ -38,6 +38,9 @@ static bool trains(benchmark::State& state, const Desc& desc, const table& x, co
 
 template <typename Float>
 static void logistic_regression_train(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const auto x_host = tb::uniform_values<Float>(rows, cols);
@@ -58,6 +61,9 @@ static void logistic_regression_train(benchmark::State& state) {
 
 template <typename Float>
 static void logistic_regression_infer(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const auto x_host = tb::uniform_values<Float>(rows, cols);

@@ -24,6 +24,9 @@ namespace tb = oneapi::dal::test::bench;
 // The x_rows x y_rows kernel matrix of two random tables.
 template <typename Float>
 static void linear_kernel_dense(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t x_rows = state.range(0);
     const std::int64_t y_rows = state.range(1);
     const std::int64_t cols = state.range(2);

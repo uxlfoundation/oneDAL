@@ -24,6 +24,9 @@ namespace tb = oneapi::dal::test::bench;
 // CSR input: `nnz` non-zeros per row in random columns.
 template <typename Float>
 static void basic_statistics_sparse(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const std::int64_t nnz = state.range(2);

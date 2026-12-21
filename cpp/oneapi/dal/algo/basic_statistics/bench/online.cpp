@@ -26,6 +26,9 @@ namespace tb = oneapi::dal::test::bench;
 // Online: `blocks` partial_compute calls over row blocks, then finalize_compute.
 template <typename Float>
 static void basic_statistics_online(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const std::int64_t blocks = state.range(2);

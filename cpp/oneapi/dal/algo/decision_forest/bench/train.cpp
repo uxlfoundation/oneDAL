@@ -51,6 +51,9 @@ static auto make_target(const std::vector<Float>& x, std::int64_t cols, std::int
 
 template <typename Float, typename Task>
 static void decision_forest_train(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const std::int64_t class_count = state.range(2);

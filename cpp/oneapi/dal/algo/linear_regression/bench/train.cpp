@@ -26,6 +26,9 @@ namespace tb = oneapi::dal::test::bench;
 
 template <typename Float>
 static void linear_regression_train(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const auto x = tb::make_uniform_table<Float>(rows, cols);
@@ -57,6 +60,9 @@ static void shapes(benchmark::internal::Benchmark* b) {
 // Ridge: the same train with an L2 penalty (alpha = 1).
 template <typename Float>
 static void ridge_regression_train(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const auto x = tb::make_uniform_table<Float>(rows, cols);
@@ -77,6 +83,9 @@ static void ridge_regression_train(benchmark::State& state) {
 
 template <typename Float>
 static void linear_regression_infer(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const auto x = tb::make_uniform_table<Float>(rows, cols);
@@ -96,6 +105,9 @@ static void linear_regression_infer(benchmark::State& state) {
 // Online: `blocks` partial_train calls over row blocks, then finalize_train.
 template <typename Float>
 static void linear_regression_online(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const std::int64_t blocks = state.range(2);

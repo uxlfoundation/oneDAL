@@ -24,6 +24,9 @@ namespace tb = oneapi::dal::test::bench;
 // Lloyd's method can converge before the iteration limit even with a zero threshold.
 template <typename Float>
 static void kmeans_lloyd_train(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const std::int64_t clusters = state.range(2);

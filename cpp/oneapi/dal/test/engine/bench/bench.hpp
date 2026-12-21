@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <random>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -45,6 +46,21 @@ namespace oneapi::dal::test::bench {
 /// The queue of the device that `--device=cpu|gpu` picked (GPU when present by default).
 sycl::queue& get_queue();
 #endif
+
+template <typename Float>
+inline bool precision_supported(benchmark::State& state) {
+#ifdef ONEDAL_DATA_PARALLEL
+    if constexpr (std::is_same_v<Float, double>) {
+        if (!get_queue().get_device().has(sycl::aspect::fp64)) {
+            state.SkipWithError("The selected device does not support FP64");
+            return false;
+        }
+    }
+#else
+    (void)state;
+#endif
+    return true;
+}
 
 /// `rows` x `cols` uniform [-1, 1) values, row-major, on the host.
 template <typename Float>

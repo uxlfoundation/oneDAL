@@ -24,6 +24,9 @@ namespace tb = oneapi::dal::test::bench;
 // All values are finite, so the whole table is scanned.
 template <typename Float>
 static void finiteness_checker_dense(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const auto x = tb::make_uniform_table<Float>(rows, cols);

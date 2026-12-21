@@ -23,6 +23,9 @@ namespace tb = oneapi::dal::test::bench;
 
 template <typename Float, typename Method>
 static void pca_train(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const auto x = tb::make_uniform_table<Float>(rows, cols);

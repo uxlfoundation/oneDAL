@@ -45,6 +45,9 @@ static table make_target(const std::vector<Float>& x, std::int64_t cols) {
 
 template <typename Float, typename Method, typename Task>
 static void svm_train(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const auto x_host = tb::uniform_values<Float>(rows, cols);

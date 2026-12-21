@@ -25,6 +25,9 @@ namespace tb = oneapi::dal::test::bench;
 // Brute-force classification: train only stores the data, so infer is what is timed.
 template <typename Float>
 static void knn_brute_force_infer(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t train_rows = state.range(0);
     const std::int64_t query_rows = state.range(1);
     const std::int64_t cols = state.range(2);
@@ -48,6 +51,9 @@ static void knn_brute_force_infer(benchmark::State& state) {
 // kd_tree classification: the tree is built in train, so infer is again what is timed.
 template <typename Float>
 static void knn_kd_tree_infer(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t train_rows = state.range(0);
     const std::int64_t query_rows = state.range(1);
     const std::int64_t cols = state.range(2);
@@ -99,6 +105,9 @@ static void knn_brute_force_regression(benchmark::State& state) {
 // Search: the k nearest neighbors and distances, no labels.
 template <typename Float>
 static void knn_brute_force_search(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
     const std::int64_t train_rows = state.range(0);
     const std::int64_t query_rows = state.range(1);
     const std::int64_t cols = state.range(2);
