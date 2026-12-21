@@ -23,6 +23,7 @@
 
 #include <cstring>
 #include "src/threading/threading.h"
+#include "src/services/service_unique_ptr.h"
 #include "services/daal_defines.h"
 #include "src/algorithms/dtrees/gbt/gbt_model_impl.h"
 
@@ -104,12 +105,13 @@ bool CompactTreePlan::pack(const GbtDecisionTree & tree, size_t idx, size_t dept
 // the plan is invalidated only under exclusive access to the model.
 const CompactTreePlan * ModelImpl::compactPlan(size_t columns) const
 {
-    auto ready = _compact.get([&]() -> std::unique_ptr<CompactTreePlan> {
+    using PlanPtr = daal::internal::UniquePtr<CompactTreePlan, DAAL_BASE_CPU>;
+    auto ready    = _compact.get([&]() -> PlanPtr {
         const size_t count = numberOfTrees();
-        if (!count || count > INT32_MAX) return nullptr;
+        if (!count || count > INT32_MAX) return {};
         constexpr size_t maxBlocks = 64;
         const size_t nBlocks       = count < 1024 ? 1 : std::min(maxBlocks, std::min(count / 128, size_t(daal::threader_get_threads_number())));
-        if (!nBlocks) return nullptr;
+        if (!nBlocks) return {};
         size_t offsets[maxBlocks + 1] = {};
         size_t sizes[maxBlocks]       = {};
         size_t capacity               = 0;
@@ -120,20 +122,18 @@ const CompactTreePlan * ModelImpl::compactPlan(size_t columns) const
             for (size_t i = b * count / nBlocks; i < (b + 1) * count / nBlocks; ++i)
             {
                 const auto tree = at(i);
-                if (!tree || !tree->getNumberOfNodes() || tree->getNumberOfNodes() > INT32_MAX - capacity) return nullptr;
+                if (!tree || !tree->getNumberOfNodes() || tree->getNumberOfNodes() > INT32_MAX - capacity) return {};
                 capacity += tree->getNumberOfNodes();
                 work += CompactTreePlan::treeWork(*tree);
             }
             offsets[b + 1] = capacity;
         }
-        std::unique_ptr<CompactTreePlan> plan(new (std::nothrow) CompactTreePlan);
-        if (!plan) return nullptr;
+        PlanPtr plan(new (std::nothrow) CompactTreePlan);
+        if (!plan) return {};
         plan->work    = work;
         plan->columns = columns;
         plan->count   = count;
-        plan->nodes.reset(new (std::nothrow) CompactTreePlan::Node[capacity]);
-        plan->roots.reset(new (std::nothrow) uint32_t[count]);
-        if (!plan->nodes || !plan->roots) return nullptr;
+        if (!plan->nodes.reset(capacity) || !plan->roots.reset(count)) return {};
         const auto packBlock = [&](size_t b, size_t) {
             size_t cursor      = offsets[b];
             const size_t limit = offsets[b + 1];
@@ -152,10 +152,10 @@ const CompactTreePlan * ModelImpl::compactPlan(size_t columns) const
             daal::static_threader_for(nBlocks, packBlock);
         for (size_t b = 0; b < nBlocks; ++b)
         {
-            if (!sizes[b]) return nullptr;
+            if (!sizes[b]) return {};
             plan->used += sizes[b];
         }
-        return plan;
+        return PlanPtr(plan.release());
     });
     return ready && ready->columns == columns ? ready : nullptr;
 }

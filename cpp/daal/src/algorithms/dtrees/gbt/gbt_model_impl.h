@@ -30,7 +30,6 @@
 #include "src/algorithms/dtrees/dtrees_model_impl_common.h"
 #include "src/services/service_arrays.h"
 #include <atomic>
-#include <memory>
 
 using namespace daal::data_management;
 
@@ -378,8 +377,8 @@ typedef services::SharedPtr<const DecisionTreeTable> DecisionTreeTableConstPtr;
 struct CompactTreePlan
 {
     using Node = dtrees::internal::CompactNode;
-    std::unique_ptr<Node[]> nodes;
-    std::unique_ptr<uint32_t[]> roots;
+    services::internal::TArray<Node, DAAL_BASE_CPU> nodes;
+    services::internal::TArray<uint32_t, DAAL_BASE_CPU> roots;
     size_t count   = 0;
     size_t columns = 0;
     size_t used    = 0;
