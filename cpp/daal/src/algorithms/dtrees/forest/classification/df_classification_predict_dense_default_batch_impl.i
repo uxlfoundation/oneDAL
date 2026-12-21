@@ -462,8 +462,8 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByTreeCommon(cons
     /* done for unrollig */
     if (sizeOfBlock == _blockSize)
     {
-        TArray<uint32_t, cpu> currentNodes(_blockSize);
-        TArray<bool, cpu> isSplits(_blockSize);
+        TNArray<uint32_t, 128, cpu> currentNodes(_blockSize);
+        TNArray<bool, 128, cpu> isSplits(_blockSize);
         DAAL_CHECK_MALLOC(currentNodes.get());
         DAAL_CHECK_MALLOC(isSplits.get());
         services::internal::service_memset_seq<uint32_t, cpu>(currentNodes.get(), uint32_t(0), _blockSize);
@@ -472,8 +472,8 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByTreeCommon(cons
     }
     else
     {
-        services::internal::TArray<uint32_t, cpu> currentNodesT(sizeOfBlock);
-        services::internal::TArray<bool, cpu> isSplitsT(sizeOfBlock);
+        services::internal::TNArray<uint32_t, 128, cpu> currentNodesT(sizeOfBlock);
+        services::internal::TNArray<bool, 128, cpu> isSplitsT(sizeOfBlock);
         uint32_t * const currentNodes = currentNodesT.get();
         bool * isSplits               = isSplitsT.get();
         DAAL_CHECK_MALLOC(isSplits);
@@ -539,8 +539,9 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictByTree(
 {
     if (sizeOfBlock == _blockSize)
     {
-        TArray<uint32_t, avx512> idxArray(_blockSize);
+        TNArray<uint32_t, 128, avx512> idxArray(_blockSize);
         auto idx = idxArray.get();
+        DAAL_CHECK_MALLOC(idx);
         services::internal::service_memset_seq<uint32_t, avx512>(idx, uint32_t(0), _blockSize);
 
         __mmask16 isSplit = 0xffff;
@@ -616,8 +617,9 @@ DAAL_FORCEINLINE Status PredictClassificationTask<double, avx512>::predictByTree
 {
     if (sizeOfBlock == _blockSize)
     {
-        TArray<uint32_t, avx512> idxArray(_blockSize);
+        TNArray<uint32_t, 128, avx512> idxArray(_blockSize);
         auto idx = idxArray.get();
+        DAAL_CHECK_MALLOC(idx);
         services::internal::service_memset_seq<uint32_t, avx512>(idx, uint32_t(0), _blockSize);
 
         __mmask8 isSplit = 1;
