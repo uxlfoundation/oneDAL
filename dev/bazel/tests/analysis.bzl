@@ -178,6 +178,18 @@ folded_parameters_test = analysistest.make(
     extra_target_under_test_aspects = [_deps_aspect],
 )
 
+def _dbscan_parameters_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    deps = analysistest.target_under_test(env)[_DepsInfo].transitive.to_list()
+    asserts.true(env, "@@//cpp/oneapi/dal/algo/dbscan:parameters" in deps, "DBSCAN selectors are linked")
+    return analysistest.end(env)
+
+dbscan_parameters_test = analysistest.make(
+    _dbscan_parameters_test_impl,
+    config_settings = {_BUILD_PARAMETERS_LIB: "yes"},
+    extra_target_under_test_aspects = [_deps_aspect],
+)
+
 def _windows_parameters_rejected_test_impl(ctx):
     env = analysistest.begin(ctx)
     asserts.expect_failure(env, "--build_parameters_lib=yes is not supported on Windows")

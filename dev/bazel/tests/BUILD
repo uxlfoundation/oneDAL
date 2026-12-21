@@ -10,6 +10,7 @@ load(
     "coverage_core_test",
     "coverage_dpc_link_test",
     "coverage_threading_test",
+    "dbscan_parameters_test",
     "dpc_ilp64_test",
     "dpc_lp64_test",
     "folded_parameters_test",
@@ -40,6 +41,11 @@ dpc_lp64_test(
 dpc_ilp64_test(
     name = "dpc_ilp64_test",
     target_under_test = "@onedal//cpp/oneapi/dal/test/engine/mkl:mkl_dpc",
+)
+
+dbscan_parameters_test(
+    name = "dbscan_parameters_test",
+    target_under_test = "//cpp/oneapi/dal:static_parameters",
 )
 
 # --build_parameters_lib: auto and yes stage the parameter libraries, no folds them in.

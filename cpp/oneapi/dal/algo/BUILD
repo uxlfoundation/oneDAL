@@ -9,6 +9,7 @@ package(default_visibility = ["//visibility:public"])
 
 PARAMETRIZED_ALGOS = [
     "covariance",
+    "dbscan",
     "decision_forest",
     "linear_regression",
     "logistic_regression",
@@ -21,7 +22,6 @@ ALGOS = [
     "connected_components",
     "correlation_distance",
     "cosine_distance",
-    "dbscan",
     "hdbscan",
     "decision_tree",
     "finiteness_checker",
