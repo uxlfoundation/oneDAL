@@ -51,6 +51,7 @@ public:
     bool mem_save_mode;
     distance_metric metric = distance_metric::euclidean;
     double degree = 2.0;
+    std::int64_t leaf_size = 30;
     result_option_id result_options = default_result_options<Task>;
 };
 
@@ -117,6 +118,19 @@ void descriptor_base<Task>::set_degree_impl(double value) {
         throw domain_error(dal::detail::error_messages::invalid_minkowski_degree());
     }
     impl_->degree = value;
+}
+
+template <typename Task>
+std::int64_t descriptor_base<Task>::get_leaf_size() const {
+    return impl_->leaf_size;
+}
+
+template <typename Task>
+void descriptor_base<Task>::set_leaf_size_impl(std::int64_t value) {
+    if (value < 1) {
+        throw domain_error(dal::detail::error_messages::dbscan_leaf_size_lt_one());
+    }
+    impl_->leaf_size = value;
 }
 
 template <typename Task>

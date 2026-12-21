@@ -34,6 +34,7 @@
 #include "src/externals/service_math.h"
 #include "src/algorithms/service_kernel_math.h"
 #include "src/algorithms/service_error_handling.h"
+#include "src/algorithms/dbscan/dbscan_tree_neighborhood.h"
 
 using namespace daal::internal;
 using namespace daal::algorithms::internal;
@@ -408,6 +409,35 @@ inline FPType poweredEpsilon(PairwiseDistanceType metric, FPType eps, FPType p)
     }
 }
 
+/// Distance between `a` and `b` in the form `poweredEpsilon` is compared with: squared for
+/// euclidean, raised to `p` for minkowski, the distance itself otherwise. Not for cosine.
+template <typename FPType, CpuType cpu>
+inline FPType poweredDistance(PairwiseDistanceType metric, FPType p, const FPType * a, const FPType * b, size_t dim)
+{
+    FPType acc = FPType(0);
+    switch (metric)
+    {
+    case PairwiseDistanceType::euclidean:
+        PRAGMA_OMP_SIMD_ARGS(reduction(+ : acc))
+        for (size_t k = 0; k < dim; k++) acc += (a[k] - b[k]) * (a[k] - b[k]);
+        return acc;
+    case PairwiseDistanceType::manhattan:
+        PRAGMA_OMP_SIMD_ARGS(reduction(+ : acc))
+        for (size_t k = 0; k < dim; k++) acc += (a[k] > b[k]) ? a[k] - b[k] : b[k] - a[k];
+        return acc;
+    case PairwiseDistanceType::chebyshev:
+        for (size_t k = 0; k < dim; k++)
+        {
+            const FPType d = (a[k] > b[k]) ? a[k] - b[k] : b[k] - a[k];
+            acc            = (d > acc) ? d : acc;
+        }
+        return acc;
+    default:
+        for (size_t k = 0; k < dim; k++) acc += MathInst<FPType, cpu>::sPowx((a[k] > b[k]) ? a[k] - b[k] : b[k] - a[k], p);
+        return acc;
+    }
+}
+
 template <Method, typename FPType, CpuType cpu>
 class NeighborhoodEngine
 {
@@ -427,8 +457,9 @@ class NeighborhoodEngine<defaultDense, FPType, cpu>
 
 public:
     NeighborhoodEngine(const NumericTable * inTable, const NumericTable * outTable, const NumericTable * weights, FPType eps, FPType p,
-                       PairwiseDistanceType metric = PairwiseDistanceType::euclidean)
-        : _inTable(inTable), _outTable(outTable), _weights(weights), _eps(eps), _p(p), _metric(metric)
+                       PairwiseDistanceType metric = PairwiseDistanceType::euclidean, NeighborhoodSearch search = NeighborhoodSearch::bruteForce,
+                       size_t leafSize = 30)
+        : _inTable(inTable), _outTable(outTable), _weights(weights), _eps(eps), _p(p), _metric(metric), _search(search), _leafSize(leafSize)
     {}
 
     ~NeighborhoodEngine() {}
@@ -452,6 +483,7 @@ public:
 
     services::Status queryFull(Neighborhood<FPType, cpu> * neighs, bool doReset = false)
     {
+        if (_search != NeighborhoodSearch::bruteForce) return queryTree(nullptr, _inTable->getNumberOfRows(), neighs, doReset);
         services::SharedPtr<PairwiseDistances<FPType, cpu> > metric(createPairwiseDistances<FPType, cpu>(*_inTable, *_outTable, _metric, (double)_p));
         DAAL_CHECK_MALLOC(metric.get());
         return queryFullImpl(*metric, neighs, doReset);
@@ -459,6 +491,7 @@ public:
 
     services::Status query(size_t * indices, size_t n, Neighborhood<FPType, cpu> * neighs, bool doReset = false)
     {
+        if (_search != NeighborhoodSearch::bruteForce) return queryTree(indices, n, neighs, doReset);
         // The same engine as `queryFull`, so both paths share `poweredEpsilon`.
         services::SharedPtr<PairwiseDistances<FPType, cpu> > metric(createPairwiseDistances<FPType, cpu>(*_inTable, *_outTable, _metric, (double)_p));
         DAAL_CHECK_MALLOC(metric.get());
@@ -467,6 +500,60 @@ public:
     }
 
 private:
+    /// Find the neighborhoods of the `n` rows `indices` of the input table, or of its first `n`
+    /// rows when `indices` is null, through the tree. Each candidate the tree returns is checked
+    /// against the powered epsilon, as in brute force.
+    services::Status queryTree(const size_t * indices, size_t n, Neighborhood<FPType, cpu> * neighs, bool doReset)
+    {
+        if (_outTable->getNumberOfRows() == 0) return services::Status();
+        if (!_treeBuilt)
+        {
+            DAAL_CHECK_STATUS_VAR(_tree.build(_outTable, _search, _metric, (double)_p, _leafSize));
+            _treeBuilt = true;
+        }
+
+        const size_t dim     = _inTable->getNumberOfColumns();
+        const size_t outDim  = _outTable->getNumberOfColumns();
+        const bool sameTable = (_inTable == _outTable);
+        DAAL_ASSERT(outDim >= dim);
+
+        ReadRows<FPType, cpu> inRows;
+        const FPType * inData = _tree.data();
+        if (!sameTable)
+        {
+            inRows.set(const_cast<NumericTable *>(_inTable), 0, _inTable->getNumberOfRows());
+            DAAL_CHECK_BLOCK_STATUS(inRows);
+            inData = inRows.get();
+        }
+        ReadRows<FPType, cpu> weightsRows;
+        if (_weights)
+        {
+            weightsRows.set(const_cast<NumericTable *>(_weights), 0, _outTable->getNumberOfRows());
+            DAAL_CHECK_BLOCK_STATUS(weightsRows);
+        }
+        const FPType * const weights = weightsRows.get();
+        const FPType * const outData = _tree.data();
+        const FPType epsP            = poweredEpsilon<FPType, cpu>(_metric, _eps, _p);
+
+        SafeStatus safeStat;
+        daal::threader_for(n, 1, [&](size_t i) {
+            const size_t row                  = indices ? indices[i] : i;
+            const FPType * const queryRow     = inData + row * dim;
+            Neighborhood<FPType, cpu> & neigh = neighs[i];
+            if (doReset) neigh.reset();
+            bool failed = false;
+            _tree.forEachCandidate(queryRow, _eps, [&](size_t j) {
+                // A row is always in its own neighborhood, as in brute force.
+                if ((sameTable && j == row) || poweredDistance<FPType, cpu>(_metric, _p, queryRow, outData + j * outDim, dim) <= epsP)
+                {
+                    failed |= (neigh.add(j, weights ? weights[j] : FPType(1)) != 0);
+                }
+            });
+            if (failed) safeStat.add(services::ErrorMemoryAllocationFailed);
+        });
+        return safeStat.detach();
+    }
+
     services::Status queryFullImpl(PairwiseDistances<FPType, cpu> & metric, Neighborhood<FPType, cpu> * neighs, bool doReset)
     {
         SafeStatus safeStat;
@@ -677,6 +764,10 @@ private:
     FPType _eps;
     FPType _p;
     PairwiseDistanceType _metric;
+    NeighborhoodSearch _search;
+    size_t _leafSize;
+    TreeNeighborhoodIndex<FPType, cpu> _tree;
+    bool _treeBuilt = false;
 };
 
 template <typename FPType, CpuType cpu>

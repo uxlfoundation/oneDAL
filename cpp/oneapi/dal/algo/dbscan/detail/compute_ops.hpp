@@ -19,6 +19,8 @@
 #include "oneapi/dal/algo/dbscan/compute_types.hpp"
 #include "oneapi/dal/detail/error_messages.hpp"
 
+#include <type_traits>
+
 namespace oneapi::dal::dbscan::detail {
 namespace v1 {
 
@@ -50,6 +52,13 @@ struct compute_ops {
             }
             if (input.get_weights().get_column_count() != 1) {
                 throw invalid_argument(msg::weights_column_count_ne_1());
+            }
+        }
+        if constexpr (!std::is_same_v<method_t, method::brute_force>) {
+            // The tree bounds need a metric; cosine and Minkowski below degree 1 are not.
+            if (params.get_metric() == distance_metric::cosine ||
+                (params.get_metric() == distance_metric::minkowski && params.get_degree() < 1.0)) {
+                throw invalid_argument(msg::dbscan_metric_not_compatible_with_tree_methods());
             }
         }
     }

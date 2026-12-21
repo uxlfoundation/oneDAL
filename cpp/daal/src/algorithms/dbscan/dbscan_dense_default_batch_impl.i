@@ -205,7 +205,7 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeNoMemSave(const N
                                                                          NumericTable * ntAssignments, NumericTable * ntNClusters,
                                                                          NumericTable * ntCoreIndices, NumericTable * ntCoreObservations,
                                                                          const Parameter * par, algorithms::internal::PairwiseDistanceType metric,
-                                                                         double degree)
+                                                                         double degree, NeighborhoodSearch search, size_t leafSize)
 {
     Status s;
     const size_t nRows = ntData->getNumberOfRows();
@@ -219,7 +219,7 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeNoMemSave(const N
     TArray<Neighborhood<algorithmFPType, cpu>, cpu> neighs(nRows);
     DAAL_CHECK_MALLOC(neighs.get());
 
-    NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric);
+    NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric, search, leafSize);
     DAAL_CHECK_STATUS_VAR(nEngine.queryFull(neighs.get()));
 
     WriteRows<int, cpu> assignRows(ntAssignments, 0, nRows);
@@ -287,7 +287,7 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeMemSave(const Num
                                                                        NumericTable * ntAssignments, NumericTable * ntNClusters,
                                                                        NumericTable * ntCoreIndices, NumericTable * ntCoreObservations,
                                                                        const Parameter * par, algorithms::internal::PairwiseDistanceType metric,
-                                                                       double degree)
+                                                                       double degree, NeighborhoodSearch search, size_t leafSize)
 {
     Status s;
 
@@ -297,7 +297,7 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeMemSave(const Num
 
     const size_t nRows = ntData->getNumberOfRows();
 
-    NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric);
+    NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric, search, leafSize);
 
     WriteRows<int, cpu> assignRows(ntAssignments, 0, nRows);
     DAAL_CHECK_BLOCK_STATUS(assignRows);
