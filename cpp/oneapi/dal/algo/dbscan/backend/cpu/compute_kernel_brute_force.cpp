@@ -15,6 +15,7 @@
 *******************************************************************************/
 
 #include <algorithm>
+#include <cmath>
 
 #include "oneapi/dal/backend/interop/common.hpp"
 #include "oneapi/dal/backend/interop/table_conversion.hpp"
@@ -157,6 +158,13 @@ static result_t compute_kd_tree(const context_cpu& ctx,
     const std::int64_t column_count = data.get_column_count();
 
     const auto data_rows = row_accessor<const Float>(data).pull();
+    // NaNs violate the partition ordering, and non-finite rows need DAAL's self-membership rule.
+    const auto* values = data_rows.get_data();
+    if (!std::all_of(values, values + data_rows.get_count(), [](Float x) {
+            return std::isfinite(x);
+        })) {
+        return call_daal_kernel<Float>(ctx, desc, data, weights);
+    }
     array<Float> weight_rows;
     if (weights.has_data()) {
         weight_rows = row_accessor<const Float>(weights).pull();
@@ -170,7 +178,7 @@ static result_t compute_kd_tree(const context_cpu& ctx,
     }
 
     const auto clusters =
-        kd_tree::compute<Float>(data_rows.get_data(),
+        kd_tree::compute<Float>(values,
                                 weights.has_data() ? weight_rows.get_data() : nullptr,
                                 row_count,
                                 column_count,

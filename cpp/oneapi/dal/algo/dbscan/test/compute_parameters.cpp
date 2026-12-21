@@ -96,6 +96,25 @@ public:
 using dbscan_types = COMBINE_TYPES((float, double), (dbscan::method::brute_force));
 
 TEMPLATE_LIST_TEST_M(dbscan_params_test,
+                     "dbscan includes a non-finite singleton in its own neighborhood",
+                     "[dbscan][params]",
+                     dbscan_types) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->get_policy().is_gpu());
+    using float_t = std::tuple_element_t<0, TestType>;
+
+    const bool nan = GENERATE(false, true);
+    const float_t value =
+        nan ? std::numeric_limits<float_t>::quiet_NaN() : std::numeric_limits<float_t>::infinity();
+    const auto x = homogen_table::wrap(&value, 1, 1);
+    const auto desc = dbscan::descriptor<float_t, method::brute_force>(1, 1);
+    const auto brute = this->run(desc, 0, x, table{});
+    const auto routed = this->run(desc, 1, x, table{});
+    REQUIRE(brute.get_cluster_count() == 1);
+    REQUIRE(routed.get_cluster_count() == brute.get_cluster_count());
+}
+
+TEMPLATE_LIST_TEST_M(dbscan_params_test,
                      "dbscan preserves signed weight cancellation",
                      "[dbscan][params]",
                      dbscan_types) {
