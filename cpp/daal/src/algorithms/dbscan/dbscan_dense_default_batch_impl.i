@@ -220,7 +220,7 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeNoMemSave(const N
     DAAL_CHECK_MALLOC(neighs.get());
 
     NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric);
-    DAAL_CHECK_STATUS_VAR(nEngine.queryFull(neighs.get()));
+    DAAL_CHECK_STATUS_VAR(nEngine.queryFull(neighs.get(), false, gemm));
 
     WriteRows<int, cpu> assignRows(ntAssignments, 0, nRows);
     DAAL_CHECK_BLOCK_STATUS(assignRows);

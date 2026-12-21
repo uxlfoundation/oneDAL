@@ -15,11 +15,11 @@
 *******************************************************************************/
 
 #include <algorithm>
-#include <cstdlib>
 #include <vector>
 
 #include "oneapi/dal/algo/knn/test/fixture.hpp"
 #include "oneapi/dal/algo/knn/backend/model_conversion.hpp"
+#include "oneapi/dal/detail/parameters/system_parameters.hpp"
 #include "oneapi/dal/detail/cpu.hpp" // detect_cpu_features
 
 #include "daal/src/services/service_defines.h" // daal_set_float32_matmul_precision
@@ -100,7 +100,8 @@ TEMPLATE_LIST_TEST_M(knn_batch_test,
                      knn_bf_cls_float_only) {
     SKIP_IF(this->get_policy().is_gpu());
     constexpr std::int64_t n = 2049, d = 64;
-    std::vector<float> x(n * d, 3.f), y(n * d, 1.f);
+    const float query_value = GENERATE(1.f, 1.0001f);
+    std::vector<float> x(n * d, 3.f), y(n * d, query_value);
     std::fill_n(x.begin(), d, 1.001f);
     std::fill_n(x.begin() + d, d, 1.003f);
     std::fill_n(x.end() - d, d, 2.f);
@@ -124,10 +125,16 @@ TEMPLATE_LIST_TEST_M(knn_batch_test,
     const auto result = this->infer(desc, query, model);
     this->exact_nearest_indices_check(train, query, result);
     const auto first = impl->get_distance_cache();
-    // Dedicated AMX runs must exercise preparation even when fallback gives the same indices.
-    if (std::getenv("ONEDAL_TEST_REQUIRE_ADAPTIVE_BF16")) {
+#if defined(TARGET_X86_64) && !defined(DAAL_REF)
+    // With 64 features the selector uses 64 queries per block on this cache profile.
+    const oneapi::dal::detail::system_parameters sys;
+    if (daal_has_amx_bf16() &&
+        sys.get_top_enabled_cpu_extension() == oneapi::dal::detail::cpu_extension::avx512 &&
+        sys.get_l2_cache_size() >= 2 * 1024 * 1024 &&
+        sys.get_max_number_of_threads() <= (n + 63) / 64) {
         REQUIRE(first.get() != nullptr);
     }
+#endif
     this->exact_nearest_indices_check(train, query, this->infer(desc, query, model));
     REQUIRE(impl->get_distance_cache() == first);
     std::swap_ranges(x.begin(), x.begin() + d, x.end() - d);
@@ -167,6 +174,37 @@ TEMPLATE_LIST_TEST_M(knn_batch_test,
     const auto indices = row_accessor<const std::int32_t>(result.get_indices()).pull();
     for (std::int64_t i = 0; i < m; ++i) {
         REQUIRE(indices[i * k + k - 1] == 9);
+    }
+}
+
+TEMPLATE_LIST_TEST_M(knn_batch_test,
+                     "Euclidean kNN preserves a match after a common translation",
+                     "[knn][integration][batch]",
+                     knn_bf_cls_float_only) {
+    SKIP_IF(this->get_policy().is_gpu());
+    struct restore_precision {
+        daal::internal::Float32MatmulPrecision old = daal_get_float32_matmul_precision();
+        ~restore_precision() {
+            daal_set_float32_matmul_precision(old);
+        }
+    } restore;
+    using precision = daal::internal::Float32MatmulPrecision;
+    daal_set_float32_matmul_precision(precision::adaptive_bf16);
+    constexpr std::int64_t n = 129, d = 64;
+    const float shift = GENERATE(0.f, 65536.f, -65536.f);
+    const std::int64_t m = GENERATE(1, 129, 1025);
+    std::vector<float> x(n * d, shift), y(m * d, shift);
+    x[(n - 1) * d] += 8.f;
+    for (std::int64_t i = 0; i < m; ++i) {
+        y[i * d] += 8.f;
+    }
+    const auto desc = this->get_descriptor(n, 1);
+    const auto train = homogen_table::wrap(x.data(), n, d);
+    const auto model = this->train(desc, train, this->arange(n)).get_model();
+    const auto result = this->infer(desc, homogen_table::wrap(y.data(), m, d), model);
+    const auto indices = row_accessor<const std::int32_t>(result.get_indices()).pull();
+    for (std::int64_t i = 0; i < m; ++i) {
+        REQUIRE(indices[i] == n - 1);
     }
 }
 

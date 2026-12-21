@@ -143,15 +143,24 @@ services::Status KernelImplRBF<defaultDense, algorithmFPType, cpu>::computeInter
 
 #if !defined(DAAL_REF) && defined(__AVX512F__)
     daal::internal::AdaptiveKernelProduct<cpu> product;
+    auto gemm = daal::internal::AdaptiveGemmParameters::select(daal::internal::AdaptiveWorkload::radial);
+    if (par->gemm)
+    {
+        const auto status = par->gemm->read(gemm);
+        DAAL_CHECK_STATUS_VAR(status);
+    }
     if constexpr (std::is_same_v<algorithmFPType, float> && cpu == daal::internal::avx512)
     {
-        if (!isSOARes) product.prepare(*a1, *a2, daal::internal::AdaptiveWorkload::radial);
+        if (!isSOARes) product.prepare(*a1, *a2, daal::internal::AdaptiveWorkload::radial, gemm);
     }
 #endif
     DAAL_OVERFLOW_CHECK_BY_ADDING(size_t, nVectors1, nVectors2);
     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nVectors1 + nVectors2, sizeof(algorithmFPType));
 
-    const size_t blockSize                = 256;
+    size_t blockSize = 256;
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+    if (product.ready) blockSize = gemm.queryBlock;
+#endif
     const size_t nBlocks1                 = nVectors1 / blockSize + !!(nVectors1 % blockSize);
     const size_t nBlocks2                 = nVectors2 / blockSize + !!(nVectors2 % blockSize);
     const algorithmFPType expExpThreshold = MathInst<algorithmFPType, cpu>::vExpThreshold();

@@ -14,6 +14,7 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include "oneapi/dal/backend/interop/adaptive_gemm.hpp"
 #include <daal/src/algorithms/kmeans/kmeans_init_kernel.h>
 #include <daal/src/algorithms/kmeans/kmeans_lloyd_kernel.h>
 
@@ -122,11 +123,16 @@ static train_result<Task> call_daal_kernel(const context_cpu& ctx,
                                                        daal_objective_function_value.get(),
                                                        daal_iteration_count.get() };
 
+    const auto hp = interop::select_gemm_parameters<Float>(daal::internal::AdaptiveWorkload::lloyd,
+                                                           row_count,
+                                                           column_count);
     interop::status_to_exception(dal::backend::dispatch_by_cpu(ctx, [&](auto cpu) {
-        return batch_kernel_t<Float,
-                              oneapi::dal::backend::interop::to_daal_cpu_type<decltype(cpu)>::value,
-                              Method>()
-            .compute(input, output, &par);
+        batch_kernel_t<Float,
+                       oneapi::dal::backend::interop::to_daal_cpu_type<decltype(cpu)>::value,
+                       Method>
+            kernel;
+        kernel.gemm = hp ? &*hp : nullptr;
+        return kernel.compute(input, output, &par);
     }));
 
     result.set_objective_function_value(static_cast<double>(arr_objective_function_value[0]));

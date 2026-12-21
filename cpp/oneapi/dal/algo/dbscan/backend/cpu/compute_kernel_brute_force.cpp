@@ -14,6 +14,7 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include "oneapi/dal/backend/interop/adaptive_gemm.hpp"
 #include "oneapi/dal/backend/interop/common.hpp"
 #include "oneapi/dal/backend/interop/table_conversion.hpp"
 #include "oneapi/dal/algo/dbscan/backend/cpu/compute_kernel.hpp"
@@ -42,10 +43,11 @@ template <typename Float, daal::internal::CpuType Cpu>
 class dbscan_compute_wrapper {
 public:
     template <typename... Args>
-    auto compute(bool mem_save_mode, Args&&... args) {
+    auto compute(bool mem_save_mode, const daal::internal::GemmHyperparameter* hp, Args&&... args) {
         if (mem_save_mode == false) {
-            return daal_dbscan::internal::DBSCANBatchKernel<Float, daal_dbscan::defaultDense, Cpu>{}
-                .computeNoMemSave(std::forward<Args>(args)...);
+            daal_dbscan_default_dense_t<Float, Cpu> kernel;
+            kernel.gemm = hp;
+            return kernel.computeNoMemSave(std::forward<Args>(args)...);
         }
         return daal_dbscan::internal::DBSCANBatchKernel<Float, daal_dbscan::defaultDense, Cpu>{}
             .computeMemSave(std::forward<Args>(args)...);
@@ -98,9 +100,14 @@ static result_t call_daal_kernel(const context_cpu& ctx,
     const auto daal_core_observations = interop::empty_daal_homogen_table<Float>(column_count);
     const auto daal_cluster_count = interop::convert_to_daal_homogen_table(arr_cluster_count, 1, 1);
 
+    const auto hp =
+        interop::select_gemm_parameters<Float>(daal::internal::AdaptiveWorkload::distance,
+                                               row_count,
+                                               par.memorySavingMode ? 0 : column_count);
     interop::status_to_exception(interop::call_daal_kernel<Float, dbscan_compute_wrapper>(
         ctx,
         par.memorySavingMode,
+        hp ? &*hp : nullptr,
         daal_data.get(),
         daal_weights.get(),
         daal_responses.get(),

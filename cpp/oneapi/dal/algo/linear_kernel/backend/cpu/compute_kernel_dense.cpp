@@ -18,6 +18,7 @@
 
 #include "oneapi/dal/algo/linear_kernel/backend/cpu/compute_kernel.hpp"
 #include "oneapi/dal/backend/interop/common.hpp"
+#include "oneapi/dal/backend/interop/adaptive_gemm.hpp"
 #include "oneapi/dal/backend/interop/table_conversion.hpp"
 #include "oneapi/dal/exceptions.hpp"
 
@@ -56,6 +57,11 @@ static result_t call_daal_kernel(const context_cpu& ctx,
         interop::convert_to_daal_homogen_table(arr_values, row_count_x, row_count_y);
 
     daal_kernel_internal::KernelParameter kernel_parameter;
+    const auto hp = interop::select_gemm_parameters<Float>(daal::internal::AdaptiveWorkload::linear,
+                                                           x.get_row_count(),
+                                                           x.get_column_count(),
+                                                           y.get_row_count());
+    kernel_parameter.gemm = hp ? &*hp : nullptr;
     kernel_parameter.computationMode = daal_kernel::ComputationMode::matrixMatrix;
     kernel_parameter.scale = desc.get_scale();
     kernel_parameter.shift = desc.get_shift();

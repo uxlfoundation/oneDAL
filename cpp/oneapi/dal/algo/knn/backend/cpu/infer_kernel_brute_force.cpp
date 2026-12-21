@@ -15,6 +15,7 @@
 *******************************************************************************/
 
 #include "oneapi/dal/backend/interop/common.hpp"
+#include "oneapi/dal/backend/interop/adaptive_gemm.hpp"
 #include "oneapi/dal/backend/interop/error_converter.hpp"
 #include "oneapi/dal/backend/interop/table_conversion.hpp"
 
@@ -70,6 +71,10 @@ static infer_result<Task> call_daal_kernel(const context_cpu& ctx,
         data_use_in_model);
 
     daal_knn::prediction::internal::KernelParameter daal_parameter;
+    const auto hp = interop::select_gemm_parameters<Float>(daal::internal::AdaptiveWorkload::knn,
+                                                           data.get_row_count(),
+                                                           data.get_column_count());
+    daal_parameter.gemm = hp ? &*hp : nullptr;
     daal_parameter.nClasses = original_daal_parameter.nClasses;
     daal_parameter.k = original_daal_parameter.k;
 

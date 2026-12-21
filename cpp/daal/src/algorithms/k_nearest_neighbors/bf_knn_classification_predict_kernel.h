@@ -43,6 +43,7 @@ struct KernelParameter : bf_knn_classification::Parameter
     bf_knn_classification::VoteWeights voteWeights                 = bf_knn_classification::VoteWeights::voteUniform;
     PairwiseDistanceType pairwiseDistance                          = PairwiseDistanceType::minkowski;
     services::SharedPtr<daal::internal::AdaptiveBF16Cache> * cache = nullptr;
+    const GemmHyperparameter * gemm                                = nullptr;
     double minkowskiDegree                                         = 2.0;
 };
 

@@ -26,6 +26,7 @@
 
 #include "algorithms/kmeans/kmeans_types.h"
 #include "src/algorithms/kernel.h"
+#include "src/algorithms/service_gemm_parameters.h"
 #include "data_management/data/numeric_table.h"
 #include "services/daal_defines.h"
 
@@ -44,6 +45,8 @@ template <Method method, typename algorithmFPType, CpuType cpu>
 class KMeansBatchKernel : public Kernel
 {
 public:
+    const daal::internal::GemmHyperparameter * gemm = nullptr;
+
     services::Status compute(const NumericTable * const * a, const NumericTable * const * r, const Parameter * par);
 };
 

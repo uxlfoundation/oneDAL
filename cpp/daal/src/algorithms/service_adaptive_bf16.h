@@ -18,13 +18,14 @@
 #define __SERVICE_ADAPTIVE_BF16_H__
 
 #include "services/daal_defines.h"
+#include "src/algorithms/service_gemm_parameters.h"
 namespace daal::internal
 {
 class AdaptiveBF16Cache;
-}
+inline constexpr size_t adaptiveBF16BudgetBytes = 256 * 1024 * 1024;
+} // namespace daal::internal
 #if !defined(DAAL_REF) && defined(TARGET_X86_64)
     #include <cmath>
-    #include <cstdlib>
     #include <cstring>
     #include <limits>
     #include <type_traits>
@@ -43,27 +44,12 @@ inline MKL_BF16 roundToBF16(float value)
     return static_cast<MKL_BF16>((bits + 0x7FFFU + ((bits >> 16) & 1U)) >> 16);
 }
 
-inline size_t adaptiveBF16Bytes(const char * mb)
-{
-    constexpr size_t unit = 1024 * 1024;
-    if (!mb) return 256 * unit;
-    size_t value = 0;
-    for (; *mb; ++mb)
-    {
-        if (*mb < '0' || *mb > '9') return 0;
-        const size_t digit = *mb - '0';
-        if (value > (SIZE_MAX / unit - digit) / 10) return 0;
-        value = value * 10 + digit;
-    }
-    return value * unit;
-}
-
 // Bound the prepared operands of one operation, including the optional training copy.
 class AdaptiveBF16Budget
 {
 public:
     static constexpr size_t chunk = 32768;
-    explicit AdaptiveBF16Budget(size_t bytes = adaptiveBF16Bytes(std::getenv("ONEDAL_ADAPTIVE_BF16_MAX_MB"))) : remaining(bytes) {}
+    explicit AdaptiveBF16Budget(size_t bytes = adaptiveBF16BudgetBytes) : remaining(bytes) {}
 
     bool take(size_t rows, size_t features, bool snapshot = false)
     {
@@ -80,24 +66,13 @@ private:
     size_t remaining;
 };
 
-inline bool adaptiveExperiment(const char * name)
+inline bool useAdaptiveKnn(size_t queries, size_t rows, size_t features, size_t neighbors, size_t threads, bool cached, bool split,
+                           const AdaptiveGemmParameters & params = {})
 {
-    const char * value = std::getenv(name);
-    return value && std::strcmp(value, "1") == 0;
-}
-
-inline bool adaptiveKnnOneProduct()
-{
-    static const bool enabled = adaptiveExperiment("ONEDAL_ADAPTIVE_KNN_ONE_PRODUCT");
-    return enabled;
-}
-
-inline bool useAdaptiveKnn(size_t queries, size_t rows, size_t features, size_t neighbors, size_t threads, bool cached, bool split)
-{
-    constexpr size_t tile = 128;
-    if (rows < tile || features < 64 || features > 16384 || neighbors > rows / 32) return false;
+    const size_t tile = params.queryBlock;
+    if (rows < params.minColumns || features < 64 || features > 16384 || neighbors > rows / 32) return false;
     // A cold call pays for packing both operands. A second GEMM doubles the minimum batch.
-    if (queries < (cached ? 256u : 1024u) * (split ? 2u : 1u)) return false;
+    if (queries < (cached ? params.warmQueries : params.coldQueries) * (split ? 2u : 1u)) return false;
     // Nested train-block parallelism replicates the exact heaps and their initial refinements.
     const size_t outer = 1 + (queries - 1) / tile;
     return outer >= threads;
@@ -153,6 +128,38 @@ public:
         constexpr size_t chunk = AdaptiveBF16Budget::chunk;
         const size_t blocks    = 1 + (count - 1) / chunk;
         if (_flags.size() != blocks && !_flags.reset(blocks)) return false;
+
+        // A mixed prefix fixes the representation. Validate the remaining magnitudes while packing.
+        if (allowResidual && !roundOnly && needsSplit(src, count))
+        {
+            if (_lo.size() != count && !_lo.reset(count)) return false;
+            _scale   = 1.f;
+            _rounded = _split = true;
+            threader_for_optional(blocks, 1, [&](size_t block) {
+                const size_t begin = block * chunk;
+                const size_t end   = services::internal::min<cpu, size_t>(begin + chunk, count);
+                unsigned bad       = 0;
+                PRAGMA_OMP_SIMD_ARGS(reduction(| : bad))
+                for (size_t i = begin; i < end; ++i)
+                {
+                    uint32_t bits;
+                    std::memcpy(&bits, src + i, sizeof(bits));
+                    const bool invalid = invalidMagnitude(bits & 0x7fffffffU);
+                    bad |= invalid;
+                    const float value = invalid ? 0.f : src[i];
+                    const auto hi     = roundToBF16(value);
+                    bits              = uint32_t(hi) << 16;
+                    float high;
+                    std::memcpy(&high, &bits, sizeof(high));
+                    _hi[i] = hi;
+                    _lo[i] = roundToBF16(value - high);
+                }
+                _flags[block] = bad;
+            });
+            for (size_t i = 0; i < blocks; ++i)
+                if (_flags[i]) return false;
+            return true;
+        }
 
         threader_for_optional(blocks, 1, [&](size_t block) {
             const size_t begin = block * chunk;
@@ -213,6 +220,7 @@ private:
         needsResidual = 2,
         offGrid       = 4
     };
+    static bool invalidMagnitude(uint32_t magnitude) { return (magnitude && magnitude < 0x26800000U) || magnitude >= 0x59800000U; }
     static unsigned classify(const float * src, size_t count)
     {
         unsigned flags = 0;
@@ -222,7 +230,7 @@ private:
             std::memcpy(&bits, src + i, sizeof(bits));
             const uint32_t magnitude = bits & 0x7fffffffU;
             // Restrict nonzero magnitudes to [2^-50, 2^52) to keep squared norms normal for d <= 16384.
-            flags |= ((magnitude && magnitude < 0x26800000U) || magnitude >= 0x59800000U) ? invalid : 0;
+            flags |= invalidMagnitude(magnitude) ? invalid : 0;
             flags |= (bits & 0xffffU) ? needsResidual : 0;
             // A normalized byte can be recovered without a second component.
             const float scaled = magnitude <= 0x3f800000U ? src[i] * byteScale : -1.f;
@@ -263,27 +271,10 @@ private:
     TArray<float, avx512> _original;
 };
 
-enum class AdaptiveWorkload
+inline bool useAdaptiveBF16(size_t rows, size_t columns, size_t features, const AdaptiveGemmParameters & params)
 {
-    distance,
-    lloyd,
-    radial,
-    linear
-};
-
-inline bool useAdaptiveBF16(size_t rows, size_t columns, size_t features, AdaptiveWorkload op = AdaptiveWorkload::distance)
-{
-    size_t minColumns = 128;
-    size_t minRows    = 128;
-    if (op == AdaptiveWorkload::lloyd && adaptiveExperiment("ONEDAL_ADAPTIVE_SMALL_LLOYD")) minColumns = 32;
-    if (op == AdaptiveWorkload::radial) minRows = minColumns = 512;
-    if (op == AdaptiveWorkload::linear)
-    {
-        minRows    = 1024;
-        minColumns = 256;
-    }
     constexpr size_t minFeatures = 64;
-    return daal_get_float32_matmul_precision() == Float32MatmulPrecision::adaptive_bf16 && rows >= minRows && columns >= minColumns
+    return daal_get_float32_matmul_precision() == Float32MatmulPrecision::adaptive_bf16 && rows >= params.minRows && columns >= params.minColumns
            && features >= minFeatures && columns <= size_t((std::numeric_limits<MKL_INT>::max)()) && features <= 16384 && daal_has_amx_bf16();
 }
 
@@ -293,16 +284,17 @@ struct AdaptiveKernelProduct
     AdaptiveBF16Operand<cpu> left, right;
     bool ready = false;
 
-    void prepare(const NumericTable & a, const NumericTable & b, AdaptiveWorkload op)
+    void prepare(const NumericTable & a, const NumericTable & b, AdaptiveWorkload op, const AdaptiveGemmParameters & params)
     {
         const size_t m = a.getNumberOfRows(), n = b.getNumberOfRows(), k = a.getNumberOfColumns();
-        if (!useAdaptiveBF16(m, n, k, op) || k != b.getNumberOfColumns()) return;
+        if (!useAdaptiveBF16(m, n, k, params) || k != b.getNumberOfColumns()) return;
         AdaptiveBF16Budget budget;
         if (!budget.take(m, k) || !budget.take(n, k)) return;
-        // RBF is sensitive to cancellation. Allow one residual only in linear products.
-        const bool linear = op == AdaptiveWorkload::linear;
-        if (left.needsSplit(a) && (!linear || right.needsSplit(b))) return;
-        ready = left.prepare(a, linear) && right.prepare(b, linear && !left.hasResidual());
+        // Only linear products can use the two first-order corrections together.
+        const bool linear = op == AdaptiveWorkload::linear && params.maxProducts >= 2;
+        const bool three  = linear && params.maxProducts == 3;
+        if (left.needsSplit(a) && (!linear || (!three && right.needsSplit(b)))) return;
+        ready = left.prepare(a, linear) && right.prepare(b, linear && (three || !left.hasResidual()));
     }
 };
 } // namespace internal

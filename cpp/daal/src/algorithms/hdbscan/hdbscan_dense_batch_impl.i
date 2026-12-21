@@ -168,9 +168,15 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         // values at 0 before the root, which squared=false does not, so round-off cannot give NaN.
         EuclideanDistances<algorithmFPType, cpu> dist(*ntData, *ntData, /*squared=*/true);
         // Small changes in distances can reorder merges in the exported hierarchy.
-        if (!ntSingleLinkageTree) dist.prepareSelfDistances();
+        auto params = daal::internal::AdaptiveGemmParameters::select(daal::internal::AdaptiveWorkload::distance);
+        if (gemm)
+        {
+            const auto status = gemm->read(params);
+            DAAL_CHECK_STATUS_VAR(status);
+        }
+        const bool adaptive = !ntSingleLinkageTree && dist.prepareSelfDistances(-1, params);
         DAAL_CHECK_STATUS_VAR(dist.init());
-        DAAL_CHECK_STATUS_VAR(dist.computeFull(distMatrix));
+        DAAL_CHECK_STATUS_VAR(dist.computeFull(distMatrix, adaptive && gemm ? params.queryBlock : 256));
         const services::Status recomputeStatus = recomputeCancelledDistances<algorithmFPType, cpu>(data, nRows, nCols, distMatrix);
         DAAL_CHECK_STATUS_VAR(recomputeStatus);
         DAAL_CHECK_STATUS_VAR(dist.finalize(nRows * nRows, distMatrix));
