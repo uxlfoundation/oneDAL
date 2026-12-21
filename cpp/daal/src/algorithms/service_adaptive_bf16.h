@@ -226,6 +226,7 @@ private:
     static unsigned classify(const float * src, size_t count)
     {
         unsigned flags = 0;
+        PRAGMA_OMP_SIMD_ARGS(reduction(| : flags))
         for (size_t i = 0; i < count; i++)
         {
             uint32_t bits;

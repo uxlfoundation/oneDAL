@@ -119,6 +119,28 @@ TEST("Adaptive kNN charges for packing, residual products and replicated heaps",
     REQUIRE_FALSE(useAdaptiveKnn(2048, 4096, 16385, 10, 8, true, false));
 }
 
+TEST("Adaptive BF16 combines classification flags across lanes and tails", "[unit]")
+{
+    AdaptiveBF16Operand<DAAL_BASE_CPU> operand;
+    std::vector<float> x(257);
+    for (size_t i = 0; i < 256; ++i) x[i] = static_cast<float>(i) / 255.f;
+    REQUIRE(operand.prepare(x.data(), x.size(), false));
+    REQUIRE_FALSE(operand.hasResidual());
+
+    // A negative exact BF16 value breaks the byte grid. Other lanes still need a residual.
+    for (size_t i : { 0u, 1u, 15u, 16u, 127u, 128u, 255u, 256u })
+    {
+        const float saved = x[i];
+        x[i]              = -1.f;
+        REQUIRE_FALSE(operand.prepare(x.data(), x.size(), false));
+        REQUIRE(operand.prepare(x.data(), x.size()));
+        REQUIRE(operand.hasResidual());
+        x[i] = std::numeric_limits<float>::infinity();
+        REQUIRE_FALSE(operand.prepare(x.data(), x.size()));
+        x[i] = saved;
+    }
+}
+
 TEST("Adaptive BF16 scans the full input on every preparation", "[unit]")
 {
     AdaptiveBF16Operand<DAAL_BASE_CPU> a;
