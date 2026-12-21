@@ -98,7 +98,7 @@ TEST("GBT batch preserves tree order at SIMD and partition boundaries", "[unit][
     for (size_t i = 0; i < 1025; ++i)
     {
         const auto tree = builder.createTree(17);
-        auto parent = builder.noParent;
+        auto parent     = builder.noParent;
         for (size_t level = 0; level < 8; ++level)
         {
             parent = builder.addSplitNode(tree, parent, 0, 0, double(7 - level), 1, 2);
@@ -125,9 +125,8 @@ TEST("GBT batch preserves tree order at SIMD and partition boundaries", "[unit][
             for (size_t r = 0; r < rows; ++r)
             {
                 const float value = input[r];
-                double expected = 0.3125;
-                for (size_t t = 0; t < n; ++t)
-                    expected += value <= 0 ? -0.5 : (double(t % 7) + 9 - value) / 16;
+                double expected   = 0.3125;
+                for (size_t t = 0; t < n; ++t) expected += value <= 0 ? -0.5 : (double(t % 7) + 9 - value) / 16;
                 CHECK(output[r] == float(expected));
             }
         }

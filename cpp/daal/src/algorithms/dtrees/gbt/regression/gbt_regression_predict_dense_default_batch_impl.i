@@ -470,7 +470,7 @@ services::Status PredictRegressionTask<algorithmFPType, cpu>::runInternal(const 
 #if defined(__AVX512F__)
             // A short, cache-resident walk can cost less than waking the worker team.
             constexpr size_t nodeBudget = (128 * 1024) / sizeof(gbt::internal::CompactTreePlan::Node);
-            serial = nRowsData == 1 && nTreesTotal <= 512 && _compactPlan->used <= nodeBudget;
+            serial                      = nRowsData == 1 && nTreesTotal <= 512 && _compactPlan->used <= nodeBudget;
 #endif
             return gbt::prediction::internal::reduceTreeBlocks<algorithmFPType, cpu>(
                 nTreesTotal, nTreeBlocks, nRowsData, algorithmFPType(predictionBias), resMatrix.get(),

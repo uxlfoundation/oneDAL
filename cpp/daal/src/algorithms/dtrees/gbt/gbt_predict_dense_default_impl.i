@@ -357,8 +357,8 @@ inline void
 
 // Partition and reduce in the same order for compact plans and table-backed trees.
 template <typename algorithmFPType, CpuType cpu, typename F>
-services::Status reduceTreeBlocks(size_t nTrees, size_t nBlocks, size_t nVals, algorithmFPType bias, algorithmFPType * res,
-                                   const F & predictBlock, bool serial = false)
+services::Status reduceTreeBlocks(size_t nTrees, size_t nBlocks, size_t nVals, algorithmFPType bias, algorithmFPType * res, const F & predictBlock,
+                                  bool serial = false)
 {
     const auto predictTreeBlock = [&](size_t iBlock, algorithmFPType * out) {
         const size_t first = iBlock * nTrees / nBlocks;
