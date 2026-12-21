@@ -14,6 +14,9 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <fstream>
+#include <string>
+
 #include "oneapi/dal/algo/covariance/compute.hpp"
 #include "oneapi/dal/io/csv.hpp"
 #include "oneapi/dal/test/engine/bench/bench.hpp"
@@ -61,6 +64,15 @@ static void covariance_csv(benchmark::State& state) {
         state.SkipWithError("Expected a .csv dataset: " + path.string());
         return;
     }
+    // The CSV reader infers the column count from the first row.
+    std::ifstream input{ path };
+    std::string first_row;
+    if (!std::getline(input, first_row) ||
+        first_row.find_first_not_of(" \t\r") == std::string::npos) {
+        state.SkipWithError("Empty first row in dataset: " + path.string());
+        return;
+    }
+    input.close();
     table x;
     try {
         const auto source = csv::data_source<Float>{ path.string() };
