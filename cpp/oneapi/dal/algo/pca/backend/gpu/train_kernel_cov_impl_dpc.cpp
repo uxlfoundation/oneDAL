@@ -112,15 +112,13 @@ result_t train_kernel_cov_impl<Float>::operator()(const descriptor_t& desc, cons
 
     auto eigenvectors = cov;
 
-    sycl::event corr_event;
     if (desc.get_normalization_mode() == normalization::zscore) {
         auto corr = pr::ndarray<Float, 2>::empty(q_, { column_count, column_count }, alloc::device);
-        corr_event = pr::correlation_from_covariance(q_, cov, corr, bias, { cov_event });
+        pr::correlation_from_covariance(q_, cov, corr, bias, { cov_event });
         eigenvectors = corr;
-        corr_event.wait_and_throw();
     }
 
-    auto eigvals = syevd_computation(q_, eigenvectors, { cov_event, corr_event, vars_event });
+    auto eigvals = syevd_computation(q_, eigenvectors, { cov_event, vars_event });
 
     // Compute noise variance on the host (CPU) since it's a simple operation and
     // doesn't benefit much from parallelization on the device (GPU/accelerator).

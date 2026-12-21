@@ -33,6 +33,7 @@ public:
                       "Metric must be a special operation defined in metrics header");
     }
 
+    /// One kernel with no scratch, so the returned event is still pending and callers chain on it.
     template <ndorder order1, ndorder order2>
     sycl::event operator()(const ndview<Float, 2, order1>& inp1,
                            const ndview<Float, 2, order2>& inp2,

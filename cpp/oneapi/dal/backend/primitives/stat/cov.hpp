@@ -115,12 +115,14 @@ void correlation(sycl::queue& q,
 /// @param[out] corr  The [p x p] correlation matrix
 /// @param[in]  bias  Determines if provided covariance estimation biased
 /// @param[in]  deps  Events indicating availability of the `cov` and `corr` for reading or writing
+///
+/// Allocates its own scratch and waits for it, so `corr` is ready on return.
 template <typename Float>
-sycl::event correlation_from_covariance(sycl::queue& q,
-                                        const ndview<Float, 2>& cov,
-                                        ndview<Float, 2>& corr,
-                                        bool bias,
-                                        const event_vector& deps = {});
+void correlation_from_covariance(sycl::queue& q,
+                                 const ndview<Float, 2>& cov,
+                                 ndview<Float, 2>& corr,
+                                 bool bias,
+                                 const event_vector& deps = {});
 
 /// A wrapper that computes 1d array of sums of the columns from 2d data array
 ///

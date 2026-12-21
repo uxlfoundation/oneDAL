@@ -135,9 +135,9 @@ result_t compute_kernel_dense_impl<Float>::operator()(const descriptor_t& desc,
         if (has_cor) {
             auto corr =
                 pr::ndarray<Float, 2>::empty(q_, { column_count, column_count }, alloc::device);
-            auto corr_event = pr::correlation_from_covariance(q_, cov, corr, bias, { cov_event });
-            result.set_cor_matrix((
-                homogen_table::wrap(corr.flatten(q_, { corr_event }), column_count, column_count)));
+            pr::correlation_from_covariance(q_, cov, corr, bias, { cov_event });
+            result.set_cor_matrix(
+                (homogen_table::wrap(corr.flatten(q_), column_count, column_count)));
         }
     }
     if (desc.get_result_options().test(result_options::means)) {
