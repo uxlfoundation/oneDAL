@@ -30,7 +30,7 @@ fi
 filter='
 def step_seconds(job; name):
   ([job.steps[]? | select(.name == name)][0]) as $s
-  | if $s == null or $s.started_at == null or $s.completed_at == null then null
+  | if $s.conclusion != "success" or $s.started_at == null or $s.completed_at == null then null
     else ($s.completed_at | fromdateiso8601) - ($s.started_at | fromdateiso8601) end;
 
 def measure(doc; job_name; step_names):
@@ -38,7 +38,7 @@ def measure(doc; job_name; step_names):
   | if $job == null then {reason: "job \(job_name) not in run"}
     else
       [step_names[] as $n | step_seconds($job; $n)] as $secs
-      | if any($secs[]; . == null) then {reason: "a step of \(job_name) is missing or unfinished"}
+      | if any($secs[]; . == null) then {reason: "a step of \(job_name) is missing, unfinished or unsuccessful"}
         else {seconds: ($secs | add)} end
     end;
 

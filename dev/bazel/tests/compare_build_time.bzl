@@ -37,12 +37,17 @@ def _stamp(seconds):
     )
 
 def _jobs_json(job_name, steps):
-    """A jobs document with one job; `steps` is a list of (step name, start, end) in seconds."""
+    """A jobs document with one job; `steps` is a list of (step name, start, end) in seconds with an optional conclusion."""
     return json.encode({"jobs": [{
         "name": job_name,
         "steps": [
-            {"name": step, "started_at": _stamp(start), "completed_at": _stamp(end)}
-            for step, start, end in steps
+            {
+                "name": step[0],
+                "started_at": _stamp(step[1]),
+                "completed_at": _stamp(step[2]),
+                "conclusion": step[3] if len(step) == 4 else "success",
+            }
+            for step in steps
         ],
     }]})
 
@@ -59,7 +64,8 @@ def compare_build_time_test(
         absent = []):
     """Runs the script on the Make and Bazel jobs fixtures and checks its output.
 
-    `make` and `bazel` are lists of (step, start, end) seconds; `make_raw` and `bazel_raw`
+    `make` and `bazel` are lists of (step, start, end) with an optional conclusion.
+    `make_raw` and `bazel_raw`
     replace the document with the given text (an empty one stands for a failed `gh api`).
     `grep` lists output lines that must appear, `absent` lines that must not. The script
     must exit 0 whatever the data: the check is warn-only.

@@ -319,7 +319,7 @@ compare_build_time_test(
     make = [("Make daal", 0, 504)],
     bazel = [("Bazel release", 0, 1303)],
     absent = ["ratio:"],
-    grep = ["::warning::build-time check skipped: a step of oneDAL Linux nightly build is missing or unfinished"],
+    grep = ["::warning::build-time check skipped: a step of oneDAL Linux nightly build is missing, unfinished or unsuccessful"],
 )
 
 compare_build_time_test(
@@ -330,7 +330,7 @@ compare_build_time_test(
     ],
     bazel = [("Bazel release", 0, 1303)],
     absent = ["ratio:"],
-    grep = ["::warning::build-time check skipped: a step of oneDAL Linux nightly build is missing or unfinished"],
+    grep = ["::warning::build-time check skipped: a step of oneDAL Linux nightly build is missing, unfinished or unsuccessful"],
 )
 
 compare_build_time_test(
@@ -338,7 +338,7 @@ compare_build_time_test(
     make = MAKE_STEPS,
     bazel = [],
     absent = ["ratio:"],
-    grep = ["::warning::build-time check skipped: a step of oneDAL Linux Bazel test is missing or unfinished"],
+    grep = ["::warning::build-time check skipped: a step of oneDAL Linux Bazel test is missing, unfinished or unsuccessful"],
 )
 
 compare_build_time_test(
@@ -376,4 +376,12 @@ compare_build_time_test(
     bazel = [("Bazel release", 0, 1303)],
     absent = ["ratio:"],
     grep = ["::warning::build-time check skipped: could not read the jobs JSON"],
+)
+
+compare_build_time_test(
+    name = "build_time_failed_step_test",
+    make = MAKE_STEPS,
+    bazel = [("Bazel release", 0, 1303, "failure")],
+    absent = ["ratio:"],
+    grep = ["::warning::build-time check skipped: a step of oneDAL Linux Bazel test"],
 )
