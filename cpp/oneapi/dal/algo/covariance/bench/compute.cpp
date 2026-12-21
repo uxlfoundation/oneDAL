@@ -27,6 +27,8 @@ static void covariance_dense(benchmark::State& state) {
     const std::int64_t cols = state.range(1);
     const auto x = tb::make_uniform_table<Float>(rows, cols);
     const auto desc = descriptor<Float, method::dense, task::compute>{};
+    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
+    tb::compute(desc, x);
     for (auto _ : state) {
         auto result = tb::compute(desc, x);
         benchmark::DoNotOptimize(result);

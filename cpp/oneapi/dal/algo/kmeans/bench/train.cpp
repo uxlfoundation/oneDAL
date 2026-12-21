@@ -36,6 +36,8 @@ static void kmeans_lloyd_train(benchmark::State& state) {
                           .set_max_iteration_count(iterations)
                           .set_accuracy_threshold(0.0);
     std::int64_t done_iterations = 0;
+    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
+    tb::train(desc, x, centroids);
     for (auto _ : state) {
         auto result = tb::train(desc, x, centroids);
         done_iterations = result.get_iteration_count();

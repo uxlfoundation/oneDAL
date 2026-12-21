@@ -36,6 +36,8 @@ static void knn_brute_force_infer(benchmark::State& state) {
     const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42);
     const auto desc = descriptor<Float, method::brute_force>{ class_count, k };
     const auto model = tb::train(desc, x, y).get_model();
+    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
+    tb::infer(desc, q, model);
     for (auto _ : state) {
         auto result = tb::infer(desc, q, model);
         benchmark::DoNotOptimize(result);

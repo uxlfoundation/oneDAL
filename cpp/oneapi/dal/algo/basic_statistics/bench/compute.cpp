@@ -28,6 +28,8 @@ static void basic_statistics_dense(benchmark::State& state) {
     const auto x = tb::make_uniform_table<Float>(rows, cols);
     // All statistics (the default result options).
     const auto desc = descriptor<Float, method::dense>{};
+    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
+    tb::compute(desc, x);
     for (auto _ : state) {
         auto result = tb::compute(desc, x);
         benchmark::DoNotOptimize(result);

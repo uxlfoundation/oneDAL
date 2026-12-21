@@ -58,6 +58,8 @@ static void decision_forest_train(benchmark::State& state) {
     const auto x = tb::to_table(x_host, rows, cols);
     const auto y = make_target<Float, Task>(x_host, cols, class_count);
     const auto desc = make_descriptor<Float, Task>(class_count);
+    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
+    tb::train(desc, x, y);
     for (auto _ : state) {
         auto result = tb::train(desc, x, y);
         benchmark::DoNotOptimize(result);
@@ -75,6 +77,8 @@ static void decision_forest_infer(benchmark::State& state) {
     const auto y = make_target<Float, Task>(x_host, cols, class_count);
     const auto desc = make_descriptor<Float, Task>(class_count);
     const auto model = tb::train(desc, x, y).get_model();
+    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
+    tb::infer(desc, model, x);
     for (auto _ : state) {
         auto result = tb::infer(desc, model, x);
         benchmark::DoNotOptimize(result);

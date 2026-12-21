@@ -30,6 +30,8 @@ static void dbscan_brute_force(benchmark::State& state) {
     const auto x = tb::make_uniform_table<Float>(rows, cols);
     const auto desc = descriptor<Float, method::brute_force>{ epsilon, 5 };
     std::int64_t clusters = 0;
+    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
+    tb::compute(desc, x);
     for (auto _ : state) {
         auto result = tb::compute(desc, x);
         clusters = result.get_cluster_count();

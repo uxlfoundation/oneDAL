@@ -29,6 +29,8 @@ static void linear_regression_train(benchmark::State& state) {
     const auto y = tb::make_uniform_table<Float>(rows, 1, 42);
     // With an intercept; the constructor, as set_compute_intercept() does not compile (const, no such base member).
     const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true };
+    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
+    tb::train(desc, x, y);
     for (auto _ : state) {
         auto result = tb::train(desc, x, y);
         benchmark::DoNotOptimize(result);

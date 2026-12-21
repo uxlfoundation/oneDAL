@@ -68,6 +68,8 @@ static void logistic_regression_infer(benchmark::State& state) {
         return;
     }
     const auto model = tb::train(desc, x, y).get_model();
+    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
+    tb::infer(desc, x, model);
     for (auto _ : state) {
         auto result = tb::infer(desc, x, model);
         benchmark::DoNotOptimize(result);
