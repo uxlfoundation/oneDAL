@@ -18,6 +18,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <random>
 #include <type_traits>
 #include <utility>
@@ -60,6 +63,30 @@ inline bool precision_supported(benchmark::State& state) {
     (void)state;
 #endif
     return true;
+}
+
+/// Resolve external benchmark inputs outside the timed loop, before invoking a format reader.
+inline std::filesystem::path external_dataset(benchmark::State& state) {
+    const char* name = std::getenv("ONEDAL_BENCHMARK_DATASET");
+    if (!name || !*name) {
+        state.SkipWithMessage("Set ONEDAL_BENCHMARK_DATASET to run this case");
+        return {};
+    }
+    std::filesystem::path path{ name };
+    if (path.is_relative()) {
+        const char* root = std::getenv("DAAL_DATASETS");
+        if (!root || !*root) {
+            state.SkipWithError("Set DAAL_DATASETS or use an absolute dataset path");
+            return {};
+        }
+        path = std::filesystem::path{ root } / path;
+    }
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error) || !std::ifstream{ path }) {
+        state.SkipWithError("Cannot open benchmark dataset: " + path.string());
+        return {};
+    }
+    return path;
 }
 
 /// `rows` x `cols` uniform [-1, 1) values, row-major, on the host.

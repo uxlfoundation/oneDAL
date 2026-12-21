@@ -15,6 +15,7 @@
 *******************************************************************************/
 
 #include "oneapi/dal/algo/covariance/compute.hpp"
+#include "oneapi/dal/io/csv.hpp"
 #include "oneapi/dal/test/engine/bench/bench.hpp"
 
 namespace oneapi::dal::covariance::bench {
@@ -22,13 +23,9 @@ namespace oneapi::dal::covariance::bench {
 namespace tb = oneapi::dal::test::bench;
 
 template <typename Float>
-static void covariance_dense(benchmark::State& state) {
-    if (!tb::precision_supported<Float>(state)) {
-        return;
-    }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
+static void run_covariance(benchmark::State& state, const table& x) {
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
     const auto desc = descriptor<Float, method::dense, task::compute>{};
     // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
     tb::compute(desc, x);
@@ -38,6 +35,51 @@ static void covariance_dense(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations() * rows);
     state.SetBytesProcessed(state.iterations() * rows * cols * sizeof(Float));
+}
+
+template <typename Float>
+static void covariance_dense(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
+    const std::int64_t rows = state.range(0);
+    const std::int64_t cols = state.range(1);
+    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    run_covariance<Float>(state, x);
+}
+
+template <typename Float>
+static void covariance_csv(benchmark::State& state) {
+    if (!tb::precision_supported<Float>(state)) {
+        return;
+    }
+    const auto path = tb::external_dataset(state);
+    if (path.empty()) {
+        return;
+    }
+    if (path.extension() != ".csv") {
+        state.SkipWithError("Expected a .csv dataset: " + path.string());
+        return;
+    }
+    table x;
+    try {
+        const auto source = csv::data_source<Float>{ path.string() };
+#ifdef ONEDAL_DATA_PARALLEL
+        x = dal::read<table>(tb::get_queue(), source);
+#else
+        x = dal::read<table>(source);
+#endif
+    }
+    catch (const std::exception& e) {
+        state.SkipWithError(path.string() + ": " + e.what());
+        return;
+    }
+    if (x.get_row_count() < 2 || x.get_column_count() == 0) {
+        state.SkipWithError("Covariance needs at least two rows and one column");
+        return;
+    }
+    state.SetLabel(path.string());
+    run_covariance<Float>(state, x);
 }
 
 // Shapes from the onedal-benchmarks covariance cases: tall-thin to wide.
@@ -55,5 +97,8 @@ static void shapes(benchmark::internal::Benchmark* b) {
 
 BENCHMARK(covariance_dense<float>)->Apply(shapes);
 BENCHMARK(covariance_dense<double>)->Apply(shapes);
+
+BENCHMARK(covariance_csv<float>)->UseRealTime();
+BENCHMARK(covariance_csv<double>)->UseRealTime();
 
 } // namespace oneapi::dal::covariance::bench

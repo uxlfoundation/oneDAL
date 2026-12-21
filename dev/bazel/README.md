@@ -689,6 +689,23 @@ TEST("my test that uses external dataset", "[external-dataset]") {
 }
 ```
 
+### Benchmark covariance on an external dataset
+
+Set `ONEDAL_BENCHMARK_DATASET` to an absolute path or to a filename relative
+to `DAAL_DATASETS`. Use a headerless numeric CSV with at least two rows.
+
+```sh
+export DAAL_DATASETS="$HOME/datasets"
+ONEDAL_BENCHMARK_DATASET=features.csv bazel run --config=host \
+  //cpp/oneapi/dal/algo/covariance:bench_compute_host -- --benchmark_filter=covariance_csv
+```
+
+The float and double cases read the file and warm up before timing. Without
+a dataset they skip. A missing file or unsupported extension produces a
+case error with the path. Synthetic cases keep their generated inputs.
+Other benchmarks can use `test::bench::external_dataset(state)` to check the
+path before calling their own reader.
+
 ### CPU variant ISA flags
 `isa_flags_*_test` in `dev/bazel/tests/analysis.bzl` check the compile actions of each CPU variant
 (sse2, avx2, avx512) against Make's `-march` and CPU define, with the table's source lines cited.
