@@ -995,7 +995,7 @@ pkg-config, and Bazel metadata for the folded layout.
 | `COMPILER=clang` (Windows)     | `ONEDAL_WIN_COMPILER=clang bazel build ...`                   | `clang-cl` + `lld-link` + `llvm-lib`; implied when targeting Windows ARM64, untested on x86_64 (Make has no `COMPILER.win.clang` for it either) |
 | `RNG_BACKEND=openrng`          | `--rng_backend=openrng --backend_config=ref`                  | Use OpenRNG instead of the ref RNG (ref backend only; needs `OPENRNGROOT`) |
 | `REQPROFILE=yes`               | none (not ported)                                            | Make-only profiling flag (ittnotify kernel instrumentation), being removed from Make; no Bazel equivalent. |
-| `DAALTHRS=` (empty)            | none (not ported)                                            | Threading folded into the core, no `libonedal_thread`; Bazel always builds the TBB layer and CMake still expects `onedal_thread` |
+| `DAALTHRS=` (empty)            | none (not ported)                                            | Threading folded into the core, no `libonedal_thread`; Bazel always builds the TBB layer and CMake still expects `onedal_thread`. Make has no `libonedal_sequential` either |
 | `CORE.ALGORITHMS.CUSTOM=...`   | none (not ported)                                            | No subset selector; depend on the wanted algorithms' `:kernel` targets. Make's `pca` also pulls `pca/transform`, so list both: `//cpp/daal/src/algorithms/pca:kernel` and `//cpp/daal/src/algorithms/pca/transform:kernel` |
 
 With `--code_coverage=true`, Bazel keeps instrumentation on oneDAL-owned
