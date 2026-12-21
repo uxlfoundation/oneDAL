@@ -74,16 +74,21 @@ TEMPLATE_LIST_TEST_M(knn_batch_test,
     } restore;
     daal_set_float32_matmul_precision(daal::internal::Float32MatmulPrecision::strict);
     constexpr std::int64_t n = 129, d = 64;
-    const float shift = GENERATE(0.f, 65536.f);
-    std::vector<float> x(n * d, shift), y(d, shift);
+    const float shift = GENERATE(0.f, 65536.f, -65536.f);
+    const std::int64_t m = GENERATE(1, 129);
+    std::vector<float> x(n * d, shift), y(m * d, shift);
     x[(n - 1) * d] += 8.f;
-    y[0] += 8.f;
+    for (std::int64_t i = 0; i < m; ++i) {
+        y[i * d] += 8.f;
+    }
     const auto desc = this->get_descriptor(n, 1);
     const auto train = homogen_table::wrap(x.data(), n, d);
     const auto model = this->train(desc, train, this->arange(n)).get_model();
-    const auto result = this->infer(desc, homogen_table::wrap(y.data(), 1, d), model);
+    const auto result = this->infer(desc, homogen_table::wrap(y.data(), m, d), model);
     const auto indices = row_accessor<const std::int32_t>(result.get_indices()).pull();
-    REQUIRE(indices[0] == n - 1);
+    for (std::int64_t i = 0; i < m; ++i) {
+        REQUIRE(indices[i] == n - 1);
+    }
 }
 
 } // namespace oneapi::dal::knn::test
