@@ -288,6 +288,8 @@ public:
         check_assignments(data, centroids, responses, closest_distances, tol);
     }
 
+    /// Checks that `assign_clusters` waits for its dependencies: a host task writes the
+    /// centroid squares 200 ms late, and the stale squares would assign the point at 1 wrongly.
     void run_assignments_with_delayed_squares() {
         auto& q = this->get_queue();
         constexpr std::int64_t row_count = 10;

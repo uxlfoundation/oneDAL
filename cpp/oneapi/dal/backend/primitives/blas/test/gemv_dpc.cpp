@@ -14,6 +14,9 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <algorithm>
+#include <chrono>
+#include <thread>
 #include <type_traits>
 
 #include "oneapi/dal/backend/primitives/blas/gemv.hpp"
@@ -65,6 +68,23 @@ public:
         return ndarray<float_t, 2, ao>::ones(this->get_queue(), { n_, m_ });
     }
 
+    /// `At` filled with ones by a host task that starts 200 ms late, so a `gemv` that does not
+    /// wait for the returned event reads zeros.
+    auto delayed_At() {
+        check_if_initialized();
+        auto at = ndarray<float_t, 2, ao>::empty(this->get_queue(), { n_, m_ });
+        float_t* const ptr = at.get_mutable_data();
+        const std::int64_t count = at.get_count();
+        std::fill_n(ptr, count, float_t(0));
+        auto event = this->get_queue().submit([&](sycl::handler& cgh) {
+            cgh.host_task([=]() {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                std::fill_n(ptr, count, float_t(1));
+            });
+        });
+        return std::make_tuple(at, event);
+    }
+
     auto X() {
         check_if_initialized();
         return ndarray<float_t, 1>::ones(this->get_queue(), { n_ });
@@ -109,8 +129,15 @@ public:
         SECTION("At x alpha + beta") {
             const float_t alpha = 2;
             const float_t beta = 3;
+            auto [delayed_at, delayed_at_e] = delayed_At();
 
-            gemv(this->get_queue(), at.t(), x, y_ones, alpha, beta, { at_e, x_e, y_ones_e })
+            gemv(this->get_queue(),
+                 delayed_at.t(),
+                 x,
+                 y_ones,
+                 alpha,
+                 beta,
+                 { delayed_at_e, x_e, y_ones_e })
                 .wait_and_throw();
             check_value_vector(y_ones, m_, n_ * alpha + beta);
         }
