@@ -143,6 +143,22 @@ python collect_gpu.py all
 python gpu_report.py cov2
 ```
 
+### CPU build and the Bazel migration
+
+`bazel_tests.sh` already uses GCC coverage for oneDAL's own tests.
+`build_cpu.sh cov2` builds the shared libraries loaded by external
+consumers. Bazel provides the matching ISA set with `--cpu=modern` and
+accepts the GCC flags through `--copt` and `--linkopt`. The consumer
+pipeline still needs to collect and match the `.gcno`, `.gcda` and
+GCC call graph `.ci` files under the Bazel output tree.
+`collect.py` and `callgraph.py` currently read Make's output layout.
+
+`build_cpu.sh rel` records per-translation-unit compile time via `tcxx`.
+`cost.py` joins that log with Make's `.o.d` files and object sizes.
+A Bazel port needs per-action timing joined to source and object paths
+(for example, from a Bazel execution log and the action graph), with
+cached actions excluded from compile time.
+
 ## Reading the results
 
 `CANDIDATES.md` sorts components into removal tiers:
