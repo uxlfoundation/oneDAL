@@ -408,7 +408,7 @@ public:
 
     bool useCompactBatch(size_t count) const
     {
-        if (count < 1024 || count > INT32_MAX) return false;
+        if (count < 64 || count > INT32_MAX) return false;
         constexpr size_t minWork = (size_t(1) << 9) - 1;
         const auto plan          = _compact.peek();
         if (plan && plan->count == count) return plan->work / count >= minWork;

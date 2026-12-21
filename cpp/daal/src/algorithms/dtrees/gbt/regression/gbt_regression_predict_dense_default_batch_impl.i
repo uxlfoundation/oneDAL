@@ -446,7 +446,7 @@ services::Status PredictRegressionTask<algorithmFPType, cpu>::runInternal(const 
     if constexpr (std::is_same<algorithmFPType, float>::value)
     {
         if (!predShapContributions && !predShapInteractions && !this->_featHelper.hasUnorderedFeatures())
-            _batchPlan = gbt::prediction::internal::batchPlan(model, nTreesTotal, nRowsData, dataNColumns);
+            _batchPlan = gbt::prediction::internal::batchPlan(model, nTreesTotal, nRowsData, dataNColumns, 32);
     }
 #endif
     if (nTreeBlocks)
@@ -456,7 +456,7 @@ services::Status PredictRegressionTask<algorithmFPType, cpu>::runInternal(const 
         _treeParallel     = true;
         _hasMissingValues = gbt::prediction::internal::hasMissingValues(xBD.get(), nRowsData * dataNColumns);
 #if defined(__AVX2__)
-        if (std::is_same<algorithmFPType, float>::value && gbt::prediction::internal::useCompactTrees<cpu>(nRowsData, nTreesTotal, nTreeBlocks)
+        if (std::is_same<algorithmFPType, float>::value && gbt::prediction::internal::useCompactTrees(nRowsData, nTreesTotal)
             && !this->_featHelper.hasUnorderedFeatures() && !_hasMissingValues)
         {
             const auto plan = model.compactPlan(dataNColumns);
@@ -607,7 +607,7 @@ void PredictRegressionTask<algorithmFPType, cpu>::predictByTreesVector(size_t iF
                                                                        const dispatcher_t<hasUnorderedFeatures, hasAnyMissing> & dispatcher)
 {
 #if defined(__AVX2__)
-    if constexpr (std::is_same<algorithmFPType, float>::value && !hasUnorderedFeatures && vectorBlockSize % 32 == 0)
+    if constexpr (std::is_same<algorithmFPType, float>::value && !hasUnorderedFeatures && vectorBlockSize % 16 == 0)
     {
         if (_batchPlan)
         {

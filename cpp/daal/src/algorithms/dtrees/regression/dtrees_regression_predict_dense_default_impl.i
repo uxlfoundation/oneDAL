@@ -102,7 +102,7 @@ services::Status PredictRegressionTaskBase<algorithmFPType, cpu>::run(algorithmF
     {
         dtrees::prediction::internal::ForestBlock<cpu> packed;
         // Keep block reads for converted inputs and avoid packing small batches.
-        if (dim.nRowsTotal >= 1024 && dim.nTreeBlocks == 1 && dynamic_cast<const data_management::HomogenNumericTable<float> *>(_data)
+        if (dim.nRowsTotal >= 128 && dim.nTreeBlocks == 1 && dynamic_cast<const data_management::HomogenNumericTable<float> *>(_data)
             && !_featHelper.hasUnorderedFeatures() && packed.prepare(cache, _aTree.get(), nTreesTotal, dim.nCols, dim.nRowsTotal))
         {
             ReadRows<algorithmFPType, cpu> input(const_cast<NumericTable *>(_data), 0, dim.nRowsTotal);
@@ -130,15 +130,15 @@ services::Status PredictRegressionTaskBase<algorithmFPType, cpu>::run(algorithmF
             ReadRows<algorithmFPType, cpu> xBD(const_cast<NumericTable *>(_data), iStartRow, nRowsToProcess);
             DAAL_CHECK_BLOCK_STATUS_THR(xBD);
             algorithmFPType * res = resBD.get() + iStartRow;
-            constexpr size_t tile = 64;
+            const size_t tile     = dim.nRowsTotal / 64 >= nThreads ? 64 : 8;
             if (dim.nCols > 1 && nRowsToProcess >= tile && dim.nRowsTotal / tile >= nThreads && nTreesToUse > 1
                 && !_featHelper.hasUnorderedFeatures())
             {
                 const size_t tiles = (nRowsToProcess + tile - 1) / tile;
-                daal::threader_for(tiles, 1, [&](size_t block) {
+                const auto visitTile = [&](size_t block) {
                     const size_t first         = block * tile;
                     const size_t count         = (nRowsToProcess - first < tile) ? nRowsToProcess - first : tile;
-                    algorithmFPType sums[tile] = {};
+                    algorithmFPType sums[64]   = {};
                     const auto x               = xBD.get() + first * dim.nCols;
                     for (size_t tree = iTree; tree < iTree + nTreesToUse; ++tree)
                     {
@@ -152,7 +152,13 @@ services::Status PredictRegressionTaskBase<algorithmFPType, cpu>::run(algorithmF
                         }
                     }
                     for (size_t row = 0; row < count; ++row) res[first + row] += factor * sums[row];
-                });
+                };
+                if (dim.nDataBlocks >= nThreads)
+                {
+                    for (size_t block = 0; block < tiles; ++block) visitTile(block);
+                }
+                else
+                    daal::threader_for(tiles, 1, visitTile);
             }
             else if (nRowsToProcess < 2 * nThreads)
             {

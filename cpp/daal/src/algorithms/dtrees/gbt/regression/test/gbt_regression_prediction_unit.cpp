@@ -108,7 +108,7 @@ TEST("GBT batch preserves tree order at SIMD and partition boundaries", "[unit][
     }
     auto model = builder.getModel();
     model->setPredictionBias(0.3125);
-    for (size_t rows : { 127, 128, 129, 255, 256, 257 })
+    for (size_t rows : { 31, 32, 33, 79, 80, 81, 127, 128, 129, 255, 256, 257, 1280 })
     {
         std::vector<float> input(rows), output(rows);
         for (size_t r = 0; r < rows; ++r) input[r] = float(r % 10) - 1;
@@ -118,7 +118,7 @@ TEST("GBT batch preserves tree order at SIMD and partition boundaries", "[unit][
         prediction::ResultPtr result(new prediction::Result());
         result->set(prediction::prediction, HomogenNumericTable<float>::create(output.data(), 1, rows));
         REQUIRE(batch.setResult(result).ok());
-        for (size_t n : { 1024, 1025 })
+        for (size_t n : { 63, 64, 65, 1024, 1025 })
         {
             batch.parameter().nIterations = n;
             REQUIRE(batch.compute().ok());

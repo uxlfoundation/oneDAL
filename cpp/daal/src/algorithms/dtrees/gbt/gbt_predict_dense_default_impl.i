@@ -292,7 +292,7 @@ inline bool hasMissingValues(const algorithmFPType * x, size_t n)
 
 #if defined(__AVX2__)
 inline const gbt::internal::CompactTreePlan * batchPlan(const gbt::internal::ModelImpl & model, size_t count, size_t rows, size_t cols,
-                                                        size_t minRows = 4 * 32)
+                                                        size_t minRows)
 {
     // Each gather indexes up to 16 rows with signed offsets.
     if (rows < minRows || !cols || cols > INT_MAX / 16 || !model.useCompactBatch(count)) return nullptr;
@@ -312,15 +312,16 @@ static size_t predictCompactRows(const gbt::internal::CompactTreePlan & plan, co
     constexpr size_t trees = 1;
     #endif
     const size_t processed = count - count % trees;
-    for (size_t r = 0; r < rows; r += 32)
+    size_t r               = 0;
+    for (; r + 32 <= rows; r += 32)
     {
         for (size_t t = first; t < first + processed; t += trees)
         {
             if constexpr (multiclass)
             {
                 float scores[trees * 32];
-                dtrees::prediction::internal::walkFourGroups<cpu, false, true, missing>(plan.nodes.get(), plan.roots.get() + t, x + r * cols, cols,
-                                                                                        scores, nullptr);
+                dtrees::prediction::internal::walkGroups<cpu, false, true, missing>(plan.nodes.get(), plan.roots.get() + t, x + r * cols, cols,
+                                                                                    scores, nullptr);
                 for (size_t i = 0; i < trees; ++i)
                 {
                     const size_t label = (t + i) % classes;
@@ -328,19 +329,26 @@ static size_t predictCompactRows(const gbt::internal::CompactTreePlan & plan, co
                 }
             }
             else
-                dtrees::prediction::internal::walkFourGroups<cpu, false, false, missing>(plan.nodes.get(), plan.roots.get() + t, x + r * cols, cols,
-                                                                                         out + r, nullptr);
+                dtrees::prediction::internal::walkGroups<cpu, false, false, missing>(plan.nodes.get(), plan.roots.get() + t, x + r * cols, cols,
+                                                                                     out + r, nullptr);
+        }
+    }
+    if constexpr (!multiclass)
+    {
+        // Preserve the original vector block boundary and its bias addition order.
+        if (r < rows)
+        {
+            DAAL_ASSERT(rows - r == 16);
+            for (size_t t = first; t < first + processed; t += trees)
+                dtrees::prediction::internal::walkGroups<cpu, false, false, missing, false, 16>(plan.nodes.get(), plan.roots.get() + t, x + r * cols,
+                                                                                                cols, out + r, nullptr);
         }
     }
     return processed;
 }
 
-template <CpuType cpu>
-inline bool useCompactTrees(size_t rows, size_t trees, size_t blocks)
+inline bool useCompactTrees(size_t rows, size_t trees)
 {
-    #if !defined(__AVX512F__)
-    if (blocks > 1 && trees / blocks < 256) return false;
-    #endif
     return rows <= 4 && trees >= 64;
 }
 
@@ -351,6 +359,9 @@ __attribute__((noinline))
 inline void
     compactWalk(const gbt::internal::CompactTreePlan & p, const float * x, size_t first, size_t end, float * values)
 {
+    // Interleave independent vectors for the same row, preserving tree order.
+    for (; end - first >= 32; first += 32, values += 32)
+        dtrees::prediction::internal::walkGroups<cpu, false, true, missing, true>(p.nodes.get(), p.roots.get() + first, x, 0, values, nullptr);
     dtrees::prediction::internal::walkCompact<cpu, false, missing>(p.nodes.get(), p.roots.get() + first, x, 0, end - first, values, nullptr);
 }
 #endif

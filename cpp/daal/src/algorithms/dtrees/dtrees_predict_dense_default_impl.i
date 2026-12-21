@@ -206,10 +206,10 @@ DAAL_FORCEINLINE void walkCompact(const CompactNode * nodes, const uint32_t * ro
     }
 }
 
-// Each chain follows one vector of rows. A forest consumes leaf indices,
+// Each chain follows one vector of rows or trees. A forest consumes leaf indices,
 // while GBT adds leaf values in the original tree order.
-template <CpuType cpu, bool forest, bool perTree = false, bool missing = false>
-static inline void walkFourGroups(const CompactNode * nodes, const uint32_t * roots, const float * x, int cols, float * out, uint32_t * leaves)
+template <CpuType cpu, bool forest, bool perTree = false, bool missing = false, bool acrossTrees = false, size_t rowsPerTree = 32>
+static inline void walkGroups(const CompactNode * nodes, const uint32_t * roots, const float * x, int cols, float * out, uint32_t * leaves)
 {
     #ifdef __AVX512F__
     using Index            = __m512i;
@@ -222,16 +222,23 @@ static inline void walkFourGroups(const CompactNode * nodes, const uint32_t * ro
     constexpr size_t width = 8;
     const auto stride      = _mm256_mullo_epi32(_mm256_set1_epi32(cols), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
     #endif
-    constexpr size_t vectors = 32 / width;
-    Index pos[4];
-    Value val[4];
+    constexpr size_t vectors = rowsPerTree / width;
+    constexpr size_t groups  = acrossTrees ? vectors : rowsPerTree / 8;
+    Index pos[groups];
+    Value val[groups];
     #pragma unroll
-    for (size_t k = 0; k < 4; ++k)
+    for (size_t k = 0; k < groups; ++k)
     {
     #ifdef __AVX512F__
-        pos[k] = _mm512_set1_epi32(forest ? 0 : roots[k / vectors]);
+        if constexpr (acrossTrees)
+            pos[k] = _mm512_loadu_si512(roots + width * k);
+        else
+            pos[k] = _mm512_set1_epi32(forest ? 0 : roots[k / vectors]);
     #else
-        pos[k] = _mm256_set1_epi32(forest ? 0 : roots[0]);
+        if constexpr (acrossTrees)
+            pos[k] = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(roots + width * k));
+        else
+            pos[k] = _mm256_set1_epi32(forest ? 0 : roots[0]);
     #endif
     }
     int active;
@@ -239,7 +246,7 @@ static inline void walkFourGroups(const CompactNode * nodes, const uint32_t * ro
     {
         active = 0;
     #pragma unroll
-        for (size_t k = 0; k < 4; ++k)
+        for (size_t k = 0; k < groups; ++k)
         {
             const float * row = x + width * (forest ? k : k % vectors) * cols;
     #ifdef __AVX512F__
@@ -270,7 +277,7 @@ static inline void walkFourGroups(const CompactNode * nodes, const uint32_t * ro
     } while (active);
 
     #pragma unroll
-    for (size_t k = 0; k < 4; ++k)
+    for (size_t k = 0; k < groups; ++k)
     {
         if constexpr (forest)
         {
@@ -378,9 +385,9 @@ public:
                 }
                 else if (n == tile)
                 {
-                    walkFourGroups<cpu, true>(root, nullptr, data, int(cols), nullptr, leaves);
+                    walkGroups<cpu, true>(root, nullptr, data, int(cols), nullptr, leaves);
     #ifndef __AVX512F__
-                    walkFourGroups<cpu, true>(root, nullptr, data + 32 * cols, int(cols), nullptr, leaves + 32);
+                    walkGroups<cpu, true>(root, nullptr, data + 32 * cols, int(cols), nullptr, leaves + 32);
     #endif
                 }
                 else

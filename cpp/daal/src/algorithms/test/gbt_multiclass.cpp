@@ -76,7 +76,8 @@ static void checkMulticlass(size_t columns, size_t classes, size_t rounds, const
 
 TEST("Multiclass GBT keeps interleaved class scores across SIMD blocks", "[unit][gbt][multiclass]")
 {
-    checkMulticlass(1, 3, 345, { 23, 24, 25, 28, 30, 31, 32, 33, 55, 56, 57, 63, 64, 65, 127, 128, 129, 257, 1025 });
+    for (size_t rounds : { 21, 22 }) checkMulticlass(2, 3, rounds, { 1, 8, 15, 16, 17, 31, 32, 33, 79, 80, 81, 255, 256, 257 });
+    checkMulticlass(1, 3, 345, { 1, 2, 4, 8, 15, 16, 17, 23, 24, 25, 28, 30, 31, 32, 33, 55, 56, 57, 63, 64, 65, 127, 128, 129, 257, 1025 });
 }
 
 TEST("Multiclass GBT checks the last feature at both scratch buffer limits", "[unit][gbt][multiclass]")
@@ -85,7 +86,7 @@ TEST("Multiclass GBT checks the last feature at both scratch buffer limits", "[u
         for (size_t classes : { 16, 17 })
         {
             CAPTURE(columns, classes);
-            checkMulticlass(columns, classes, 65, { 23, 24, 25, 31, 32, 55, 56, 57, 63 });
+            checkMulticlass(columns, classes, 65, { 1, 2, 4, 8, 15, 16, 17, 23, 24, 25, 31, 32, 55, 56, 57, 63 });
         }
 }
 } // namespace daal::algorithms::gbt::classification

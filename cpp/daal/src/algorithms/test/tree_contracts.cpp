@@ -54,6 +54,41 @@ TEMPLATE_TEST("Regression publishes all rows when the result precision differs",
         for (size_t i = 0; i < 3; ++i) CHECK(values[i] == (i < n ? 7 : -7));
     }
 }
+
+TEST("Regression preserves row order across packed and scalar batches", "[unit][forest][regression]")
+{
+    using namespace data_management;
+    constexpr size_t count = 1025;
+    std::vector<float> x(2 * count), y(count);
+    for (size_t i = 0; i < count; ++i)
+    {
+        x[2 * i]     = float(i % 2);
+        x[2 * i + 1] = float((i / 2) % 2);
+        y[i]         = 4 * x[2 * i] - x[2 * i + 1];
+    }
+    training::Batch<float> fit;
+    fit.input.set(training::data, HomogenNumericTable<float>::create(x.data(), 2, 256));
+    fit.input.set(training::dependentVariable, HomogenNumericTable<float>::create(y.data(), 1, 256));
+    fit.parameter().bootstrap       = false;
+    fit.parameter().featuresPerNode = 2;
+    fit.parameter().nTrees          = 16;
+    REQUIRE(fit.compute().ok());
+
+    prediction::Batch<float> predict;
+    predict.input.set(prediction::model, fit.getResult()->get(training::model));
+    for (size_t rows : { 127, 128, 129, 255, 256, 257, 1023, 1024, 1025, 1 })
+    {
+        CAPTURE(rows);
+        std::vector<float> values(rows + 1, -7);
+        predict.input.set(prediction::data, HomogenNumericTable<float>::create(x.data(), 2, rows));
+        prediction::ResultPtr result(new prediction::Result());
+        result->set(prediction::prediction, HomogenNumericTable<float>::create(values.data(), 1, rows));
+        REQUIRE(predict.setResult(result).ok());
+        REQUIRE(predict.compute().ok());
+        CHECK(std::equal(values.begin(), values.begin() + rows, y.begin()));
+        CHECK(values.back() == -7);
+    }
+}
 } // namespace daal::algorithms::decision_forest::regression
 
 namespace daal::algorithms::gbt::classification
