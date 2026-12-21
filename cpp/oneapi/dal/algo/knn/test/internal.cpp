@@ -15,6 +15,7 @@
 *******************************************************************************/
 
 #include <algorithm>
+#include <cstdlib>
 #include <vector>
 
 #include "oneapi/dal/algo/knn/test/fixture.hpp"
@@ -123,6 +124,10 @@ TEMPLATE_LIST_TEST_M(knn_batch_test,
     const auto result = this->infer(desc, query, model);
     this->exact_nearest_indices_check(train, query, result);
     const auto first = impl->get_distance_cache();
+    // Dedicated AMX runs must exercise preparation even when fallback gives the same indices.
+    if (std::getenv("ONEDAL_TEST_REQUIRE_ADAPTIVE_BF16")) {
+        REQUIRE(first.get() != nullptr);
+    }
     this->exact_nearest_indices_check(train, query, this->infer(desc, query, model));
     REQUIRE(impl->get_distance_cache() == first);
     std::swap_ranges(x.begin(), x.begin() + d, x.end() - d);

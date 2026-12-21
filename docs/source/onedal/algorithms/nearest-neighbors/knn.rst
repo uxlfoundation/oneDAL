@@ -182,6 +182,8 @@ distance between :math:`x_j'` and the most distant feature vector from
 :math:`\tilde{n}(x_j')`. Once tree traversal is finished, :math:`\tilde{n}(x_j')
 \equiv N(x_j')`.
 
+For dense FP32 computations on CPUs, see :ref:`adaptive-bf16`.
+
 ---------------------
 Programming Interface
 ---------------------

@@ -35,6 +35,7 @@
 
    oneapi-interfaces.rst
    daal-interfaces.rst
+   adaptive-bf16.rst
    bibliography.rst
    deprecation.rst
 
