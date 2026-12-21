@@ -42,7 +42,9 @@ sycl::queue& get_queue();
 
 /// `rows` x `cols` uniform [-1, 1) values, row-major, on the host.
 template <typename Float>
-inline std::vector<Float> uniform_values(std::int64_t rows, std::int64_t cols, std::uint32_t seed = 777) {
+inline std::vector<Float> uniform_values(std::int64_t rows,
+                                         std::int64_t cols,
+                                         std::uint32_t seed = 777) {
     std::vector<Float> host(rows * cols);
     std::mt19937 gen(seed);
     std::uniform_real_distribution<Float> dist(Float(-1), Float(1));
