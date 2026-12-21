@@ -38,6 +38,7 @@
 #include "src/algorithms/dtrees/gbt/gbt_predict_dense_default_impl.i"
 #include "src/algorithms/objective_function/cross_entropy_loss/cross_entropy_loss_dense_default_batch_kernel.h"
 #include <cfloat>
+#include <algorithm>
 
 using namespace daal::internal;
 using namespace daal::services::internal;
@@ -608,6 +609,26 @@ void PredictMulticlassTask<algorithmFPType, cpu>::predict(size_t iFirstTree, siz
             updateResult(res, val, iRow, i, nClasses, BooleanConstant<isResValidPtr>());
         }
     }
+#if defined(__AVX2__)
+    if constexpr (std::is_same<algorithmFPType, float>::value && !hasUnorderedFeatures && vectorBlockSize == 32)
+    {
+        constexpr size_t maxColumns = 32, maxClasses = 16;
+        const size_t tail = nRows - iRow;
+        if (_compactPlan && tail >= 24 && nColumns <= maxColumns && nClasses <= maxClasses)
+        {
+            // Keep inactive lanes in private storage. Only real rows participate in the reduction.
+            float inputs[32 * maxColumns] = {};
+            float scores[32 * maxClasses] = {};
+            float * val                   = updateBuffer(buff, iRow * nClasses, tail * nClasses, BooleanConstant<reuseBuffer>());
+            std::copy_n(x + iRow * nColumns, tail * nColumns, inputs);
+            std::copy_n(val, tail * nClasses, scores);
+            predictByTreesVector<false, hasAnyMissing, 32>(scores, iFirstTree, nTrees, nClasses, inputs, dispatcher);
+            std::copy_n(scores, tail * nClasses, val);
+            for (size_t i = 0; i < tail; ++i) updateResult(res, val, iRow, i, nClasses, BooleanConstant<isResValidPtr>());
+            return;
+        }
+    }
+#endif
     for (; iRow < nRows; ++iRow)
     {
         algorithmFPType * val = updateBuffer(buff, iRow * nClasses, nClasses, BooleanConstant<reuseBuffer>());

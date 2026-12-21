@@ -46,7 +46,7 @@ TEST("Multiclass GBT keeps interleaved class scores across SIMD blocks", "[unit]
     }
     auto model = builder.getModel();
     REQUIRE(model);
-    for (size_t rows : { 31, 32, 33, 63, 64, 65, 127, 128, 129, 257, 1025 })
+    for (size_t rows : { 23, 24, 25, 28, 30, 31, 32, 33, 55, 56, 57, 63, 64, 65, 127, 128, 129, 257, 1025 })
     {
         std::vector<float> x(rows), labels(rows), scores(rows * 3);
         for (size_t i = 0; i < rows; ++i) x[i] = float(i % 10);
