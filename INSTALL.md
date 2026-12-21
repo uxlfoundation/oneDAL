@@ -183,7 +183,15 @@ is available as an alternative to the manual setup.
 
             source /opt/intel/oneapi/dpl/latest/env/vars.sh intel64
 
-7. Build oneDAL via command-line interface. Choose the appropriate commands based on the interface, platform, compiler, linker, memory allocator, and the optimization level you use. Interface and platform are required arguments of makefile while others are optional. Below you can find the set of examples for building oneDAL. You may use a combination of them to get the desired build configuration:
+7. (Optional, recommended) Set up the SIMD sort library (x86-64 only)
+
+    On x86-64, oneDAL sorts with the static headers of [x86-simd-sort](https://github.com/intel/x86-simd-sort) at the release pinned in `dev/bazel/deps/simd_sort.bzl`. Fetch them into `__deps/simd_sort` (Linux\*, or MSYS2 bash on Windows\*):
+
+            ./dev/download_simd_sort.sh
+
+    Alternatively, point `SIMD_SORT_ROOT` at an x86-simd-sort source tree of that release. Without the headers, the build prints a warning and uses the scalar sort. ARM and RISC-V builds do not use it.
+
+8. Build oneDAL via command-line interface. Choose the appropriate commands based on the interface, platform, compiler, linker, memory allocator, and the optimization level you use. Interface and platform are required arguments of makefile while others are optional. Below you can find the set of examples for building oneDAL. You may use a combination of them to get the desired build configuration:
 
     - DAAL interfaces on **Linux\*** using **Intel(R) C++ Compiler**:
 
@@ -233,7 +241,7 @@ It is possible to build oneDAL libraries with selected set of algorithms and/or 
 
             make -f makefile daal PLAT=win32e CORE.ALGORITHMS.CUSTOM=low_order_moments REQCPU=avx2 -j16
 
-On **Linux\*** it is possible to build debug version of oneDAL or the version that allows to do kernel profiling using <ittnotify.h>.
+On **Linux\*** it is possible to build debug version of oneDAL.
 
 - To build debug version of oneDAL (including debug symbols and asserts), run:
 
@@ -285,20 +293,6 @@ It is possible to integrate various sanitizers by specifying the REQSAN flag, av
     See [Recovering coverage data](https://github.com/uxlfoundation/oneDAL/blob/main/dev/bazel/README.md#recovering-coverage-data)
     for where those files land, and for why this flag is unrelated to Bazel's
     own `--collect_code_coverage` machinery.
-
-- To build oneDAL with kernel profiling information (`REQPROFILE=yes`):
-
-    _Note: if you used the general oneAPI setvars script from a Base Toolkit installation, those steps will not be necessary as Intel(R) VTune(TM) Profiler will already have been set up._
-
-    - Download and install [Intel(R) VTune(TM) Profiler](https://www.intel.com/content/www/us/en/developer/tools/oneapi/vtune-profiler-download.html).
-
-    - Set the environment variables for Intel(R) VTune(TM) Profiler. For example:
-
-            source /opt/intel/oneapi/vtune/latest/vtune-vars.sh
-
-    - Run `make` to build oneDAL:
-
-            make -f makefile daal oneapi_c PLAT=lnx32e REQPROFILE=yes
 
 ---
 **NOTE:** Built libraries are located in the `__release_{os_name}[_{compiler_name}]/daal` directory.
@@ -459,6 +453,8 @@ export CMAKE_PREFIX_PATH="${CONDA_PREFIX}/lib/cmake:${CMAKE_PREFIX_PATH}"
 ```
 
 _Note: variable `$PATH` is also required to contain `${CONDA_PREFIX}/bin`, but that should have been handled automatically by `conda activate`._
+
+The x86-simd-sort conda package does not ship the static headers oneDAL uses, so fetch them with `./dev/download_simd_sort.sh` as described above.
 
 After that, it should be possible to build oneDAL and run the examples using the ICX compiler and the oneMKL libraries as per the instructions.
 

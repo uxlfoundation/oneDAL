@@ -202,9 +202,32 @@ Float calc_objective_function(sycl::queue& q,
     return pr::reduce_1d(q, view_1d, sum, ident, deps);
 }
 
+/// Number of row partitions whose per-cluster partial sums `update_centroids` keeps in its
+/// scratch buffer; bounded so the buffer takes at most 128 MiB. At 1 no scratch buffer is needed.
+///
+/// @tparam Float             The floating-point type of the partial sums
+/// @param[in] q              The SYCL* queue object
+/// @param[in] row_count      Number of rows in the input dataset
+/// @param[in] cluster_count  Number of clusters
+/// @param[in] column_count   Number of columns in the input dataset
+/// @return                   The partition count, at least 1
+template <typename Float>
+inline std::int64_t get_centroid_partition_count(sycl::queue& q,
+                                                 std::int64_t row_count,
+                                                 std::int64_t cluster_count,
+                                                 std::int64_t column_count) {
+    constexpr std::int64_t max_scratch_bytes = std::int64_t(128) << 20;
+    constexpr std::int64_t max_partial_sum_count = max_scratch_bytes / sizeof(Float);
+    const std::int64_t by_rows =
+        std::min<std::int64_t>(bk::device_max_wg_size(q) * 8, bk::down_pow2(row_count));
+    const std::int64_t by_memory = max_partial_sum_count / (cluster_count * column_count);
+    return std::max<std::int64_t>(1, std::min(by_rows, by_memory));
+}
+
 /// Updates the centroids based on new responses and cluster counts.
 /// New centroid is a mean among all points in cluster.
 /// If cluster is empty, centroid remains the same as in previous iteration.
+/// The sums are added in a fixed order, so the result is the same from run to run.
 ///
 /// @param[in] q                The SYCL* queue object
 /// @param[in] values           A data part of csr table with :expr:`non_zero_count` dimensions
@@ -217,6 +240,9 @@ Float calc_objective_function(sycl::queue& q,
 ///                             assigned to each cluster,
 ///                             value at i-th position indicates that i-th clusters
 ///                             consists of `counters[i]` observations
+/// @param[out] partial_sums    Scratch buffer of :expr:`cluster_count x partition_count x column_count`
+///                             values, with `partition_count` from `get_centroid_partition_count`;
+///                             empty when that count is 1
 template <typename Float>
 sycl::event update_centroids(sycl::queue& q,
                              const pr::ndview<Float, 1>& values,
@@ -226,6 +252,7 @@ sycl::event update_centroids(sycl::queue& q,
                              const pr::ndarray<std::int32_t, 2>& responses,
                              pr::ndarray<Float, 2>& centroids,
                              const pr::ndarray<std::int32_t, 1>& counters,
+                             pr::ndarray<Float, 1>& partial_sums,
                              const event_vector& deps = {}) {
     ONEDAL_PROFILER_TASK(update_centroids, q);
     const auto resp_ptr = responses.get_data();
@@ -236,98 +263,106 @@ sycl::event update_centroids(sycl::queue& q,
     const auto col_ind_ptr = column_indices.get_data();
     const auto counts_ptr = counters.get_data();
 
-    const auto local_size = bk::device_max_wg_size(q);
     const auto num_clusters = centroids.get_dimension(0);
 
     ONEDAL_ASSERT_MUL_OVERFLOW(std::int64_t, num_clusters, column_count);
+    // A single partition is divided and written straight into the centroids.
+    const bool single_partition = partial_sums.get_count() == 0;
+    const std::int64_t partition_count =
+        single_partition ? 1 : partial_sums.get_count() / (num_clusters * column_count);
+    ONEDAL_ASSERT(partition_count > 0);
+    ONEDAL_ASSERT(single_partition ||
+                  partial_sums.get_count() == num_clusters * partition_count * column_count);
+    Float* const partial_ptr = single_partition ? nullptr : partial_sums.get_mutable_data();
 
-    // Only the rows that are recomputed below are zeroed: an empty cluster keeps the centroid it
-    // had on entry, which is what the empty-cluster handling downstream falls back to when it
-    // declines to relocate the cluster (see `fill_empty_clusters`). A blanket memset of the whole
-    // buffer would leave such a cluster sitting at the origin instead.
-    auto clean_event = q.submit([&](sycl::handler& cgh) {
-        cgh.depends_on(deps);
-        cgh.parallel_for(bk::make_range_2d(num_clusters, column_count), [=](sycl::id<2> id) {
-            if (counts_ptr[id[0]] == 0) {
-                return;
-            }
-            centroids_ptr[id[0] * column_count + id[1]] = Float(0);
-        });
-    });
-
-    const auto row_block =
-        std::min<std::int32_t>(bk::device_max_wg_size(q) * 8, bk::down_pow2(row_count));
+    // Wide data is summed in column tiles so that one tile fits into local memory.
+    const std::int64_t tile_width = std::min<std::int64_t>(
+        column_count,
+        std::max<std::int64_t>(1, bk::device_local_mem_size(q) / (2 * sizeof(Float))));
+    const std::int64_t tile_count = (column_count + tile_width - 1) / tile_width;
     const auto col_block =
-        std::min<std::int32_t>(bk::device_max_wg_size(q), bk::down_pow2(column_count));
+        std::min<std::int64_t>(bk::device_max_wg_size(q), bk::down_pow2(tile_width));
+    ONEDAL_ASSERT_MUL_OVERFLOW(std::int64_t, partition_count, tile_count);
     const auto range =
-        bk::make_multiple_nd_range_3d({ num_clusters, row_block, col_block }, { 1, 1, col_block });
+        bk::make_multiple_nd_range_3d({ num_clusters, partition_count * tile_count, col_block },
+                                      { 1, 1, col_block });
 
-    // Compute sums of observations belonging to each cluster in dense format
-    auto centroids_sum_event = q.submit([&](sycl::handler& cgh) {
-        cgh.depends_on(clean_event);
-        // Allocate storage for partial sums of observations at each worker in dense format
-        local_accessor_rw_t<Float> local_centroid(column_count, cgh);
+    // Each work-group sums the rows of one cluster in one partition into its slot, one tile of
+    // columns at a time.
+    auto partial_sums_event = q.submit([&](sycl::handler& cgh) {
+        cgh.depends_on(deps);
+        local_accessor_rw_t<Float> local_sum(tile_width, cgh);
         cgh.parallel_for(range, [=](auto it) {
             const auto cluster_id = it.get_global_id(0);
-            const auto row_shift = it.get_global_id(1);
+            const auto group_idx = static_cast<std::int64_t>(it.get_global_id(1));
+            const std::int64_t partition = group_idx / tile_count;
+            const std::int64_t col_begin = (group_idx % tile_count) * tile_width;
+            const std::int64_t tile_cols = std::min(tile_width, column_count - col_begin);
             const auto local_id = static_cast<std::int64_t>(it.get_local_id(2));
             if (counts_ptr[cluster_id] == 0) {
-                // Skip computations for empty clusters
                 return;
             }
-            // Get pointer to this worker's local storage
-            auto local_centroid_ptr =
-                local_centroid.template get_multi_ptr<sycl::access::decorated::yes>().get_raw();
-
-            // Initialize the storage
-            for (std::int64_t col_idx = local_id; col_idx < column_count; col_idx += col_block) {
-                local_centroid_ptr[col_idx] = 0;
+            auto local_sum_ptr =
+                local_sum.template get_multi_ptr<sycl::access::decorated::yes>().get_raw();
+            for (std::int64_t col_idx = local_id; col_idx < tile_cols; col_idx += col_block) {
+                local_sum_ptr[col_idx] = 0;
             }
             sycl::group_barrier(it.get_group());
-            for (std::int64_t row_idx = row_shift; row_idx < row_count; row_idx += row_block) {
-                if (resp_ptr[row_idx] == static_cast<std::int32_t>(cluster_id)) {
-                    // Do computations only in case the workitem corresponds to this data row's centroid id
-                    const auto start = row_ofs_ptr[row_idx];
-                    const auto end = row_ofs_ptr[row_idx + 1];
-                    // Update local sums of observations with the data from the respective observation in sparse format
-                    for (auto idx = start + local_id; idx < end; idx += col_block) {
-                        const auto col_idx = col_ind_ptr[idx];
-                        const auto val = data_ptr[idx];
-                        bk::atomic_local_add(local_centroid_ptr + col_idx, val);
+            for (std::int64_t row_idx = partition; row_idx < row_count;
+                 row_idx += partition_count) {
+                // Uniform over the work-group, so the barrier below is reached by all of it.
+                if (resp_ptr[row_idx] != static_cast<std::int32_t>(cluster_id)) {
+                    continue;
+                }
+                const auto start = row_ofs_ptr[row_idx];
+                const auto end = row_ofs_ptr[row_idx + 1];
+                for (auto idx = start + local_id; idx < end; idx += col_block) {
+                    const std::int64_t col_idx = col_ind_ptr[idx] - col_begin;
+                    if (col_idx >= 0 && col_idx < tile_cols) {
+                        // Atomic only for duplicate column indices within a row.
+                        bk::atomic_local_add(local_sum_ptr + col_idx, data_ptr[idx]);
                     }
                 }
+                // Rows are added one at a time, so every column sees them in row order.
+                sycl::group_barrier(it.get_group());
             }
-            sycl::group_barrier(it.get_group());
-            // Update global sums of observations by adding up all the local sums
-            if (local_id == 0) {
-                for (std::int64_t col_idx = 0; col_idx < column_count; ++col_idx) {
-                    const auto pos = cluster_id * column_count + col_idx;
-                    bk::atomic_global_add(centroids_ptr + pos, local_centroid_ptr[col_idx]);
+            if (single_partition) {
+                const auto cent_count = counts_ptr[cluster_id];
+                auto cent_ptr = centroids_ptr + cluster_id * column_count + col_begin;
+                for (std::int64_t col_idx = local_id; col_idx < tile_cols; col_idx += col_block) {
+                    cent_ptr[col_idx] = local_sum_ptr[col_idx] / cent_count;
                 }
+                return;
+            }
+            auto slot_ptr =
+                partial_ptr + (cluster_id * partition_count + partition) * column_count + col_begin;
+            for (std::int64_t col_idx = local_id; col_idx < tile_cols; col_idx += col_block) {
+                slot_ptr[col_idx] = local_sum_ptr[col_idx];
             }
         });
     });
+    if (single_partition) {
+        return partial_sums_event;
+    }
 
-    const auto finalize_range =
-        bk::make_multiple_nd_range_2d({ num_clusters, local_size }, { 1, local_size });
-
-    // Compute the array of centroids by dividing the respective sums of observations
-    // by the number of observations in each centroid
-    auto finalize_centroids = q.submit([&](sycl::handler& cgh) {
-        cgh.depends_on(centroids_sum_event);
-        cgh.parallel_for(finalize_range, [=](auto it) {
-            const auto cluster_id = it.get_global_id(0);
-            const auto local_id = it.get_local_id(1);
+    // Adds the partitions in index order; an empty cluster keeps the centroid it had on entry.
+    return q.submit([&](sycl::handler& cgh) {
+        cgh.depends_on(partial_sums_event);
+        cgh.parallel_for(bk::make_range_2d(num_clusters, column_count), [=](sycl::id<2> id) {
+            const auto cluster_id = id[0];
+            const auto col_idx = id[1];
             const auto cent_count = counts_ptr[cluster_id];
             if (cent_count == 0) {
                 return;
             }
-            for (std::int32_t col_idx = local_id; col_idx < column_count; col_idx += local_size) {
-                centroids_ptr[cluster_id * column_count + col_idx] /= cent_count;
+            const auto cluster_ptr = partial_ptr + cluster_id * partition_count * column_count;
+            Float sum = 0;
+            for (std::int64_t part = 0; part < partition_count; ++part) {
+                sum += cluster_ptr[part * column_count + col_idx];
             }
+            centroids_ptr[cluster_id * column_count + col_idx] = sum / cent_count;
         });
     });
-    return finalize_centroids;
 }
 
 } // namespace oneapi::dal::kmeans::backend

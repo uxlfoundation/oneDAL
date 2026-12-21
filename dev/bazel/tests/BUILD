@@ -1,4 +1,5 @@
-load("@onedal//dev/bazel/tests:analysis.bzl",
+load(
+    "@onedal//dev/bazel/tests:analysis.bzl",
     "backend_aarch64_test",
     "backend_explicit_ref_test",
     "backend_probe",
@@ -12,11 +13,14 @@ load("@onedal//dev/bazel/tests:analysis.bzl",
     "dpc_ilp64_test",
     "dpc_lp64_test",
     "folded_parameters_test",
+    "isa_flags_all_test",
+    "isa_flags_avx2_test",
     "release_layout_test",
     "release_parameters_auto_test",
     "release_parameters_no_test",
     "release_parameters_yes_test",
     "soname_test",
+    "windows_implib_test",
     "windows_parameters_rejected_test",
 )
 
@@ -61,11 +65,39 @@ release_parameters_no_test(
     name = "folded_parameters_{}_test".format(name),
     target_under_test = "@onedal//cpp/oneapi/dal:" + name,
     dpc = name.endswith("_dpc"),
-) for name in ["static", "dynamic", "static_dpc", "dynamic_dpc"]]
+) for name in [
+    "static",
+    "dynamic",
+    "static_dpc",
+    "dynamic_dpc",
+]]
 
 windows_parameters_rejected_test(
     name = "windows_parameters_rejected_test",
     target_under_test = "@config//:validate_build_parameters_lib",
+)
+
+# Only DLL links write an import library; executables would share ignored.lib/.exp (LNK1104).
+windows_implib_test(
+    name = "windows_dll_implib_test",
+    target_under_test = "@onedal//cpp/daal:core_dynamic",
+    dll = True,
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+windows_implib_test(
+    name = "windows_exe_implib_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/table:detail_test_metadata_utils_host",
+    dll = False,
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+test_suite(
+    name = "windows_implib_tests",
+    tests = [
+        ":windows_dll_implib_test",
+        ":windows_exe_implib_test",
+    ],
 )
 
 # The release tree holds the versioned libraries and their symlinks, the metadata files and no
@@ -81,12 +113,18 @@ release_layout_test(
     target_under_test = "@onedal//cpp/daal:" + name,
     lib_name = lib_name,
     target_compatible_with = ["@platforms//os:linux"],
-) for name, lib_name in [("core_dynamic", "onedal_core"), ("thread_dynamic", "onedal_thread")]]
+) for name, lib_name in [
+    ("core_dynamic", "onedal_core"),
+    ("thread_dynamic", "onedal_thread"),
+]]
 
 # The math backend follows the target platform unless --backend_config is set.
 platform(
     name = "linux_x86_64",
-    constraint_values = ["@platforms//cpu:x86_64", "@platforms//os:linux"],
+    constraint_values = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
 )
 
 backend_probe(
@@ -97,18 +135,107 @@ backend_probe(
     }),
 )
 
-backend_x86_64_test(name = "backend_x86_64_test", target_under_test = ":backend_probe", expected = "mkl")
+backend_x86_64_test(
+    name = "backend_x86_64_test",
+    target_under_test = ":backend_probe",
+    expected = "mkl",
+)
 
-backend_aarch64_test(name = "backend_aarch64_test", target_under_test = ":backend_probe", expected = "ref")
+backend_aarch64_test(
+    name = "backend_aarch64_test",
+    target_under_test = ":backend_probe",
+    expected = "ref",
+)
 
-backend_riscv64_test(name = "backend_riscv64_test", target_under_test = ":backend_probe", expected = "ref")
+backend_riscv64_test(
+    name = "backend_riscv64_test",
+    target_under_test = ":backend_probe",
+    expected = "ref",
+)
 
-backend_explicit_ref_test(name = "backend_explicit_ref_test", target_under_test = ":backend_probe", expected = "ref")
+backend_explicit_ref_test(
+    name = "backend_explicit_ref_test",
+    target_under_test = ":backend_probe",
+    expected = "ref",
+)
 
 # --config=release-dpc refuses the placeholder date, and the date must exist in the calendar.
-build_date_required_test(name = "build_date_required_test", target_under_test = "@config//:version")
+build_date_required_test(
+    name = "build_date_required_test",
+    target_under_test = "@config//:version",
+)
 
-build_date_invalid_test(name = "build_date_invalid_test", target_under_test = "@config//:version")
+build_date_invalid_test(
+    name = "build_date_invalid_test",
+    target_under_test = "@config//:version",
+)
+
+# Each CPU variant's compile actions carry Make's -march and CPU define, and no other ISA flag.
+# The DAAL kernel and a oneAPI module; the --cpu value sets the variants (sse2 is always built).
+isa_flags_avx2_test(
+    name = "daal_kernel_isa_avx2_test",
+    target_under_test = "@onedal//cpp/daal/src/algorithms/hdbscan:kernel",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+    ],
+    family = "daal",
+)
+
+isa_flags_all_test(
+    name = "daal_kernel_isa_all_test",
+    target_under_test = "@onedal//cpp/daal/src/algorithms/hdbscan:kernel",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+        "avx512",
+    ],
+    family = "daal",
+)
+
+isa_flags_avx2_test(
+    name = "oneapi_table_isa_avx2_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/table:table",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+    ],
+    family = "oneapi",
+)
+
+isa_flags_all_test(
+    name = "oneapi_table_isa_all_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/table:table",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+        "avx512",
+    ],
+    family = "oneapi",
+)
+
+# jaccard has a _cpu.cpp and _skx.cpp pair: avx512 builds _skx.cpp in place of _cpu.cpp.
+# The rule is _expected_variants in analysis.bzl.
+isa_flags_avx2_test(
+    name = "oneapi_jaccard_isa_avx2_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/algo/jaccard:jaccard",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+    ],
+    family = "oneapi",
+)
+
+isa_flags_all_test(
+    name = "oneapi_jaccard_isa_all_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/algo/jaccard:jaccard",
+    expected_cpus = [
+        "sse2",
+        "avx2",
+        "avx512",
+    ],
+    family = "oneapi",
+)
 
 # Coverage needs the icx toolchain, so only the coverage CI step runs these (manual).
 coverage_core_test(

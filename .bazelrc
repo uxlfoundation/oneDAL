@@ -12,6 +12,7 @@ build --flag_alias=device=@config//:device
 build --flag_alias=cpu=@config//:cpu
 build --flag_alias=enable_assert=@config//:enable_assert
 build --flag_alias=stdalloc=@config//:stdalloc
+build --flag_alias=simd_sort=@config//:simd_sort
 build --flag_alias=rng_backend=@config//:rng_backend
 build --flag_alias=build_parameters_lib=@config//:build_parameters_lib
 build --flag_alias=code_coverage=@config//:code_coverage
@@ -20,19 +21,19 @@ build --flag_alias=build_date=@config//:build_date
 
 # The SYCL OpenCL backend reads these to find the available devices.
 test --test_env=OCL_ICD_FILENAMES \
-     --test_env=SYCL_DEVICE_FILTER
+     --test_env=ONEAPI_DEVICE_SELECTOR
 
 test --test_env=FI_PROVIDER_PATH
 
 # Bazel 9 gives tests a strict environment by default.
 test --test_env=LD_LIBRARY_PATH
 
-# MSVC env for the Windows actions. Windows only, as every --action_env value is part of
-# every action key and Linux keys would then depend on the shell's PATH.
+# MSVC env for the Windows actions; every --action_env value is part of every action key, so
+# PATH stays out (the toolchain passes its own dirs) and the shell actions get Bazel's fixed one.
 common --enable_platform_specific_config
 build:windows --action_env=INCLUDE
 build:windows --action_env=LIB
-build:windows --action_env=PATH
+build:windows --incompatible_strict_action_env
 
 # Windows stores the variable as `Path` (cmd) or `PATH` (MSYS bash); forward both.
 test --test_env=PATH
@@ -143,6 +144,10 @@ build:type \
 # --experimental_disk_cache_gc_max_size, as the cache path and size differ per runner.
 common:ci --announce_rc
 common:ci --experimental_disk_cache_gc_idle_delay=0s
+# github.com and anaconda.org return 5xx in waves that outlast the default 5 attempts.
+common:ci --experimental_repository_downloader_retries=10
+# The connector, not the downloader retry above, retries HTTP 5xx responses.
+common:ci --http_connector_attempts=10
 common:ci --test_output=errors
 
 try-import %workspace%/user.bazelrc

@@ -271,23 +271,7 @@ inline services::Status HelperKernelRBF<double, avx512>::postGemmPart(double * c
         mklBuff[i]       = rbf > expExpThreshold ? rbf : expExpThreshold;
     }
 
-    MathInst<double, avx512>::vExp(n, mklBuff, mklBuff);
-    i = 0;
-
-    const size_t align = ((64 - (reinterpret_cast<size_t>(dataRBlock) & 63)) & 63) >> 3;
-    for (; i < align; i++)
-    {
-        dataRBlock[i] = mklBuff[i];
-    }
-    for (; (i + 8) < n; i += 8)
-    {
-        const __m512d mklBuffVec = _mm512_loadu_pd(&mklBuff[i]);
-        _mm512_stream_pd(&dataRBlock[i], mklBuffVec);
-    }
-    for (; i < n; i++)
-    {
-        dataRBlock[i] = mklBuff[i];
-    }
+    MathInst<double, avx512>::vExp(n, mklBuff, dataRBlock);
     return services::Status();
 }
 
@@ -321,23 +305,7 @@ inline services::Status HelperKernelRBF<float, avx512>::postGemmPart(float * con
         mklBuff[i]      = rbf > expExpThreshold ? rbf : expExpThreshold;
     }
 
-    MathInst<float, avx512>::vExp(n, mklBuff, mklBuff);
-    i = 0;
-
-    const size_t align = ((64 - (reinterpret_cast<size_t>(dataRBlock) & 63)) & 63) >> 2;
-    for (; i < align; i++)
-    {
-        dataRBlock[i] = mklBuff[i];
-    }
-    for (; (i + 16) < n; i += 16)
-    {
-        const __m512 mklBuffVec = _mm512_loadu_ps(&mklBuff[i]);
-        _mm512_stream_ps(&dataRBlock[i], mklBuffVec);
-    }
-    for (; i < n; i++)
-    {
-        dataRBlock[i] = mklBuff[i];
-    }
+    MathInst<float, avx512>::vExp(n, mklBuff, dataRBlock);
     return services::Status();
 }
 

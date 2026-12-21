@@ -19,7 +19,7 @@
 1. Download Bazelisk. `.ci/env/bazelisk.sh` does the same with a pinned
    version and a checksum check, and is what CI runs.
    ```sh
-   wget -O bazel https://github.com/bazelbuild/bazelisk/releases/download/v1.30.0/bazelisk-linux-amd64
+   wget -O bazel https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
    ```
    > Note: If you are using proxy don't forget to set
    `http_proxy` and `https_proxy` environment variables
@@ -90,8 +90,9 @@ downloads Bazel once into `~/.cache/bazelisk`.
 ## Install Bazel on Windows
 Windows Bazel support covers the regular C++/CPU build with the MSVC compiler
 and release DPC++/SYCL artifact builds with the Intel(R) oneAPI DPC++ Compiler.
-Running DPC++ examples and tests on Windows still needs separate device/runtime
-validation. Windows ARM64 uses `clang-cl` instead of MSVC and is described in
+The nightly Windows Bazel job runs the DPC++ tests of
+`//cpp/oneapi/dal/algo/pca:tests` on the Intel OpenCL CPU runtime. Other Windows DPC++ examples and tests
+still need device/runtime validation. Windows ARM64 uses `clang-cl` instead of MSVC and is described in
 [Windows ARM64](#windows-arm64).
 
 1. Install Visual Studio 2022 Build Tools with the MSVC x64 C++ toolchain.
@@ -101,7 +102,7 @@ validation. Windows ARM64 uses `clang-cl` instead of MSVC and is described in
    with a pinned version and a checksum check, and is what CI runs; it also picks
    the `arm64` asset on an ARM64 host, which the command below does by hand.
    ```bat
-   set BAZELISK_VERSION=v1.30.0
+   set BAZELISK_VERSION=v1.31.0
    set BAZELISK_ARCH=amd64
    if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" set BAZELISK_ARCH=arm64
    curl.exe -L -o bazelisk.exe https://github.com/bazelbuild/bazelisk/releases/download/%BAZELISK_VERSION%/bazelisk-windows-%BAZELISK_ARCH%.exe
@@ -191,6 +192,7 @@ repositories.
 | `@mpi`            | `MPIROOT`            | yes               |
 | `@ccl`            | `CCL_ROOT`           | yes               |
 | `@dpl`            | `DPL_ROOT`           | yes               |
+| `@simd_sort`      | `SIMD_SORT_ROOT`     | yes               |
 | `@openmp`         | `GOMPROOT`           | yes               |
 | `@openblas`       | `OPENBLASROOT`       | no                |
 | `@openrng`        | `OPENRNGROOT`        | no                |
@@ -397,6 +399,16 @@ The most used Bazel commands are `build`, `test` and `run`.
   bazel build //cpp/daal:core_static --stdalloc=true
   ```
 
+- `--simd_sort` Uses [x86-simd-sort](https://github.com/intel/x86-simd-sort)
+  for DAAL key-value sorts in AVX2 and AVX-512 kernels on x86-64. Enabled by default.
+  Set it to `false` to build without fetching `@simd_sort`, for example
+  offline; sorts then use the scalar implementation.
+
+  Example:
+  ```sh
+  bazel build //cpp/daal:core_static --simd_sort=false
+  ```
+
 ## Build recipes for oneDAL
 ### Build release artifacts
 - To build the Bazel release artifacts, run:
@@ -522,6 +534,67 @@ libraries are declared outputs of the DLL link (`/IMPLIB:`), CRLF staging is an
 script that remains is listed in `dev/bazel/TODO.md` together with what it is
 waiting on.
 
+### Known differences from the Make release
+
+A difference between the Make and Bazel packages is fixed, not kept, unless it
+is listed here with its cause.
+
+- **Windows `onedal_dpc.4.dll`: `.text` is about 280 KB smaller than Make's.**
+  Exports are identical. Two Windows flags that Bazel sets and Make does not
+  account for it, pulling in opposite directions:
+  - `-DNDEBUG` (`cc_toolchain_win.bzl`, release only). Make sets it on no
+    platform. oneDAL's own checks do not depend on it (`DAAL_ASSERT` and
+    `ONEDAL_ASSERT` need `DEBUG_ASSERT` / `ONEDAL_ENABLE_ASSERT`, which only
+    debug builds set), but without it the `assert()` calls in SYCL and oneDPL
+    headers stay in the release DLL: Make's DLL imports `_wassert`, Bazel's
+    does not. Without `-DNDEBUG` the Bazel `.text` grows by 442 KB.
+  - `-Qopenmp-simd` on DPC++ compiles, release CRT only (icx rejects it with
+    the debug CRT, so both builds drop it there). Make's Windows host compiles
+    use it (`icx.mkl.32e.mk`), its DPC++ compiles do not (`dpcpp.mk`). Bazel
+    uses it for both, so `#pragma omp simd` loops are vectorized there too.
+    Without it the Bazel `.text` shrinks by 150 KB.
+
+  `.text` VirtualSize from the EC Windows packages of 925c7a181: Make
+  10,183,343; Bazel 9,901,279; Bazel without `-DNDEBUG` 10,343,199; Bazel
+  without `-Qopenmp-simd` 9,751,263. Both Bazel flags are the usual release
+  choice, so the difference is kept rather than removed from Bazel. Adding them
+  to Make (`-Qopenmp-simd` for release-CRT DPC++ compiles only, and
+  `-DNDEBUG` to Linux, where neither build sets it) changes the release and is
+  left to a separate decision.
+
+- **Linux: the libraries record different `DT_NEEDED` entries.** File lists and
+  undefined symbols are the same, exports too except the three linker symbols
+  below, and sizes differ by
+  2% or less. Two link choices differ:
+  - Bazel links with `--as-needed` (`cc_toolchain_lnx.bzl`), so a library
+    records only what it uses, apart from `libpthread` and `libdl`, which it
+    links with `--no-as-needed` as Make does. Make also records libraries none of its
+    symbols resolve to: `libm` in `libonedal_parameters.so` and
+    `libonedal_thread.so`; `libm`, `libsvml`,
+    `libirng` and `libintlc` in `libonedal_dpc.so`; and, in
+    `libonedal_parameters_dpc.so`, those plus `libimf`, `libgomp` and seven
+    MKL libraries.
+  - Bazel's host libraries (`libonedal_core`, `libonedal`,
+    `libonedal_parameters`, `libonedal_thread`) record `libstdc++.so.6`, which
+    provides the `__cxa_*` symbols they import. Make's record no `libstdc++`
+    (it links them with the C driver `icx`, `icx.mkl.32e.mk`), so the loader
+    finds it only when something else in the process already loaded it.
+
+  Bazel also exports the linker symbols `__bss_start`, `_edata` and `_end`
+  from every library except `libonedal_thread.so` (the only one linked with a
+  version script, `cpp/daal/thread_dynamic.lds`). Make exports them only from
+  `libonedal_thread.so`. They carry no ABI.
+
+  Measured on the EC Linux packages of 98f08ddce (2026-12-09). Bazel's entries are
+  the correct ones, so the difference is kept; fixing Make's is left to a
+  separate decision.
+
+Not a difference: both releases set the same RUNPATH on the two DPC libraries,
+`$ORIGIN/../../..:$ORIGIN/../../../` (`makefile:840, 870`; `dynamic` and
+`dynamic_parameters` in `cpp/oneapi/dal/BUILD` pass it through
+`dpc_linkopts`), and none on the host libraries. Make does not set it on
+Windows, where RUNPATH does not exist.
+
 ### Run oneAPI examples
 - To run all oneAPI C++ example use the following commands:
   ```sh
@@ -534,8 +607,9 @@ waiting on.
   ```
 
 - Running all oneAPI DPC++ examples is not implemented yet. Windows release
-  artifact builds can include DPC++ libraries, but Windows DPC++ example/test
-  execution still needs separate device/runtime validation.
+  artifact builds can include DPC++ libraries. Only the `pca` DPC++ tests run on
+  Windows (nightly, Intel OpenCL CPU runtime); other
+  Windows DPC++ examples and tests still need device/runtime validation.
 
 ### Run oneAPI tests
 - To run all test use the following commands:
@@ -614,6 +688,12 @@ TEST("my test that uses external dataset", "[external-dataset]") {
     // Code that reads some external dataset
 }
 ```
+
+### CPU variant ISA flags
+`isa_flags_*_test` in `dev/bazel/tests/analysis.bzl` check the compile actions of each CPU variant
+(sse2, avx2, avx512) against Make's `-march` and CPU define, with the table's source lines cited.
+Negative switches such as `-mno-avx2` fail too. They run with `bazel test //dev/bazel/tests:all`,
+on the host compiler, which must be gcc or icx (`CC` picks it); other compilers have no table and fail.
 
 ### Nightly tests
 Nightly tests are disabled by default. `--test_tier=nightly` enables tests

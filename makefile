@@ -317,19 +317,29 @@ endif
 
 include dev/make/deps.$(BACKEND_CONFIG).mk
 
-#=============================== VTune SDK folders ======================================
-
-ifeq ($(REQPROFILE), yes)
-    -DPROFILER := -DONEDAL_KERNEL_PROFILER
-    VTUNESDK.include := $(VTUNE_PROFILER_DIR)/sdk/include
-    VTUNESDK.libia := $(if $(OS_is_lnx), $(VTUNE_PROFILER_DIR)/sdk/lib64,)
-    VTUNESDK.LIBS_A := $(if $(OS_is_lnx), $(VTUNESDK.libia)/libittnotify.a,)
-endif
-
 #=============================== oneDPL folders ======================================
 
 ONEDPLDIR := $(subst \,/,$(DPL_ROOT))
 ONEDPL.include := $(ONEDPLDIR)/include
+
+#============================= SIMD sort folders ===================================
+
+# Optional header-only SIMD sort library per architecture. Without it, DAAL
+# sorts fall back to the scalar implementation.
+ifeq ($(IA_is_intel64),yes)
+SIMDSORT.subdir := src
+SIMDSORT.header := x86simdsort-static-incl.h
+endif
+
+ifneq ($(SIMDSORT.header),)
+SIMDSORTDIR := $(if $(SIMD_SORT_ROOT),$(subst \,/,$(SIMD_SORT_ROOT)),$(DIR)/__deps/simd_sort)
+ifneq ($(wildcard $(SIMDSORTDIR)/$(SIMDSORT.subdir)/$(SIMDSORT.header)),)
+SIMDSORT.include := $(SIMDSORTDIR)/$(SIMDSORT.subdir)
+-DSIMDSORT := -DDAAL_USE_SIMD_SORT
+else
+$(warning Can`t find $(SIMDSORT.header) in $(SIMDSORTDIR)/$(SIMDSORT.subdir), building without SIMD sort: run dev/download_simd_sort.sh or set SIMD_SORT_ROOT to enable it)
+endif
+endif
 
 #======================= Option to use stdlib allocators ==============================
 
@@ -394,7 +404,9 @@ daaldep.rt.seq  := $(daaldep.$(PLAT).rt.seq)
 daaldep.rt.dpc  := $(daaldep.$(PLAT).rt.dpc)
 
 # List oneAPI header files to populate release/include.
-release.ONEAPI.HEADERS.exclude := ! -path "*/backend/*" ! -path "*.impl.*" ! -path "*_test.*" ! -path "*/test/*"
+# These headers include oneapi/dal/backend or DAAL src files, which are not shipped.
+release.ONEAPI.HEADERS.exclude := ! -path "*/backend/*" ! -path "*.impl.*" ! -path "*_test.*" ! -path "*/test/*" \
+                                  ! -path "*/parameters/[cg]pu/*" ! -path "*/detail/parameters/common.hpp" ! -path "*/detail/profiler.hpp"
 release.ONEAPI.HEADERS := $(shell find $(CPPDIR) -type f -name "*.hpp" $(release.ONEAPI.HEADERS.exclude))
 release.ONEAPI.HEADERS.OSSPEC := $(foreach fn,$(release.ONEAPI.HEADERS),$(if $(filter %$(_OS),$(basename $(fn))),$(fn)))
 release.ONEAPI.HEADERS.COMMON := $(foreach fn,$(release.ONEAPI.HEADERS),$(if $(filter $(addprefix %,$(OSList)),$(basename $(fn))),,$(fn)))
@@ -479,7 +491,7 @@ CORE.srcdirs  := $(CORE.SERV.srcdir) $(CORE.srcdir)                  \
                  $(CPPDIR.daal)/src/data_management
 
 CORE.incdirs.common := $(RELEASEDIR.include) $(CPPDIR.daal) $(WORKDIR)
-CORE.incdirs.thirdp := $(daaldep.math_backend.incdir) $(VTUNESDK.include) $(ONEDPL.include) $(TBBDIR.include)
+CORE.incdirs.thirdp := $(daaldep.math_backend.incdir) $(ONEDPL.include) $(SIMDSORT.include) $(TBBDIR.include)
 CORE.incdirs := $(CORE.incdirs.common) $(CORE.incdirs.thirdp)
 
 $(info CORE.incdirs: $(CORE.incdirs))
@@ -527,7 +539,7 @@ $(CORE.tmpdir_a)/$(core_a:%.$a=%_link.txt): $(CORE.objs_a.lib) | $(CORE.tmpdir_a
 $(CORE.tmpdir_a)/$(core_a:%.$a=%_link.$a):  LOPT:=
 $(CORE.tmpdir_a)/$(core_a:%.$a=%_link.$a):  $(CORE.tmpdir_a)/$(core_a:%.$a=%_link.txt) | $(CORE.tmpdir_a)/. ; $(LINK.STATIC)
 $(WORKDIR.lib)/$(core_a):                   LOPT:=
-$(WORKDIR.lib)/$(core_a):                   $(daaldep.math_backend.static_link_deps) $(VTUNESDK.LIBS_A) $(CORE.tmpdir_a)/$(core_a:%.$a=%_link.$a) ; $(LINK.STATIC)
+$(WORKDIR.lib)/$(core_a):                   $(daaldep.math_backend.static_link_deps) $(CORE.tmpdir_a)/$(core_a:%.$a=%_link.$a) ; $(LINK.STATIC)
 
 $(WORKDIR.lib)/$(core_y): LOPT += $(-fPIC) $(-lsections)
 $(WORKDIR.lib)/$(core_y): LOPT += $(daaldep.rt.seq)
@@ -537,11 +549,11 @@ ifdef OS_is_win
 $(WORKDIR.lib)/$(core_y:%.$(MAJORBINARY).dll=%_dll.lib): $(WORKDIR.lib)/$(core_y)
 endif
 $(CORE.tmpdir_y)/$(core_y:%.$y=%_link.txt): $(CORE.objs_y) $(if $(OS_is_win),$(CORE.tmpdir_y)/dll.res,) | $(CORE.tmpdir_y)/. ; $(WRITE.PREREQS)
-$(WORKDIR.lib)/$(core_y):                   $(daaldep.math_backend.shared_link_deps) $(VTUNESDK.LIBS_A) \
+$(WORKDIR.lib)/$(core_y):                   $(daaldep.math_backend.shared_link_deps) \
                                             $(CORE.tmpdir_y)/$(core_y:%.$y=%_link.txt) ; $(LINK.DYNAMIC) ; $(LINK.DYNAMIC.POST)
 
 $(CORE.objs_a): $(CORE.tmpdir_a)/inc_a_folders.txt
-$(CORE.objs_a): COPT += $(-fPIC) $(-cxx17) $(-optlevel) $(-sections) $(-Zl) $(-sanitize) $(-DEBC) $(-DMKL_ILP64) $(-DPROFILER) $(-DSTDALLOC) $(-DGCOV_BUILD)
+$(CORE.objs_a): COPT += $(-fPIC) $(-cxx17) $(-optlevel) $(-sections) $(-Zl) $(-sanitize) $(-DEBC) $(-DMKL_ILP64) $(-DSTDALLOC) $(-DSIMDSORT) $(-DGCOV_BUILD)
 $(CORE.objs_a): COPT += -D__TBB_NO_IMPLICIT_LINKAGE -DDAAL_NOTHROW_EXCEPTIONS \
                         -DDAAL_HIDE_DEPRECATED -DTBB_USE_ASSERT=0 -D_ENABLE_ATOMIC_ALIGNMENT_FIX \
                         $(if $(CHECK_DLL_SIG),-DDAAL_CHECK_DLL_SIG)
@@ -550,7 +562,7 @@ $(CORE.objs_a): COPT += @$(CORE.tmpdir_a)/inc_a_folders.txt
 $(eval $(call append_uarch_copt,$(CORE.objs_a)))
 
 $(CORE.objs_y): $(CORE.tmpdir_y)/inc_y_folders.txt
-$(CORE.objs_y): COPT += $(-fPIC) $(-cxx17) $(-optlevel) $(-sections) $(-Zl) $(-visibility) $(-sanitize) $(-DEBC) $(-DMKL_ILP64) $(-DPROFILER) $(-DSTDALLOC) $(-DGCOV_BUILD)
+$(CORE.objs_y): COPT += $(-fPIC) $(-cxx17) $(-optlevel) $(-sections) $(-Zl) $(-visibility) $(-sanitize) $(-DEBC) $(-DMKL_ILP64) $(-DSTDALLOC) $(-DSIMDSORT) $(-DGCOV_BUILD)
 $(CORE.objs_y): COPT += -D__DAAL_IMPLEMENTATION \
                         -D__TBB_NO_IMPLICIT_LINKAGE -DDAAL_NOTHROW_EXCEPTIONS \
                         -DDAAL_HIDE_DEPRECATED -DTBB_USE_ASSERT=0 -D_ENABLE_ATOMIC_ALIGNMENT_FIX \
@@ -599,7 +611,7 @@ ONEAPI.tmpdir_y.dpc := $(WORKDIR)/oneapi_dpc_dynamic
 PARAMETERS.tmpdir_y.dpc := $(WORKDIR)/parameters_dpc_dynamic
 
 ONEAPI.incdirs.common := $(CPPDIR)
-ONEAPI.incdirs.thirdp := $(CORE.incdirs.common) $(daaldep.math_backend_oneapi.incdir) $(VTUNESDK.include) $(ONEDPL.include) $(TBBDIR.include)
+ONEAPI.incdirs.thirdp := $(CORE.incdirs.common) $(daaldep.math_backend_oneapi.incdir) $(ONEDPL.include) $(TBBDIR.include)
 ONEAPI.incdirs := $(ONEAPI.incdirs.common) $(CORE.incdirs.thirdp) $(ONEAPI.incdirs.thirdp)
 
 ONEAPI.dispatcher_cpu = $(WORKDIR)/oneapi/dal/_dal_cpu_dispatcher_gen.hpp
@@ -750,14 +762,19 @@ endif
 
 $(eval $(call update_copt_from_dispatcher_tag,$(ONEAPI.objs_y.dpc),.dpcpp))
 
-# Filtering parameter files
-PARAMETERS.objs_a.filtered := $(filter %parameters.$(o) %parameters_impl.$(o),$(ONEAPI.objs_a))
-ONEAPI.objs_a.filtered := $(filter-out %parameters.$(o) %parameters_impl.$(o),$(ONEAPI.objs_a))
-PARAMETERS.objs_y.filtered := $(filter %parameters.$(o) %parameters_impl.$(o),$(ONEAPI.objs_y))
-ONEAPI.objs_y.filtered := $(filter-out %parameters.$(o) %parameters_impl.$(o),$(ONEAPI.objs_y))
+# Objects from */parameters/* source directories form libonedal_parameters.
+in_parameters_dir = $(foreach v,$1,$(if $(findstring -parameters-,$(notdir $v)),$v))
 
-PARAMETERS.objs_y.dpc.filtered := $(filter %parameters.$(o) %parameters_impl.$(o) %parameters_dpc.$(o),$(ONEAPI.objs_y.dpc))
-ONEAPI.objs_y.dpc.filtered := $(filter-out %parameters.$(o) %parameters_impl.$(o) %parameters_dpc.$(o),$(ONEAPI.objs_y.dpc))
+# Filter out the accidentally included objects from the directories which might contain "-parameters-" in their names.
+not_in_parameters_dir = $(foreach v,$1,$(if $(findstring -parameters-,$(notdir $v)),,$v))
+
+PARAMETERS.objs_a.filtered := $(call in_parameters_dir,$(ONEAPI.objs_a))
+ONEAPI.objs_a.filtered := $(call not_in_parameters_dir,$(ONEAPI.objs_a))
+PARAMETERS.objs_y.filtered := $(call in_parameters_dir,$(ONEAPI.objs_y))
+ONEAPI.objs_y.filtered := $(call not_in_parameters_dir,$(ONEAPI.objs_y))
+
+PARAMETERS.objs_y.dpc.filtered := $(call in_parameters_dir,$(ONEAPI.objs_y.dpc))
+ONEAPI.objs_y.dpc.filtered := $(call not_in_parameters_dir,$(ONEAPI.objs_y.dpc))
 
 # Actual compilation
 $(foreach x,$(ONEAPI.objs_a.filtered),$(eval $(call .ONEAPI.compile,$x,$(ONEAPI.tmpdir_a),C)))
@@ -1173,7 +1190,6 @@ Flags:
       assertions and adds debug symbols. Any value will enable debug mode,
       except value "symbols" which will only add debug symbols.
       special value: symbols
-  REQPROFILE - flag that enables kernel profiling using <ittnotify.h>
   STDALLOC - flag that makes the library use stdlib allocators instead of
              MKL's (default: no)
   REQSAN - flag that integrates a Google sanitizer (e.g. AddressSanitizer).

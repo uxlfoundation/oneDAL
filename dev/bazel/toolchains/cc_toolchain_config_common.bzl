@@ -20,7 +20,8 @@ A feature that needs even one different flag belongs in the platform file.
 """
 
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
-load("@rules_cc//cc:cc_toolchain_config_lib.bzl",
+load(
+    "@rules_cc//cc:cc_toolchain_config_lib.bzl",
     "action_config",
     "feature",
     "flag_group",
@@ -60,6 +61,13 @@ all_link_actions = [
 
 lto_index_actions = [
     ACTION_NAMES.lto_index_for_executable,
+    ACTION_NAMES.lto_index_for_dynamic_library,
+    ACTION_NAMES.lto_index_for_nodeps_dynamic_library,
+]
+
+dynamic_library_link_actions = [
+    ACTION_NAMES.cpp_link_dynamic_library,
+    ACTION_NAMES.cpp_link_nodeps_dynamic_library,
     ACTION_NAMES.lto_index_for_dynamic_library,
     ACTION_NAMES.lto_index_for_nodeps_dynamic_library,
 ]
@@ -286,8 +294,10 @@ def _default_compile_flags_feature(attr):
             _flag_set_if(
                 all_compile_actions,
                 attr.compile_flags_pedantic_cc,
-                with_features = [with_feature_set(features = ["pedantic"],
-                                                  not_features = ["dpc++"])],
+                with_features = [with_feature_set(
+                    features = ["pedantic"],
+                    not_features = ["dpc++"],
+                )],
             ),
             _flag_set_if(
                 all_compile_actions,
