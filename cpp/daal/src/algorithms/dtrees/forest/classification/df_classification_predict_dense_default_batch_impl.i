@@ -816,7 +816,8 @@ template <>
 DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowByAllTrees(const size_t nTreesTotal)
 {
     ReadRows<float, avx512> xBD;
-    if (_cachedModel != _model)
+    const bool firstUse = _cachedModel != _model;
+    if (firstUse)
     {
         _cachedModel = _model;
         _aTree.reset(nTreesTotal);
@@ -838,6 +839,27 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowB
         _cachedNClasses = _nClasses;
     }
 
+    const HomogenNumericTable<float> * hmgData = dynamic_cast<const HomogenNumericTable<float> *>(_data);
+    if (hmgData == nullptr)
+    {
+        xBD.set(const_cast<NumericTable *>(_data), 0, 1);
+        DAAL_CHECK_BLOCK_STATUS(xBD);
+    }
+
+    const float * x_ptr = hmgData != nullptr ? hmgData->getArray() : xBD.get();
+
+    // On first use, avoid converting every node for one path per tree.
+    // Fewer than eight classes use the same sequential vote order in both kernels.
+    if (firstUse && _nClasses < 8)
+    {
+        auto votes = _probas_d.get();
+        DAAL_CHECK_MALLOC(votes);
+        services::internal::service_memset_seq<double, avx512>(votes, 0.0, _nClasses);
+        const Status step = predictByTreesWithoutConversion(0, nTreesTotal, x_ptr, votes);
+        DAAL_CHECK_STATUS_VAR(step);
+        return publishOneRow(votes);
+    }
+
     if (_sumTreeSize == 0)
     {
         _probas.reset(nTreesTotal);
@@ -854,15 +876,6 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowB
         _tLC.reset(_sumTreeSize);
         _tFV.reset(_sumTreeSize);
     }
-
-    const HomogenNumericTable<float> * hmgData = dynamic_cast<const HomogenNumericTable<float> *>(_data);
-    if (hmgData == nullptr)
-    {
-        xBD.set(const_cast<NumericTable *>(_data), 0, 1);
-        DAAL_CHECK_BLOCK_STATUS(xBD);
-    }
-
-    const float * x_ptr = hmgData != nullptr ? hmgData->getArray() : xBD.get();
 
     __m512d prob_pd = _mm512_set1_pd(0);
     __m512d zero_pd = _mm512_set1_pd(0);
