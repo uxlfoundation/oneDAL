@@ -20,6 +20,7 @@
 #include "oneapi/dal/algo/knn/test/fixture.hpp"
 #include "oneapi/dal/algo/knn/backend/model_conversion.hpp"
 #include "oneapi/dal/detail/parameters/system_parameters.hpp"
+#include "oneapi/dal/detail/threading.hpp"
 #include "oneapi/dal/detail/cpu.hpp" // detect_cpu_features
 
 #include "daal/src/services/service_defines.h" // daal_set_float32_matmul_precision
@@ -122,26 +123,32 @@ TEMPLATE_LIST_TEST_M(knn_batch_test,
     const auto small = homogen_table::wrap(y.data(), 512, d);
     this->exact_nearest_indices_check(train, small, this->infer(desc, small, model));
     REQUIRE_FALSE(impl->get_distance_cache());
-    const auto result = this->infer(desc, query, model);
-    this->exact_nearest_indices_check(train, query, result);
-    const auto first = impl->get_distance_cache();
-#if defined(TARGET_X86_64) && !defined(DAAL_REF)
-    // With 64 features the selector uses 64 queries per block on this cache profile.
-    const oneapi::dal::detail::system_parameters sys;
-    if (daal_has_amx_bf16() &&
-        sys.get_top_enabled_cpu_extension() == oneapi::dal::detail::cpu_extension::avx512 &&
-        sys.get_l2_cache_size() >= 2 * 1024 * 1024 &&
-        sys.get_max_number_of_threads() <= (n + 63) / 64) {
-        REQUIRE(first.get() != nullptr);
+    SECTION("nearest indices without requiring cache support") {
+        this->exact_nearest_indices_check(train, query, this->infer(desc, query, model));
+        std::swap_ranges(x.begin(), x.begin() + d, x.end() - d);
+        this->exact_nearest_indices_check(train, query, this->infer(desc, query, model));
     }
-#endif
-    this->exact_nearest_indices_check(train, query, this->infer(desc, query, model));
-    REQUIRE(impl->get_distance_cache() == first);
-    std::swap_ranges(x.begin(), x.begin() + d, x.end() - d);
-    this->exact_nearest_indices_check(train, small, this->infer(desc, small, model));
-    REQUIRE(impl->get_distance_cache() == first);
-    this->exact_nearest_indices_check(train, query, this->infer(desc, query, model));
-    if (first) {
+#if defined(TARGET_X86_64) && !defined(DAAL_REF)
+    SECTION("reuse and invalidate the adaptive distance cache") {
+        const oneapi::dal::detail::system_parameters sys;
+        SKIP_IF(!daal_has_amx_bf16() ||
+                sys.get_top_enabled_cpu_extension() != oneapi::dal::detail::cpu_extension::avx512 ||
+                sys.get_l2_cache_size() < 2 * 1024 * 1024);
+        // With 64 features each worker needs one 64-row query tile.
+        const std::int64_t workers = oneapi::dal::detail::threader_get_max_threads();
+        const auto m = std::max(n, 64 * workers + 1);
+        std::vector<float> rows(m * d, query_value);
+        std::fill_n(rows.end() - d, d, 2.f);
+        const auto batch = homogen_table::wrap(rows.data(), m, d);
+        this->exact_nearest_indices_check(train, batch, this->infer(desc, batch, model));
+        const auto first = impl->get_distance_cache();
+        REQUIRE(first);
+        this->exact_nearest_indices_check(train, batch, this->infer(desc, batch, model));
+        REQUIRE(impl->get_distance_cache() == first);
+        std::swap_ranges(x.begin(), x.begin() + d, x.end() - d);
+        this->exact_nearest_indices_check(train, small, this->infer(desc, small, model));
+        REQUIRE(impl->get_distance_cache() == first);
+        this->exact_nearest_indices_check(train, batch, this->infer(desc, batch, model));
         const auto replacement = impl->get_distance_cache();
         REQUIRE(replacement);
         REQUIRE(replacement != first);
@@ -149,9 +156,10 @@ TEMPLATE_LIST_TEST_M(knn_batch_test,
         REQUIRE(impl->get_distance_cache() == replacement);
         impl->replace_distance_cache(replacement, nullptr);
         REQUIRE_FALSE(impl->get_distance_cache());
-        this->exact_nearest_indices_check(train, query, this->infer(desc, query, model));
+        this->exact_nearest_indices_check(train, batch, this->infer(desc, batch, model));
         REQUIRE(impl->get_distance_cache());
     }
+#endif
 }
 
 TEMPLATE_LIST_TEST_M(knn_batch_test,
