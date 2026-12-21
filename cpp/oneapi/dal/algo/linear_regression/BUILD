@@ -54,6 +54,7 @@ dal_test_suite(
             "test/mpi_*.cpp",
             "test/ccl_*.cpp",
             "test/online_spmd.cpp",
+            "test/perf.cpp",
         ],
     ),
     dal_deps = [
@@ -80,6 +81,30 @@ dal_test_suite(
     ],
     dal_deps = [
         ":linear_regression",
+    ],
+)
+
+# Not part of `tests`; exclusive so that timings are not skewed by concurrent tests.
+dal_test_suite(
+    name = "perf_tests",
+    framework = "catch2",
+    hdrs = glob(
+        [
+            "test/*.hpp",
+        ],
+        exclude = [
+            "test/mpi_*.hpp",
+            "test/ccl_*.hpp",
+        ],
+    ),
+    srcs = [
+        "test/perf.cpp",
+    ],
+    dal_deps = [
+        ":linear_regression",
+    ],
+    tags = [
+        "exclusive",
     ],
 )
 
