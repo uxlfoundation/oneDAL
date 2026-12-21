@@ -58,7 +58,9 @@ public:
         for (std::int64_t i = 0; i < n_; ++i) {
             index_[i] = i;
         }
-        const std::int64_t max_nodes = 2 * (n_ / leaf_size + 1) + 1;
+        // A node with more than `leaf_size` points is split in halves, so each leaf holds at
+        // least `leaf_size / 2` points and a binary tree has fewer than twice as many nodes
+        const std::int64_t max_nodes = 2 * (n_ / (leaf_size / 2) + 1) + 1;
         nodes_.resize(max_nodes);
         lo_.resize(max_nodes * d_);
         hi_.resize(max_nodes * d_);

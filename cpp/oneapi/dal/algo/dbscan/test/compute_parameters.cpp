@@ -101,7 +101,7 @@ TEMPLATE_LIST_TEST_M(dbscan_params_test,
     SKIP_IF(this->get_policy().is_gpu());
     using float_t = std::tuple_element_t<0, TestType>;
 
-    const std::int64_t row_count = GENERATE(1, 7, 500);
+    const std::int64_t row_count = GENERATE(1, 7, 132, 500, 1100);
     const std::int64_t column_count = GENERATE(1, 2, 5);
     const bool weighted = GENERATE(false, true);
     const double epsilon = 1.0;
