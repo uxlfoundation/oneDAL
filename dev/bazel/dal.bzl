@@ -248,6 +248,7 @@ def dal_test(
         args = [],
         use_onedal_release_libs = True,
         target_compatible_with = [],
+        suite_tags = [],
         **kwargs):
     if not framework in ["catch2", "gbench", "none"]:
         fail("Unknown test framework '{}' in test rule '{}'".format(framework, name))
@@ -326,6 +327,7 @@ def dal_test(
     native.test_suite(
         name = name,
         tests = tests_for_test_suite,
+        tags = suite_tags,
     )
 
 def dal_test_suite(
@@ -334,9 +336,12 @@ def dal_test_suite(
         tests = [],
         compile_as = _COMPILE_AS,
         not_on_windows = [],
+        suite_tags = [],
         **kwargs):
     """
     @param not_on_windows  Entries of `srcs` whose tests are skipped on Windows.
+    @param suite_tags      Tags of the generated `test_suite` targets; `manual` keeps
+                           `bazel test //...` from expanding them.
     """
     for test_file in not_on_windows:
         if test_file not in srcs:
@@ -360,12 +365,14 @@ def dal_test_suite(
             compile_as = compile_as,
             target_compatible_with = target_compatible_with +
                                      (_not_on_windows() if test_file in not_on_windows else []),
+            suite_tags = suite_tags,
             **kwargs
         )
         targets.append(":" + target)
     native.test_suite(
         name = name,
         tests = tests + targets,
+        tags = suite_tags,
     )
 
 def dal_benchmark_suite(name, srcs = [], tags = [], **kwargs):
@@ -382,6 +389,9 @@ def dal_benchmark_suite(name, srcs = [], tags = [], **kwargs):
         srcs = srcs,
         framework = "gbench",
         tags = tags + ["bench"],
+        # A test_suite expands to its tests even when they are `manual`, so the suites must
+        # be `manual` too, or `bazel test //...` runs the benchmarks.
+        suite_tags = ["manual", "bench"],
         **kwargs
     )
 
