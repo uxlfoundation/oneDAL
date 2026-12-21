@@ -183,8 +183,9 @@ outside the kernel's contract, and today they do.
 means near 1e8, the squares are near 1e16 and their difference is rounding noise.
 On `1e8 + N(0, 1e-3)` data in double, released daal4py 2025.10.0 streamed in 3 or
 more chunks returns the variance with over 1e5 relative error with multi-row chunks, sometimes
-negative. The harness also streams one row per call to cover DAAL's single-row
-path. The host copy of the GPU arithmetic stays within 3e-6 in the supported configurations.
+negative. When streamed one row per call, the released package returned `NaN`
+for every dataset with two or more rows in this run, including `[1, 2]` with
+an exact sample variance of `0.5`. The host copy of the GPU arithmetic stays within 3e-6 in the supported configurations.
 In float the question is ill-posed (the ulp at 1e8 is 8, larger than the spread),
 and both implementations return noise. These measurements use the released
 package. [#4014](https://github.com/uxlfoundation/oneDAL/pull/4014) replaced the
