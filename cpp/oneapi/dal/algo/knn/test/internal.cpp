@@ -14,6 +14,7 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <vector>
 #include "oneapi/dal/algo/knn/test/fixture.hpp"
 #include "oneapi/dal/detail/cpu.hpp" // detect_cpu_features
 
@@ -58,6 +59,31 @@ TEMPLATE_LIST_TEST_M(knn_batch_test,
     this->exact_nearest_indices_check(x_train_table, x_infer_table, infer_result);
 
     daal_set_float32_matmul_precision(daal::internal::Float32MatmulPrecision::strict);
+}
+
+TEMPLATE_LIST_TEST_M(knn_batch_test,
+                     "strict Euclidean kNN preserves a match after a common translation",
+                     "[knn][integration][batch]",
+                     knn_bf_cls_float_only) {
+    SKIP_IF(this->get_policy().is_gpu());
+    struct restore_precision {
+        daal::internal::Float32MatmulPrecision old = daal_get_float32_matmul_precision();
+        ~restore_precision() {
+            daal_set_float32_matmul_precision(old);
+        }
+    } restore;
+    daal_set_float32_matmul_precision(daal::internal::Float32MatmulPrecision::strict);
+    constexpr std::int64_t n = 129, d = 64;
+    const float shift = GENERATE(0.f, 65536.f);
+    std::vector<float> x(n * d, shift), y(d, shift);
+    x[(n - 1) * d] += 8.f;
+    y[0] += 8.f;
+    const auto desc = this->get_descriptor(n, 1);
+    const auto train = homogen_table::wrap(x.data(), n, d);
+    const auto model = this->train(desc, train, this->arange(n)).get_model();
+    const auto result = this->infer(desc, homogen_table::wrap(y.data(), 1, d), model);
+    const auto indices = row_accessor<const std::int32_t>(result.get_indices()).pull();
+    REQUIRE(indices[0] == n - 1);
 }
 
 } // namespace oneapi::dal::knn::test

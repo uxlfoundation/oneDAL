@@ -82,11 +82,7 @@ public:
 
         services::SharedPtr<PairwiseDistances<FPType, cpu> > dist;
 
-        if (pairwiseDistance == PairwiseDistanceType::minkowski && minkowskiDegree == 2.0)
-        {
-            dist.reset(new EuclideanDistances<FPType, cpu>(*testTable, *trainTable, true));
-        }
-        else if (pairwiseDistance == PairwiseDistanceType::minkowski)
+        if (pairwiseDistance == PairwiseDistanceType::minkowski && minkowskiDegree != 2.0)
         {
             dist.reset(new MinkowskiDistances<FPType, cpu>(*testTable, *trainTable, true, minkowskiDegree));
         }
@@ -100,7 +96,15 @@ public:
         }
         else
         {
-            dist.reset(new EuclideanDistances<FPType, cpu>(*testTable, *trainTable, true));
+            FPType tolerance = 0;
+            if constexpr (std::is_same_v<FPType, float>)
+            {
+                if (daal_get_float32_matmul_precision() == daal::internal::Float32MatmulPrecision::strict)
+                {
+                    tolerance = 4 * std::numeric_limits<float>::epsilon() * (nDims + 8);
+                }
+            }
+            dist.reset(new EuclideanDistances<FPType, cpu>(*testTable, *trainTable, true, false, tolerance));
         }
 
         dist->init();
