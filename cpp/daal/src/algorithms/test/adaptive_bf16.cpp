@@ -22,6 +22,18 @@
 #if !defined(DAAL_REF) && defined(TARGET_X86_64)
 namespace daal::internal
 {
+TEST("Euclidean FP32 kNN skips nested training for full query waves", "[unit]")
+{
+    REQUIRE(splitKnnTraining(8, 56, true));
+    REQUIRE_FALSE(splitKnnTraining(64, 64, true));
+    REQUIRE(splitKnnTraining(9, 8, true));
+    REQUIRE(splitKnnTraining(49, 33, true));
+    REQUIRE_FALSE(splitKnnTraining(50, 33, true));
+    REQUIRE_FALSE(splitKnnTraining(64, 33, true));
+    REQUIRE(splitKnnTraining(64, 33, false));
+    REQUIRE_FALSE(splitKnnTraining(64, 32, false));
+}
+
 TEST("CPU GEMM parameters respect workload, cache and worker count", "[unit]")
 {
     constexpr size_t l2 = 2 * 1024 * 1024;
@@ -43,12 +55,24 @@ TEST("CPU GEMM parameters respect workload, cache and worker count", "[unit]")
     REQUIRE(useAdaptiveKnn(2048, 512, 16384, 1, 8, false, false, streaming));
     const auto busy = Params::select(AdaptiveWorkload::knn, 1024, 784, 16, l2);
     REQUIRE(useAdaptiveKnn(1024, 4096, 784, 10, 16, false, false, busy));
-    REQUIRE_FALSE(useAdaptiveKnn(1024, 4096, 784, 10, 17, false, false, busy));
+    REQUIRE(useAdaptiveKnn(1024, 4096, 784, 10, 17, false, false, busy));
+    const auto socket = Params::select(AdaptiveWorkload::knn, 1024, 784, 56, l2);
+    REQUIRE(socket.queryBlock == 32);
+    REQUIRE(useAdaptiveKnn(1024, 4096, 784, 10, 56, false, false, socket));
+    REQUIRE(useAdaptiveKnn(1024, 4096, 784, 10, 64, false, false, socket));
+    REQUIRE_FALSE(useAdaptiveKnn(1024, 4096, 784, 10, 65, false, false, socket));
+    REQUIRE_FALSE(useAdaptiveKnn(1023, 4096, 784, 10, 56, false, false, socket));
+    REQUIRE_FALSE(useAdaptiveKnn(1024, 4096, 784, 10, 56, true, true, socket));
+    REQUIRE(Params::select(AdaptiveWorkload::knn, 1024, 784, 28, l2).queryBlock == 64);
+    REQUIRE(Params::select(AdaptiveWorkload::knn, 1024, 784, 56, l2 / 2).queryBlock == 64);
     REQUIRE(Params::select(AdaptiveWorkload::linear, 2048, 784, 8, l2, 1024).maxProducts == 3);
     REQUIRE(Params::select(AdaptiveWorkload::linear, 2048, 784, 8, l2, 1023).maxProducts == 2);
     REQUIRE(Params::select(AdaptiveWorkload::linear, 2048, 784, 8, 0, 1024).maxProducts == 2);
     REQUIRE(Params::select(AdaptiveWorkload::radial, 2048, 784, 8, l2).maxProducts == 1);
     GemmHyperparameter hp;
+    REQUIRE(hp.setValue(GemmHyperparameter::queryBlock, 32).ok());
+    REQUIRE_FALSE(hp.setValue(GemmHyperparameter::trainBlock, 32).ok());
+    REQUIRE_FALSE(hp.setValue(GemmHyperparameter::queryBlock, 16).ok());
     REQUIRE_FALSE(hp.setValue(GemmHyperparameter::queryBlock, 0).ok());
     REQUIRE_FALSE(hp.setValue(GemmHyperparameter::trainBlock, 512).ok());
     REQUIRE_FALSE(hp.setValue(GemmHyperparameter::maxProducts, 4).ok());

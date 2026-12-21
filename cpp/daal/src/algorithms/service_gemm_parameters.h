@@ -30,6 +30,15 @@ enum class AdaptiveWorkload
     knn
 };
 
+// Split training only when parallel query blocks leave too many workers idle.
+inline bool splitKnnTraining(size_t blocks, size_t workers, bool euclideanFloat)
+{
+    if (blocks < workers) return true;
+    const size_t tail = blocks - workers;
+    if (!euclideanFloat) return tail < workers;
+    return tail > 0 && tail < workers - workers / 2;
+}
+
 struct AdaptiveGemmParameters
 {
     size_t queryBlock  = 128;
@@ -39,6 +48,9 @@ struct AdaptiveGemmParameters
     size_t minRows     = 128;
     size_t minColumns  = 128;
     size_t maxProducts = 2;
+
+    // A single product with a wide training panel amortizes smaller query tiles.
+    bool compactKnnTiles() const { return trainBlock == 256 && maxProducts == 1; }
 
     static AdaptiveGemmParameters select(AdaptiveWorkload op, size_t rows = 0, size_t features = 0, size_t threads = 0, size_t l2 = 0,
                                          size_t columns = 0)
@@ -70,6 +82,8 @@ struct AdaptiveGemmParameters
             if (features <= 128 || rows / threads < 128) p.queryBlock = 64;
             // A wide training panel can evict the query panel before it is reused.
             if (features >= 512 && l2 >= 2 * 1024 * 1024 && features <= l2 / 256 / sizeof(uint16_t)) p.trainBlock = 256;
+            constexpr size_t compactRows = 32;
+            if (p.compactKnnTiles() && rows / threads <= compactRows) p.queryBlock = compactRows;
             if (features > l2 / 128 / sizeof(uint16_t)) p.minColumns = 512;
         }
         if (op == AdaptiveWorkload::linear || op == AdaptiveWorkload::radial || op == AdaptiveWorkload::distance || op == AdaptiveWorkload::lloyd)
@@ -101,7 +115,7 @@ public:
     {
         const bool block = id == queryBlock || id == trainBlock;
         DAAL_CHECK(id < count && value > 0 && value <= INT32_MAX, services::ErrorIncorrectParameter);
-        DAAL_CHECK(!block || value == 64 || value == 128 || value == 256, services::ErrorIncorrectParameter);
+        DAAL_CHECK(!block || (id == queryBlock && value == 32) || value == 64 || value == 128 || value == 256, services::ErrorIncorrectParameter);
         DAAL_CHECK(id != maxProducts || value <= 3, services::ErrorIncorrectParameter);
         return algorithms::Hyperparameter::set(id, value);
     }

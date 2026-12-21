@@ -45,10 +45,14 @@ These thresholds are implementation details and may change.
 * Brute-force Euclidean kNN requires at least 128 training rows and at most
   one neighbor per 32 training rows. Start with at least 1024 queries for
   a new training operand or 256 for a reusable snapshot. Double these
-  minima for a residual product. The number of query blocks must cover the worker
-  threads. Blocks contain 64 or 128 queries and 128 or 256 training rows.
+  minima for a residual product. Normally each worker needs a query
+  block. With a one-product limit and 256 training rows per block,
+  covering at least half the workers suffices.
 * Dense Lloyd training starts at 128 rows and 128 centers. Centers are
   prepared again each iteration. A later iteration may switch to FP32.
+  Parallel center reduction uses an extra double per feature per active
+  partition (up to the smaller of the worker and center counts). If this
+  workspace is unavailable, the reduction runs serially.
 * Full Euclidean DBSCAN and brute-force Euclidean HDBSCAN require at
   least 256 rows. Requesting the HDBSCAN single-linkage tree disables
   this optimization.
@@ -57,10 +61,12 @@ These thresholds are implementation details and may change.
 
 The dense CPU backends select internal hyperparameters once per call.
 They use the operation, dimensions, L2 cache size and maximum worker count.
-For example, kNN uses 64 queries per block for up to 128 features or
+By default kNN uses 128 queries per block. It uses 64 queries per block for up to 128 features or
 fewer than 128 queries per worker. With at least 512 features and 2 MiB
 of L2 it can use 256 training rows per block if their BF16 panel fits
-in L2. If even 128 BF16 rows exceed L2, kNN requires at least 512
+in L2. With a one-product limit and 256 training rows per block,
+it uses 32 queries per block when there are fewer than 33 queries per
+worker on average. If even 128 BF16 rows exceed L2, kNN requires at least 512
 training rows to try adaptive preparation. These are heuristics.
 The selector does not time the workload or change the precision setting.
 

@@ -75,7 +75,9 @@ inline bool useAdaptiveKnn(size_t queries, size_t rows, size_t features, size_t 
     if (queries < (cached ? params.warmQueries : params.coldQueries) * (split ? 2u : 1u)) return false;
     // Nested train-block parallelism replicates the exact heaps and their initial refinements.
     const size_t outer = 1 + (queries - 1) / tile;
-    return outer >= threads;
+    // Keep the prepared path when a partial wave still covers at least half the workers.
+    const size_t required = params.compactKnnTiles() && !split ? threads - threads / 2 : threads;
+    return outer >= required;
 }
 
 template <CpuType cpu>

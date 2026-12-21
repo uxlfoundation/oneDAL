@@ -137,7 +137,9 @@ public:
         bool refine = false;
         services::SharedPtr<PairwiseDistances<FPType, cpu> > dist;
 
-        if (pairwiseDistance == PairwiseDistanceType::euclidean || (pairwiseDistance == PairwiseDistanceType::minkowski && minkowskiDegree == 2.0))
+        const bool isEuclidean =
+            pairwiseDistance == PairwiseDistanceType::euclidean || (pairwiseDistance == PairwiseDistanceType::minkowski && minkowskiDegree == 2.0);
+        if (isEuclidean)
         {
             size_t reserved  = 0;
             FPType tolerance = 0;
@@ -211,6 +213,8 @@ public:
 
         SafeStatus safeStat;
 
+        const bool splitTraining =
+            !refine && daal::internal::splitKnnTraining(nOuterBlocks, _daal_threader_get_max_threads(), isEuclidean && std::is_same_v<FPType, float>);
         daal::threader_for(nOuterBlocks, 1, [&](size_t outerBlock) {
             const size_t outerStart = outerBlock * outBlockSize;
             const size_t outerEnd   = outerBlock + 1 == nOuterBlocks ? nTest : outerStart + outBlockSize;
@@ -219,7 +223,7 @@ public:
             const auto blockStatus =
                 computeKNearestBlock(dist.get(), outerSize, inBlockSize, outerStart, nTrain, resultsToEvaluate, resultsToCompute, nClasses, k,
                                      voteWeights, trainLabel, trainTable, testTable, testLabelTable, indicesTable, distancesTable, tlsDistances,
-                                     tlsIdx, tlsKDistances, tlsKIndexes, tlsVoting, nOuterBlocks, refine);
+                                     tlsIdx, tlsKDistances, tlsKIndexes, tlsVoting, splitTraining, refine);
             DAAL_CHECK_STATUS_THR(blockStatus);
         });
 
@@ -275,7 +279,7 @@ protected:
                                           const NumericTable * trainTable, const NumericTable * testTable, NumericTable * testLabelTable,
                                           NumericTable * indicesTable, NumericTable * distancesTable, TlsMem<FPType, cpu> & tlsDistances,
                                           TlsMem<int, cpu> & tlsIdx, TlsMem<FPType, cpu> & tlsKDistances, TlsMem<int, cpu> & tlsKIndexes,
-                                          TlsMem<FPType, cpu> & tlsVoting, size_t nOuterBlocks, bool refine)
+                                          TlsMem<FPType, cpu> & tlsVoting, bool splitTraining, bool refine)
     {
         const size_t inBlockSize = trainBlockSize;
         const size_t inRows      = nTrain;
@@ -305,9 +309,7 @@ protected:
             return tlsData;
         });
 
-        const size_t nThreads = _daal_threader_get_max_threads();
-        // Guarded kNN already has one query tile per worker. Splitting train tiles would restart exact heaps.
-        daal::conditional_static_threader_for(!refine && nOuterBlocks < 2 * nThreads, nInBlocks, [&](size_t inBlock, size_t tid) {
+        daal::conditional_static_threader_for(splitTraining, nInBlocks, [&](size_t inBlock, size_t tid) {
             const size_t j1    = inBlock * inBlockSize;
             const size_t j2    = (inBlock + 1 == nInBlocks ? inRows : j1 + inBlockSize);
             const size_t jSize = j2 - j1;
