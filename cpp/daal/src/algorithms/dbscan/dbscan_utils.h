@@ -229,13 +229,31 @@ public:
 
     void clear()
     {
-        if (_values)
+        if (_values && !_borrowed)
         {
             daal::services::internal::service_scalable_free<size_t, cpu>(_values);
-            _values = nullptr;
         }
+        _values   = nullptr;
+        _borrowed = false;
         _capacity = _size = 0;
         _weight           = 0;
+    }
+
+    /// Only count the entries and their weight from now on, without storing them.
+    void countOnly()
+    {
+        clear();
+        _countOnly = true;
+    }
+
+    /// Store the entries in `storage` of `capacity` entries, which the caller owns.
+    void attach(size_t * storage, size_t capacity)
+    {
+        clear();
+        _countOnly = false;
+        _values    = storage;
+        _capacity  = capacity;
+        _borrowed  = true;
     }
 
     void reset()
@@ -246,6 +264,12 @@ public:
 
     inline int add(const size_t & value, FPType w)
     {
+        if (_countOnly)
+        {
+            _size++;
+            _weight += w;
+            return 0;
+        }
         if (_size >= _capacity)
         {
             auto res = grow(_size + 1);
@@ -264,6 +288,7 @@ public:
 
     int allocateNewEntries(size_t size)
     {
+        if (_countOnly) return 0;
         const size_t requiredSize = _size + size;
         return (_capacity < requiredSize) ? grow(requiredSize) : 0;
     }
@@ -271,7 +296,7 @@ public:
     // allocateNewEntries() should be called
     void fastAdd(const size_t & value, FPType w)
     {
-        _values[_size] = value;
+        if (!_countOnly) _values[_size] = value;
         _size++;
         _weight += w;
     }
@@ -305,10 +330,11 @@ private:
         if (_values != nullptr)
         {
             result = services::internal::daal_memcpy_s(newValues, _size * sizeof(size_t), _values, _size * sizeof(size_t));
-            daal::services::internal::service_scalable_free<size_t, cpu>(_values);
+            if (!_borrowed) daal::services::internal::service_scalable_free<size_t, cpu>(_values);
             _values = nullptr;
         }
-        _values = newValues;
+        _values   = newValues;
+        _borrowed = false;
 
         return !!result;
     }
@@ -319,6 +345,8 @@ private:
     size_t _size;
 
     FPType _weight;
+    bool _countOnly = false;
+    bool _borrowed  = false;
 };
 
 template <typename FPType, CpuType cpu>

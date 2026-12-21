@@ -71,4 +71,37 @@ TEST("DBSCAN neighborhood reserves a batch of entries in one step", "[unit]")
     REQUIRE(neighborhood.capacity() == 2000);
     REQUIRE(neighborhood.get(999) == 999);
 }
+
+TEST("DBSCAN neighborhood counts without storing, then fills borrowed storage", "[unit]")
+{
+    Neighborhood<double, DAAL_BASE_CPU> neighborhood;
+    neighborhood.countOnly();
+    REQUIRE(neighborhood.allocateNewEntries(size_t(1) << 58) == 0);
+    for (size_t i = 0; i < 100; ++i)
+    {
+        REQUIRE(neighborhood.add(i, 2.0) == 0);
+    }
+    REQUIRE(neighborhood.size() == 100);
+    REQUIRE(neighborhood.weight() == 200.0);
+    REQUIRE(neighborhood.capacity() == 0);
+
+    size_t storage[100] = {};
+    neighborhood.attach(storage, 100);
+    REQUIRE(neighborhood.size() == 0);
+    REQUIRE(neighborhood.allocateNewEntries(100) == 0);
+    for (size_t i = 0; i < 100; ++i)
+    {
+        neighborhood.fastAdd(99 - i, 2.0);
+    }
+    REQUIRE(neighborhood.capacity() == 100);
+    REQUIRE(storage[0] == 99);
+    REQUIRE(neighborhood.get(99) == 0);
+    REQUIRE(neighborhood.weight() == 200.0);
+
+    // The neighborhood does not free borrowed storage; growing past it copies to its own.
+    REQUIRE(neighborhood.add(500, 1.0) == 0);
+    REQUIRE(neighborhood.get(100) == 500);
+    REQUIRE(neighborhood.get(0) == 99);
+    REQUIRE(storage[0] == 99);
+}
 } // namespace daal::algorithms::dbscan::internal

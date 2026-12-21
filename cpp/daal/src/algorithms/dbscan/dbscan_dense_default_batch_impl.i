@@ -220,6 +220,29 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeNoMemSave(const N
     DAAL_CHECK_MALLOC(neighs.get());
 
     NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric, search, leafSize);
+
+    // Count the neighborhoods, then store them in one allocation of their exact size: a fit too
+    // large for the memory fails here with an error instead of growing until the process is killed.
+    for (size_t i = 0; i < nRows; i++) neighs[i].countOnly();
+    DAAL_CHECK_STATUS_VAR(nEngine.queryFull(neighs.get()));
+
+    size_t totalEntries = 0;
+    for (size_t i = 0; i < nRows; i++)
+    {
+        DAAL_OVERFLOW_CHECK_BY_ADDING(size_t, totalEntries, neighs[i].size());
+        totalEntries += neighs[i].size();
+    }
+    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, totalEntries, sizeof(size_t));
+    TArrayScalable<size_t, cpu> neighStorage(totalEntries);
+    DAAL_CHECK_MALLOC(totalEntries == 0 || neighStorage.get());
+
+    size_t offset = 0;
+    for (size_t i = 0; i < nRows; i++)
+    {
+        const size_t count = neighs[i].size();
+        neighs[i].attach(neighStorage.get() + offset, count);
+        offset += count;
+    }
     DAAL_CHECK_STATUS_VAR(nEngine.queryFull(neighs.get()));
 
     WriteRows<int, cpu> assignRows(ntAssignments, 0, nRows);
