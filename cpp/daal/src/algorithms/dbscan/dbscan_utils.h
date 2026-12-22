@@ -415,7 +415,7 @@ public:
     NeighborhoodEngine(const NumericTable * inTable, const NumericTable * outTable, const NumericTable * weights, FPType eps, FPType p,
                        PairwiseDistanceType metric = PairwiseDistanceType::euclidean);
 
-    services::Status queryFull(Neighborhood<FPType, cpu> * neighs, bool doReset = false);
+    services::Status queryFull(Neighborhood<FPType, cpu> * neighs, bool doReset = false, const daal::internal::GemmHyperparameter * gemm = nullptr);
 
     services::Status query(size_t * indices, size_t n, Neighborhood<FPType, cpu> * neighs, bool doReset = false);
 };
@@ -450,8 +450,20 @@ public:
         return count;
     }
 
-    services::Status queryFull(Neighborhood<FPType, cpu> * neighs, bool doReset = false)
+    services::Status queryFull(Neighborhood<FPType, cpu> * neighs, bool doReset = false, const daal::internal::GemmHyperparameter * gemm = nullptr)
     {
+        if (_metric == PairwiseDistanceType::euclidean && _inTable == _outTable)
+        {
+            EuclideanDistances<FPType, cpu> distance(*_inTable, *_outTable, true);
+            auto params = daal::internal::AdaptiveGemmParameters::select(daal::internal::AdaptiveWorkload::distance);
+            if (gemm)
+            {
+                const auto status = gemm->read(params);
+                DAAL_CHECK_STATUS_VAR(status);
+            }
+            const bool adaptive = distance.prepareSelfDistances(poweredEpsilon<FPType, cpu>(_metric, _eps, _p), params);
+            return queryFullImpl(distance, neighs, doReset, adaptive ? params.queryBlock : 128);
+        }
         services::SharedPtr<PairwiseDistances<FPType, cpu> > metric(createPairwiseDistances<FPType, cpu>(*_inTable, *_outTable, _metric, (double)_p));
         DAAL_CHECK_MALLOC(metric.get());
         return queryFullImpl(*metric, neighs, doReset);
@@ -467,7 +479,7 @@ public:
     }
 
 private:
-    services::Status queryFullImpl(PairwiseDistances<FPType, cpu> & metric, Neighborhood<FPType, cpu> * neighs, bool doReset)
+    services::Status queryFullImpl(PairwiseDistances<FPType, cpu> & metric, Neighborhood<FPType, cpu> * neighs, bool doReset, size_t tile = 128)
     {
         SafeStatus safeStat;
 
@@ -488,10 +500,10 @@ private:
         const FPType epsP    = poweredEpsilon<FPType, cpu>(_metric, _eps, _p);
         const bool sameTable = (_inTable == _outTable);
 
-        const size_t inBlockSize = 128;
+        const size_t inBlockSize = tile;
         const size_t nInBlocks   = inRows / inBlockSize + (inRows % inBlockSize > 0);
 
-        const size_t outBlockSize = 128;
+        const size_t outBlockSize = tile;
         const size_t nOutBlocks   = outRows / outBlockSize + (outRows % outBlockSize > 0);
 
         TlsMem<FPType, cpu> tls(inBlockSize * outBlockSize);

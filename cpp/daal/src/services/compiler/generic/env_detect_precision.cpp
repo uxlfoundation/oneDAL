@@ -49,8 +49,9 @@
 namespace
 {
 
+/// Adaptive BF16 enables eligible dense CPU kernels.
 /// Parse ONEDAL_FLOAT32_MATMUL_PRECISION env var.
-/// Recognised values: "ALLOW_BF16" / "allow_bf16" and "REQUIRE_BF16" / "require_bf16".
+/// Accept either all-uppercase or all-lowercase precision names.
 /// Everything else -> strict.
 static daal::internal::Float32MatmulPrecision parse_env_precision()
 {
@@ -62,6 +63,10 @@ static daal::internal::Float32MatmulPrecision parse_env_precision()
     if (val && (std::strcmp(val, "REQUIRE_BF16") == 0 || std::strcmp(val, "require_bf16") == 0))
     {
         return daal::internal::Float32MatmulPrecision::require_bf16;
+    }
+    if (val && (std::strcmp(val, "ADAPTIVE_BF16") == 0 || std::strcmp(val, "adaptive_bf16") == 0))
+    {
+        return daal::internal::Float32MatmulPrecision::adaptive_bf16;
     }
     return daal::internal::Float32MatmulPrecision::strict;
 }
