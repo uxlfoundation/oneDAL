@@ -738,12 +738,19 @@ TEMPLATE_LIST_TEST_M(hdbscan_batch_test,
     SKIP_IF(this->not_float64_friendly());
     using Float = std::tuple_element_t<0, TestType>;
 
-    // Two direction clusters plus two all-zero rows, which scikit-learn puts at cosine distance 1
+    // Two direction clusters plus two zero-norm rows, which scikit-learn puts at cosine distance 1
     // from everything. Reference: sklearn.cluster.HDBSCAN(3, 3, metric="cosine").
     constexpr std::int64_t row_count = 14;
-    constexpr double data[] = { 1.0,  0.05, 1.0,  0.1, 1.0, 0.0, 1.0, 0.08, 1.0,  0.03,
-                                1.0,  0.12, 0.05, 1.0, 0.1, 1.0, 0.0, 1.0,  0.08, 1.0,
-                                0.03, 1.0,  0.12, 1.0, 0.0, 0.0, 0.0, 0.0 };
+    double data[] = {
+        1.0, 0.05, 1.0, 0.1, 1.0,  0.0, 1.0,  0.08, 1.0,  0.03, 1.0, 0.12, 0.05, 1.0,
+        0.1, 1.0,  0.0, 1.0, 0.08, 1.0, 0.03, 1.0,  0.12, 1.0,  0.0, 0.0,  0.0,  0.0
+    };
+    // A row whose squared norm underflows to 0 is a zero row too, as in scikit-learn's normalize.
+    const bool underflow = GENERATE(false, true);
+    CAPTURE(underflow);
+    const double tiny = underflow ? (std::is_same_v<Float, float> ? 1e-25 : 1e-170) : 0.0;
+    data[24] = tiny;
+    data[27] = tiny;
     constexpr Float expected[] = { 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, -1, -1 };
     const auto x = make_table<Float>(data, row_count, 2);
 
@@ -753,6 +760,44 @@ TEMPLATE_LIST_TEST_M(hdbscan_batch_test,
     check_same_partition(this->get_labels(result),
                          dal::array<Float>::wrap(expected, row_count),
                          row_count);
+}
+
+TEMPLATE_LIST_TEST_M(hdbscan_batch_test,
+                     "hdbscan brute_force: cosine distances of nearly parallel rows are not negative",
+                     "[hdbscan][batch][single_linkage_tree]",
+                     hdbscan_bf_types) {
+    SKIP_IF(this->not_float64_friendly());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    // Rows far from the origin and almost parallel: 1 - dot / (|x||y|) rounds to a small negative
+    // number in float for some pairs, while scikit-learn's cosine_distances clips to [0, 2].
+    constexpr std::int64_t row_count = 200;
+    std::vector<Float> data(row_count * 3);
+    for (std::int64_t i = 0; i < row_count; ++i) {
+        data[3 * i] = Float(1000) + Float(0.001) * Float((i * 7) % 13);
+        data[3 * i + 1] = Float(1000) + Float(0.001) * Float((i * 5) % 11);
+        data[3 * i + 2] = Float(1000) + Float(0.001) * Float((i * 3) % 17);
+    }
+    const auto x = homogen_table::wrap(data.data(), row_count, 3);
+
+    const auto options = result_options::responses | result_options::probabilities |
+                         result_options::single_linkage_tree;
+    const auto desc = this->get_descriptor(5, 5, distance_metric::cosine).set_result_options(options);
+    const auto result = this->compute(desc, x);
+
+    const auto tree = this->get_single_linkage_tree(result);
+    REQUIRE(tree.get_count() == (row_count - 1) * 4);
+    for (std::int64_t i = 0; i < row_count - 1; ++i) {
+        CAPTURE(i, tree[4 * i + 2]);
+        REQUIRE(tree[4 * i + 2] >= Float(0));
+        REQUIRE(tree[4 * i + 2] <= Float(2));
+    }
+    const auto probabilities = row_accessor<const Float>(result.get_probabilities()).pull();
+    for (std::int64_t i = 0; i < row_count; ++i) {
+        CAPTURE(i, probabilities[i]);
+        REQUIRE(probabilities[i] >= Float(0));
+        REQUIRE(probabilities[i] <= Float(1));
+    }
 }
 
 // =========================================================================

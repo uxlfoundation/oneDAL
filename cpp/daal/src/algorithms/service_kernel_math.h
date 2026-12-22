@@ -542,8 +542,8 @@ public:
                                   FPType * const res) override
     {
         services::Status s = super::computeBatch(a, b, aOffset, aSize, bOffset, bSize, res);
-        // `init` stores the row norms. A norm is exactly zero only for a row without a direction,
-        // and any other row has a well-defined cosine, so there is no tolerance.
+        // `init` stores the row norms. A norm is zero for an all-zero row and for a row whose squared
+        // norm underflows; scikit-learn's normalize leaves both unscaled, so both are at distance 1.
         const FPType * const aNorms = this->normBufferA.get() + aOffset;
         const FPType * const bNorms = (&this->_a == &this->_b) ? this->normBufferA.get() + bOffset : this->normBufferB.get() + bOffset;
         for (size_t i = 0; i < aSize; i++)
@@ -554,6 +554,12 @@ public:
         {
             if (bNorms[j] != FPType(0)) continue;
             for (size_t i = 0; i < aSize; i++) res[i * bSize + j] = FPType(1);
+        }
+        // Round-off puts the distance of nearly parallel rows slightly below 0, and of nearly
+        // antiparallel rows above 2; scikit-learn's cosine_distances clips to [0, 2].
+        for (size_t i = 0; i < aSize * bSize; i++)
+        {
+            res[i] = res[i] < FPType(0) ? FPType(0) : (res[i] > FPType(2) ? FPType(2) : res[i]);
         }
         return s;
     }
