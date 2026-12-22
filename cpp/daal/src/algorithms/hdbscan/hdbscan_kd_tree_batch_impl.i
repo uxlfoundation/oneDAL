@@ -520,7 +520,8 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     const size_t nRows = ntData->getNumberOfRows();
     const size_t nCols = ntData->getNumberOfColumns();
 
-    // Norm-expanded euclidean distances (the brute force matrix, the ball radii) lose data far from the origin.
+    // The kd-tree takes coordinate differences and needs no centering; it centers so that its
+    // distances come from the same values as those of brute force and the ball tree.
     TArrayScalable<algorithmFPType, cpu> centeredValues;
     NumericTablePtr centered;
     if (pairwiseDistance == algorithms::internal::PairwiseDistanceType::euclidean && nRows > 0 && nCols > 0)
