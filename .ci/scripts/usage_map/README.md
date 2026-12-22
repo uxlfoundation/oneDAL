@@ -59,6 +59,8 @@ This is a measurement tool for maintainers. It runs on a dev box, not in CI.
   scratch directory with it set explicitly.
 - `USAGE_MAP_SRC`: oneDAL source tree for `candidates.py` and `path_attr.py`
   (default `$USAGE_MAP_WORK/oneDAL-rel`).
+- `USAGE_MAP_SKLEARNEX_SRC`: scikit-learn-intelex checkout for compile-time API evidence
+  (defaults to the first checkout present under `sklearnex-gpusrc` or `sklearnex-2026.1`).
 - `USAGE_MAP_INTENT`: intent file for `candidates.py` (default `intent.json` next to the script).
 - `JOBS`: parallel jobs. `run_units.py` defaults to 24, `build_cpu.sh` and `bazel_tests.sh` to 32;
   all are capped at 32 on this shared box.
@@ -99,7 +101,7 @@ export MKL_PREFIX=/path/to/mkl   # build_cpu.sh
 The scripts load the instrumented `libonedal*.so` with `LD_PRELOAD` in place of
 the wheel's copies.
 
-GPU (Intel GPU, oneAPI 2026.1):
+GPU (Intel GPU, example environment using oneAPI 2026.1):
 
 - `genv`: micromamba from the Intel conda channel plus conda-forge, with
   `python=3.12 scikit-learn-intelex-gpu=2026.1.0 dal-gpu=2026.1.0 dpctl`,
@@ -140,6 +142,10 @@ python branches.py cov2
 build_gpu.sh && build_sklearnex_gpu.sh
 run_gpu_tests.sh && run_gpu_spmd.sh
 python collect_gpu.py all
+python report2.py cov2           # merge collected GPU units into the classes
+python candidates.py cov2
+python path_attr.py cov2
+python candidates.py cov2
 python gpu_report.py cov2
 ```
 
@@ -164,14 +170,15 @@ cached actions excluded from compile time.
 `CANDIDATES.md` sorts components into removal tiers:
 
 - T1 drop: no A and no P lines. Only examples or oneDAL tests run it, or nothing does.
-- T1i review API: as T1, with an explicit public API entry in `candidates.py`,
-  headers included by another algorithm, or a shared kernel that still runs.
-  The report assigns zero removable lines. `newton_cg` supplies the
-  public optimizer descriptor for logistic regression, and `logloss_objective`
-  supplies the descriptor accepted by the public `objective_function` API.
-  These descriptors have no separate compute entry point. The script explicitly
-  lists `logloss_objective` and `objective_function` for API review. See the
-  [objective-function API docs](../../../docs/source/api/algorithms/objective-function/logloss.rst).
+- T1i review API: as T1, with stable public API evidence, an include from another
+  algorithm, or a shared kernel that still runs. The report assigns zero removable
+  lines. Scan evidence comes from top-level algorithm headers and their transitive
+  includes, API docs, shipped examples, and oneDAL includes in the sklearnex checkout.
+  For example, `logistic_regression.hpp` exposes the `newton_cg` descriptor.
+- T1p review preview API: API evidence and a preview-only descriptor, with no
+  known dependent component, shared-kernel use or consumer include. Review headers,
+  docs, examples and recorded hits together. The report assigns zero removable
+  lines pending a product decision.
 - T2 deprecate: no A lines, but the daal4py public API runs it. Removal needs a
   daal4py deprecation cycle.
 - T2s deprecate API now: sklearnex already runs the same algorithm, so the daal4py wrapper
@@ -201,10 +208,15 @@ Limits:
 
 - Coverage only sees what the test suites run. Users outside the tests are
   invisible, so T2 needs outside evidence such as code search or user reports.
-  Coverage misses compile-time uses, and the include scan only sees oneDAL
-  sources. It cannot distinguish public headers from internal ones.
-- GPU hits come from the host side of the icpx build (consumer `sklearnex-gpu`). That build has
-  no call graph, so its never-run functions all count as E. Lines registered at library load
+  The API scan records source-level references. It does not evaluate C++
+  preprocessor conditions or scan downstream projects beyond sklearnex.
+- `CANDIDATES.md` records checkout HEADs at report time for the build trees and
+  the API scan. Keep the checkouts at the profiled revisions through report
+  generation. The report warns when no GPU units contributed coverage.
+- GPU hits come from the host side of the icpx build. `units-gpu.json`, when present,
+  assigns each unit its consumer and records its exit status and elapsed time. The
+  `gpu_onedal` test unit defaults to `onedal-py-tests`. The GPU build has no call graph,
+  so its never-run functions all count as E. Lines registered at library load
   (`__DAAL_REGISTER_SERIALIZATION_CLASS`) are dropped from GPU hits, since llvm-cov counts them
   as run in every process.
 - SPMD units are capped per file (`CAP`, default 600 s); a file that hits the cap is partly covered.

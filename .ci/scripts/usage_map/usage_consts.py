@@ -24,6 +24,9 @@ Consumer groups (the `consumer` field of units-<build>.json):
   FILTERED  oneDAL's own examples and tests (C++ examples, Bazel tests, onedal python package tests);
             they show that code is exercised, not that users need it
 """
+from functools import lru_cache
+import glob
+import gzip
 import json
 import os
 import re
@@ -37,11 +40,7 @@ PUBLIC = ["daal4py-api"]
 FILTERED = ["examples-oneapi", "examples-daal", "onedal-tests", "onedal-py-tests"]
 CPU = re.compile(r"\((?:daal::)?(?:internal::)?CpuType\)\d+|\b(?:sse2|sse42|avx2|avx512)\b")
 
-# static surfaces (2026.1.0): oneapi algos bound in sklearnex onedal/*.cpp,
-# daal dirs reachable from daal4py public names, daal dirs sklearnex python calls
-PYBIND = set("basic_statistics chebyshev_distance cosine_distance covariance dbscan decision_forest "
-             "finiteness_checker kmeans kmeans_init knn linear_kernel linear_regression logistic_regression "
-             "minkowski_distance newton_cg pca polynomial_kernel rbf_kernel sigmoid_kernel svm".split())
+# DAAL dirs reachable from daal4py public names and sklearnex Python calls.
 D4P = set("cholesky cordistance cosdistance covariance dbscan dtrees elastic_net em engines implicit_als "
           "k_nearest_neighbors kernel_function kmeans lasso_regression linear_model linear_regression "
           "logistic_regression low_order_moments multiclassclassifier normalization objective_function "
@@ -52,9 +51,9 @@ SKX_D4P = set("kmeans optimization_solver objective_function linear_regression e
               "regression classifier".split())
 
 
-def static_tag(api, comp):
+def static_tag(api, comp, sklearnex_headers):
     if api == "oneapi":
-        return "sklearnex-pybind" if comp in PYBIND else ""
+        return "sklearnex-include" if comp in sklearnex_headers else ""
     if comp in SKX_D4P:
         return "sklearnex-via-d4p"
     return "d4p-public" if comp in D4P else ""
@@ -85,6 +84,35 @@ def load_units(build):
     if os.path.exists(bench):
         us += json.load(open(bench))
     return us
+
+
+def load_gpu_units():
+    """Yield host-side GPU coverage and its consumer metadata."""
+    metadata = {}
+    metadata_path = f"{U}/units-gpu.json"
+    if os.path.exists(metadata_path):
+        with open(metadata_path) as fh:
+            metadata = {unit["uid"]: unit for unit in json.load(fh)}
+    for path in sorted(glob.glob(f"{U}/data/gpu/gpu_*.json.gz")):
+        with gzip.open(path, "rt") as fh:
+            coverage = json.load(fh)
+        if (not coverage.get("loaded", 1) or not coverage["lines"]) and not coverage.get("gcov_errors"):
+            continue
+        uid = os.path.basename(path).removesuffix(".json.gz")
+        info = metadata.get(uid, {})
+        consumer = "onedal-py-tests" if uid == "gpu_onedal" or uid.startswith("gpu_onedal_") else "sklearnex-gpu"
+        yield dict(uid=uid, id=info.get("id", f"gpu:{uid[4:]}"), consumer=info.get("consumer", consumer),
+                   seconds=info.get("seconds", 0), rc=info.get("rc", 0), kind=info.get("kind")), coverage
+
+
+@lru_cache(maxsize=None)
+def gpu_registration_lines(file):
+    """Exclude serialization registrars that LLVM counts on every library load."""
+    try:
+        with open(f"{U}/oneDAL-gpu/{file}", errors="replace") as source:
+            return {i for i, line in enumerate(source, 1) if line.lstrip().startswith("__DAAL_REGISTER_SERIALIZATION_CLASS")}
+    except OSError:
+        return set()
 
 
 def run_capped(cmd, timeout, grace=120, **kw):

@@ -55,10 +55,10 @@ import re
 import subprocess
 import sys
 from collections import Counter, defaultdict, deque, namedtuple
-from functools import lru_cache
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from usage_consts import CPU, FILTERED, PUBLIC, REAL, SRC_ROOT, U, area, load_units  # noqa: E402
+from usage_consts import (CPU, FILTERED, PUBLIC, REAL, SRC_ROOT, U, area, gpu_registration_lines,
+                          load_gpu_units, load_units)  # noqa: E402
 
 B = sys.argv[1] if len(sys.argv) > 1 else "cov2"
 OUT = os.path.join(U, f"out-{B}")
@@ -82,15 +82,6 @@ def oneapi_algo(f):
     if f and f.startswith("cpp/oneapi/dal/algo/"):
         return f.split("/")[4]
     return None
-
-
-def load_time_lines(f):
-    """Serialization-registration lines (report2.load_time): excluded from GPU hits."""
-    try:
-        src = open(os.path.join(U, "oneDAL-gpu", f), errors="replace").read().splitlines()
-    except OSError:
-        return set()
-    return {i + 1 for i, t in enumerate(src) if t.lstrip().startswith("__DAAL_REGISTER_SERIALIZATION_CLASS")}
 
 
 def candidate_rows():
@@ -146,20 +137,16 @@ def load_functions():
     return functions, by_file
 
 
-def gpu_unit_names():
-    return [name for name in sorted(os.listdir(f"{U}/data/gpu")) if name.startswith("gpu_")]
-
-
-def load_group_lines(units, gpu_names):
+def load_group_lines(units, gpu_units):
     group_lines = {g: defaultdict(set) for g in REAL + PUBLIC + FILTERED}
     for uid, unit in units.items():
         path = f"{U}/data/{B}/{uid}.json.gz"
         if os.path.exists(path):
             for f, lines in load(path)["lines"].items():
                 group_lines[unit["consumer"]][f] |= set(lines)
-    for name in gpu_names:
-        for f, lines in load(f"{U}/data/gpu/{name}")["lines"].items():
-            group_lines["sklearnex-gpu"][f] |= set(lines) - load_time_lines(f)
+    for unit, data in gpu_units:
+        for f, lines in data["lines"].items():
+            group_lines[unit["consumer"]][f] |= set(lines) - gpu_registration_lines(f)
     return group_lines
 
 
@@ -172,7 +159,7 @@ def line_sets(universe, group_lines):
     return real, public
 
 
-def load_unit_hits(units, gpu_names, real_lines):
+def load_unit_hits(units, gpu_units, real_lines):
     consumers = {}
     hits = {}
     for uid, unit in units.items():
@@ -184,11 +171,9 @@ def load_unit_hits(units, gpu_names, real_lines):
         hits[label] = {(f, line) for f, lines in load(path)["lines"].items() if f in real_lines
                        for line in lines if line in real_lines[f]}
 
-    gpu_registration_lines = lru_cache(maxsize=None)(load_time_lines)
-    for name in gpu_names:
-        data = load(f"{U}/data/gpu/{name}")
-        label = name[:-len(".json.gz")] if name.endswith(".json.gz") else name
-        consumers[label] = "sklearnex-gpu"
+    for unit, data in gpu_units:
+        label = unit["id"]
+        consumers[label] = unit["consumer"]
         hits[label] = {(f, line) for f, lines in data["lines"].items() if f in real_lines
                        for line in lines if line in real_lines[f] and line not in gpu_registration_lines(f)}
     return consumers, hits
@@ -199,10 +184,11 @@ LineCoverage = namedtuple("LineCoverage", ["by_group", "real", "public", "unit_c
 
 def load_line_coverage(universe):
     units = {u["uid"]: u for u in load_units(B)}
-    gpu_names = gpu_unit_names()
-    group_lines = load_group_lines(units, gpu_names)
+    gpu_units = [(unit, data) for unit, data in load_gpu_units()
+                 if data.get("loaded", 1) and data["lines"]]
+    group_lines = load_group_lines(units, gpu_units)
     real, public = line_sets(universe, group_lines)
-    unit_consumers, unit_hits = load_unit_hits(units, gpu_names, real)
+    unit_consumers, unit_hits = load_unit_hits(units, gpu_units, real)
     return LineCoverage(group_lines, real, public, unit_consumers, unit_hits)
 
 
@@ -416,8 +402,10 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     universe = load(f"{U}/data/{B}/universe.json.gz")
     lines = {f: set(v) for f, v in universe["lines"].items()}
-    for f, v in load(f"{U}/data/gpu/universe.json.gz")["lines"].items():
-        lines.setdefault(f, set()).update(v)
+    gpu_universe = f"{U}/data/gpu/universe.json.gz"
+    if os.path.exists(gpu_universe):
+        for f, v in load(gpu_universe)["lines"].items():
+            lines.setdefault(f, set()).update(v)
     graph, reverse = load_graph(universe["functions"])
     functions, by_file = load_functions()
     coverage = load_line_coverage(lines)

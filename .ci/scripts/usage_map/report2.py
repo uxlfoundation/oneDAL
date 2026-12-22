@@ -29,7 +29,6 @@ A function group folds the per-ISA instantiations (CpuType sse2/avx2/avx512)
 of one source function: they are one piece of code compiled N times.
 """
 import csv
-import glob
 import gzip
 import json
 import os
@@ -39,7 +38,9 @@ import time
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from usage_consts import CPU, FILTERED, PUBLIC, REAL, U, area, load_units, static_tag  # noqa: E402
+from public_surface import revision, sklearnex_includes, sklearnex_source
+from usage_consts import (CPU, FILTERED, PUBLIC, REAL, U, area, gpu_registration_lines,
+                          load_gpu_units, load_units, static_tag)  # noqa: E402
 
 B = sys.argv[1]
 OUT = f"{U}/out-{B}"
@@ -60,25 +61,6 @@ def exported():
                                capture_output=True, text=True)
             names.update(ln.split()[-1] for ln in r.stdout.splitlines() if ln.split()[1:2] in (["T"], ["W"]))
     return names
-
-
-_load_time = {}
-
-
-def load_time(f):
-    """Lines of f that run at library load (serialization registration).
-
-    llvm-cov reports the registrar functions these macros expand to as executed by every
-    GPU run, so they would mark any algorithm as used. gcc attributes them elsewhere.
-    """
-    if f not in _load_time:
-        try:
-            src = open(f"{U}/oneDAL-gpu/{f}", errors="replace").read().splitlines()
-        except OSError:
-            src = []
-        reg = "__DAAL_REGISTER_SERIALIZATION_CLASS"
-        _load_time[f] = {i + 1 for i, t in enumerate(src) if t.lstrip().startswith(reg)}
-    return _load_time[f]
 
 
 def load_cpu_coverage(units):
@@ -136,7 +118,7 @@ def suspect(u, d):
     return None
 
 
-def add_gpu_coverage(ulines, units, uline, gline):
+def add_gpu_coverage(ulines, units, uline, gline, bad):
     # Host-side hits of the sklearnex/onedal GPU and SPMD runs.
     # llvm-cov names functions by demangled name only, so they join on (file, normalized name).
     universe_path = f"{U}/data/gpu/universe.json.gz"
@@ -145,28 +127,27 @@ def add_gpu_coverage(ulines, units, uline, gline):
     guni = load(universe_path)
     for f, v in guni["lines"].items():
         ulines.setdefault(f, set()).update(v)
-    metadata_path = f"{U}/units-gpu.json"
-    metadata = {}
-    if os.path.exists(metadata_path):
-        with open(metadata_path) as fh:
-            metadata = {x["uid"]: x for x in json.load(fh)}
     gpu_fn = {}
-    for p in sorted(glob.glob(f"{U}/data/gpu/gpu_*.json.gz")):
-        uid = os.path.basename(p)[:-8]
-        d = load(p)
-        info = metadata.get(uid, {})
-        units[uid] = dict(uid=uid, id=f"gpu:{uid[4:]}", consumer="sklearnex-gpu",
-                          seconds=info.get("seconds", 0), rc=info.get("rc", 0))
-        uline[uid] = {f: set(v) - load_time(f) for f, v in d["lines"].items()}
-        for f, v in uline[uid].items():
-            gline["sklearnex-gpu"][f] |= set(v)
+    for unit, d in load_gpu_units():
+        uid, consumer = unit["uid"], unit["consumer"]
+        why = suspect(unit, d)
+        if why:
+            bad.append((uid, why))
+            print(f"warning: {uid} has suspect coverage ({why})", file=sys.stderr)
+        line_hits = {f: set(v) - gpu_registration_lines(f) for f, v in d["lines"].items()}
+        if not d.get("loaded", 1) or not any(line_hits.values()):
+            continue
+        units[uid] = unit
+        uline[uid] = line_hits
+        for f, v in line_hits.items():
+            gline[consumer][f] |= v
         for name in d["functions"]:
             if name in guni["functions"]:
                 f, line, dem = guni["functions"][name]
-                if line not in load_time(f):
-                    gpu_fn.setdefault((f, CPU.sub("CPU", dem)), [f, line, True])
+                if line not in gpu_registration_lines(f):
+                    gpu_fn.setdefault((f, CPU.sub("CPU", dem)), (line, set()))[1].add(consumer)
     for f, line, dem in guni["functions"].values():
-        gpu_fn.setdefault((f, CPU.sub("CPU", dem)), [f, line, False])
+        gpu_fn.setdefault((f, CPU.sub("CPU", dem)), (line, set()))
     return gpu_fn
 
 
@@ -206,11 +187,11 @@ def group_functions(funcs, hit, reach, exp, gpu_fn):
         r["reach"] |= m in reach
         r["abi"] |= m in exp
         at.setdefault((f, line), r)
-    for key, (f, line, ran) in gpu_fn.items():
+    for key, (line, consumers) in gpu_fn.items():
+        f = key[0]
         # GPU-only functions have no call graph: never-run ones count as E
         r = grp.get(key) or at.get((f, line)) or grp.setdefault(key, dict(file=f, line=line, name=key[1], inst=1, used=set(), reach=False, abi=False))
-        if ran:
-            r["used"].add("sklearnex-gpu")
+        r["used"].update(consumers)
     for r in grp.values():
         r["cls"] = function_class(r)
     return grp
@@ -264,11 +245,11 @@ def load_build_cost():
     return cost, True
 
 
-def summarize_components(files, cost, grp):
+def summarize_components(files, cost, grp, sklearnex_headers):
     comps = {}
     for f, x in files.items():
         k = f"{x['api']}/{x['comp']}"
-        c = comps.setdefault(k, dict(api=x["api"], comp=x["comp"], static=static_tag(x["api"], x["comp"]),
+        c = comps.setdefault(k, dict(api=x["api"], comp=x["comp"], static=static_tag(x["api"], x["comp"], sklearnex_headers),
                                      lines=0, A=0, P=0, C=0, B=0, E=0, by={g: 0 for g in GROUPS},
                                      fn={c_: 0 for c_ in "APCBE"}, fn_abi=0, files=0, subs={},
                                      sec=0.0, sec_static=0.0, bytes=0, bytes_static=0, tus=0, units={}))
@@ -354,7 +335,7 @@ def write_report(comps, grp, symbol_count, bad=()):
     for r in grp.values():
         F[r["cls"]] += 1
     L = T["lines"]
-    md = [f"# oneDAL 2026.1.0 usage map, build `{B}` (O0, sse2+avx2+avx512, headers mapped)\n",
+    md = [f"# oneDAL usage map, build `{B}` (O0, sse2+avx2+avx512, headers mapped)\n",
           f"Function groups (ISA instances folded): {len(grp)} from {symbol_count} symbols. "
           + "  ".join(f"{k}={F[k]}" for k in "APCBE") + "\n",
           "Lines: %d  A=%.1f%%  P=%.1f%%  C=%.1f%%  B=%.1f%%  E=%.1f%%\n" % (
@@ -368,7 +349,7 @@ def write_report(comps, grp, symbol_count, bad=()):
                   f"{c['B']} | {c['E']} | {c['sec']:.0f} | {c['bytes'] / 1e3:.0f} | {c['test_sec_attr']:.0f} | {c['focused']} | {c['test_sec_real']:.0f} |")
     if bad:
         md += ["\n## Units with suspect coverage\n",
-               "Counted as they are; their code may be under-reported (shifted towards B/E).\n",
+               "Available hits are retained; coverage may be under-reported (shifted towards B/E).\n",
                "| unit | reason |", "|---|---|"] + [f"| {u} | {w} |" for u, w in bad]
     with open(f"{OUT}/REPORT.md", "w") as fh:
         fh.write("\n".join(md) + "\n")
@@ -381,12 +362,13 @@ def main():
     ulines = {f: set(v) for f, v in uni["lines"].items()}
     units = {u["uid"]: u for u in load_units(B)}
     hit, uline, gline, skipped, bad = load_cpu_coverage(units)
-    gpu_fn = add_gpu_coverage(ulines, units, uline, gline)
+    gpu_fn = add_gpu_coverage(ulines, units, uline, gline, bad)
     reach, has_callgraph = load_reachability(hit)
     grp = group_functions(funcs, hit, reach, exported(), gpu_fn)
     files = summarize_files(ulines, gline, grp)
     cost, has_cost = load_build_cost()
-    comps = summarize_components(files, cost, grp)
+    skx_src = sklearnex_source(U)
+    comps = summarize_components(files, cost, grp, sklearnex_includes(skx_src))
     attribute_test_times(comps, files, ulines, units, uline)
 
     os.makedirs(OUT, exist_ok=True)
@@ -394,7 +376,13 @@ def main():
     provenance = dict(build=B, generated=time.strftime("%Y-%m-%dT%H:%M:%S%z"), units=len(uline),
                       skipped_units=skipped, suspect_units=[dict(uid=u, reason=w) for u, w in bad],
                       callgraph=has_callgraph, build_cost=has_cost,
-                      gpu_units=sum(1 for u in units if u.startswith("gpu_")))
+                      gpu_units=sum(u.startswith("gpu_") for u in uline),
+                      commit_source="checkout HEAD at report time",
+                      onedal_commit=revision(f"{U}/oneDAL-{B}"),
+                      gpu_onedal_commit=revision(f"{U}/oneDAL-gpu") if gpu_fn else None,
+                      sklearnex_commit=revision(skx_src),
+                      sklearnex_cpu_commit=revision(f"{U}/sklearnex-2026.1"),
+                      sklearnex_gpu_commit=revision(f"{U}/sklearnex-gpusrc") if gpu_fn else None)
     write_data(grp, comps, files, units, provenance)
     write_report(comps, grp, len(funcs), bad)
 

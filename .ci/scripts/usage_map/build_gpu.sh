@@ -14,13 +14,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #===============================================================================
-# oneDAL 2026.1.0 CPU+GPU libs, icx/icpx 2026.1, host-side coverage (device code is not instrumentable)
+# Build CPU and GPU libraries with coverage on the host side.
 set -e
 U=${USAGE_MAP_WORK:-$PWD}
-cd $U/oneDAL-gpu
-export PATH=$U/cenv/bin:$PATH MKLROOT=$U/cenv TBBROOT=$U/cenv DPL_ROOT=$U/cenv
-export TCXX_LOG=$U/compile-gpu.log; : > $TCXX_LOG
-for t in daal oneapi_c oneapi_dpc; do
-  make -f makefile $t PLAT=lnx32e COMPILER=icx REQCPU=avx512 CODE_COVERAGE=yes \
-    "DPC_EXTRA=-Xarch_host -fprofile-arcs -Xarch_host -ftest-coverage -Wno-error=pass-failed" -j80
-done
+cd "$U/oneDAL-gpu"
+export PATH="$U/cenv/bin:$PATH" MKLROOT="${MKLROOT:-$U/cenv}" TBBROOT="${TBBROOT:-$U/cenv}" DPL_ROOT="${DPL_ROOT:-$U/cenv}"
+make -f makefile daal oneapi_c PLAT=lnx32e COMPILER=icx REQCPU=avx512 CODE_COVERAGE=yes -j"${JOBS:-32}"
+# Append to Make's DPC++ commands so only the SYCL host compilation is instrumented.
+make -f makefile -f - oneapi_dpc PLAT=lnx32e COMPILER=icx REQCPU=avx512 CODE_COVERAGE=yes -j"${JOBS:-32}" <<'MAKE'
+COMPILER.lnx.dpcpp += -Xarch_host -fprofile-arcs -Xarch_host -ftest-coverage -Wno-error=pass-failed
+link.dynamic.lnx.dpcpp := $(filter-out -Xscoverage,$(link.dynamic.lnx.dpcpp)) -Xarch_host --coverage
+MAKE

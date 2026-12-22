@@ -18,8 +18,9 @@
 
 Removal candidates per component/sub: tier by what still runs it.
   T1 drop: no real (A) and no daal4py-public (P) lines -> only examples/own tests or nothing
-  T1i review API: as T1, with an explicit public API entry, an include from another
-      algorithm, or shared-kernel coverage. Review the API before estimating removable lines.
+  T1i review API: as T1, with stable API evidence, an include from another
+      algorithm, or shared-kernel coverage.
+  T1p review preview API: preview API with no known dependent component or consumer include.
   T2 deprecate: no A, some P -> only daal4py public API keeps it (needs deprecation cycle)
   T2s deprecate API: has P and sklearnex runs the same algorithm (here or in its oneAPI
       counterpart) -> daal4py wrapper and DAAL public API can be deprecated, the kernel stays
@@ -35,7 +36,9 @@ intent.json (maintainers) marks components grow/keep; those rows get verdict "ke
 """
 import csv, glob, json, os, re, sys
 from collections import defaultdict
+from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from public_surface import algorithm_includes, public_surface, revision, sklearnex_includes, sklearnex_source
 from usage_consts import REAL, SRC_ROOT, U  # noqa: E402
 B = sys.argv[1] if len(sys.argv) > 1 else "cov2"
 SRC = f"{SRC_ROOT}/cpp"
@@ -66,7 +69,14 @@ def t2m_note(p):
             f"move off daal4py, bridges: {br}")
 
 T1I = "T1i review API"
-PUBLIC_APIS_TO_REVIEW = {"logloss_objective", "objective_function"}
+T1P = "T1p review preview API"
+SKX_SRC = sklearnex_source(U)
+if not os.path.isdir(f"{SRC}/oneapi/dal/algo"):
+    sys.exit(f"error: oneDAL source missing at {SRC_ROOT}; set USAGE_MAP_SRC to scan public APIs")
+if not SKX_SRC:
+    print("warning: no sklearnex source checkout; set USAGE_MAP_SKLEARNEX_SRC to scan consumer includes",
+          file=sys.stderr)
+PUB, PREVIEW = public_surface(SRC_ROOT, sklearnex_includes(SKX_SRC))
 
 # Public-API components whose kernel lives in a shared primitive.
 KERNELS = {"logloss_objective": "backend/primitives/objective_function",
@@ -80,16 +90,17 @@ COUNTERPART = {"k_nearest_neighbors": "knn", "low_order_moments": "basic_statist
 
 # Who includes a component's headers from another component's sources.
 inc = defaultdict(set)
-pat = {"oneapi": re.compile(r'#include\s+"oneapi/dal/algo/([a-z_]+)/'),
-       "daal": re.compile(r'#include\s+"(?:src/)?algorithms/(?:kernel/)?([a-z_]+)/')}
+daal_include = re.compile(r'#include\s+"(?:src/)?algorithms/(?:kernel/)?([a-z_]+)/')
 for api, root in (("oneapi", f"{SRC}/oneapi/dal/algo"), ("daal", f"{SRC}/daal/src/algorithms")):
     for f in glob.glob(f"{root}/**/*.[ch]*", recursive=True):
         if "/test" in f or "/example" in f:
             continue
-        me = os.path.relpath(f, root).split("/")[0]
-        for m in pat[api].finditer(open(f, errors="ignore").read()):
-            if m.group(1) != me:
-                inc[(api, m.group(1))].add(me)
+        me = os.path.relpath(f, root).split("/")[0].removesuffix(".hpp")
+        included = (algorithm_includes(Path(f)) if api == "oneapi"
+                    else daal_include.findall(Path(f).read_text(encoding="utf-8", errors="replace")))
+        for component in included:
+            if component != me:
+                inc[(api, component)].add(me)
 
 # Real-run lines per kernel dir, sklearnex-run lines per component.
 kern = defaultdict(int)
@@ -112,17 +123,26 @@ rows = []
 for c in d["components"]:
     api, comp = c["api"], c["comp"]
     users, k = internal(api, comp)
-    public_api = api == "oneapi" and comp in PUBLIC_APIS_TO_REVIEW
+    reasons = sorted(PUB.get(comp, ())) if api == "oneapi" else []
+    recorded_compile_use = (api == "oneapi" and not SKX_SRC
+                            and c.get("static") in ("sklearnex-pybind", "sklearnex-include"))
+    if recorded_compile_use:
+        reasons.append("sklearnex compile-time evidence from the coverage report")
+    preview = bool(reasons) and comp in PREVIEW
+    compiled_by_sklearnex = recorded_compile_use or "compiled by sklearnex" in reasons
+    preview_candidate = preview and not users and not k and not compiled_by_sklearnex
     for s, v in c["subs"].items():
         L = v["lines"]
         dead = v["C"] + v["B"] + v["E"]
-        if L < 50:
+        if L < 50 and not (reasons and c["lines"] < 50 and v["A"] + v["P"] == 0):
             continue
         # T2s needs sklearnex to run this sub itself: a oneAPI counterpart alone does not show
         # that sklearnex replaces the DAAL path an estimator uses.
         has_skl = skl[(api, comp, s)] > 0
-        if v["A"] + v["P"] == 0:
-            t = T1I if public_api or users or k else "T1 drop"
+        if preview_candidate:
+            t = T1P
+        elif v["A"] + v["P"] == 0:
+            t = T1I if reasons or users or k else "T1 drop"
         elif api == "daal" and not comp.startswith("shared:") and v["P"] > 0 and has_skl:
             t = "T2s deprecate API"
         elif v["A"] == 0:
@@ -132,8 +152,10 @@ for c in d["components"]:
         else:
             continue
         note = []
-        if public_api:
-            note.append("documented public API; removal requires deprecation")
+        if preview:
+            note.append("preview API, review headers, docs and examples (" + ", ".join(reasons) + ")")
+        elif reasons:
+            note.append("stable public API, removal requires deprecation (" + ", ".join(reasons) + ")")
         if users: note.append("included by " + ", ".join(users))
         if k: note.append(f"kernel in {k} is run")
         cp = COUNTERPART.get(comp, comp)
@@ -161,7 +183,7 @@ for c in d["components"]:
             note.insert(0, f"keep (intent: {it['intent']}, {it['why']})")
         elif it and it["intent"] == "deprecate":
             note.insert(0, f"deprecate (intent: {it['why']})")
-        if keep or t == T1I:
+        if keep or t in (T1I, T1P):
             removable = 0
         elif t.startswith(("T2s", "T2m", "T2d")):
             removable = v["P"]
@@ -169,10 +191,25 @@ for c in d["components"]:
             removable = dead
         rows.append((t, api, comp, s, L, v["A"], v["P"], removable,
                      c["sec"] * (L / max(c["lines"], 1)), "; ".join(note)))
-ORDER = ["T1 drop", T1I, "T2 deprecate", "T2s deprecate API now", "T2d deprecate daal4py API",
+ORDER = ["T1 drop", T1P, T1I, "T2 deprecate", "T2s deprecate API now", "T2d deprecate daal4py API",
          "T2s deprecate API", "T2m migrate sklearnex first", "T3 trim"]
 rows.sort(key=lambda r: (ORDER.index(r[0]), -r[7]))
-md = ["Tiers: T1 drop; T1i review API (no removable lines estimated); T2 deprecate (daal4py API only);",
+prov = d.get("provenance", {})
+gpu_units = prov.get("gpu_units", 0)
+md = [f"Build: {prov.get('build', B)} | {prov.get('units', 'unknown')} coverage units "
+      f"({gpu_units} GPU) | generated {prov.get('generated', 'unknown')}",
+      f"Build checkout HEADs at report time: oneDAL {prov.get('onedal_commit') or 'unknown'}, "
+      f"GPU oneDAL {prov.get('gpu_onedal_commit') or 'unknown'}, "
+      f"CPU sklearnex {prov.get('sklearnex_cpu_commit') or 'unknown'}, "
+      f"GPU sklearnex {prov.get('sklearnex_gpu_commit') or 'unknown'}.",
+      f"API scan commits: oneDAL {revision(SRC_ROOT) or 'unknown'}, "
+      f"sklearnex {revision(SKX_SRC) or 'unknown'}.", ""]
+if not gpu_units:
+    warning = "no GPU units in this build; code exercised only on GPU may appear unused"
+    print(f"warning: {warning}", file=sys.stderr)
+    md += [f"**Coverage warning:** {warning}.", ""]
+md += ["Tiers: T1 drop; T1p review preview API; T1i review API (both review tiers estimate zero removable lines);",
+       "T2 deprecate (daal4py API only);",
       "T2s deprecate API now: sklearnex covers the estimator and path_attr.py checked the entry path (kernel stays, removable = P lines);",
       "T2m migrate sklearnex first: same, but a line is reached only through daal4py (not-safe) or has no entry evidence (unclear);",
       "T2d deprecate daal4py API: only daal4py reaches it, no sklearnex route needs it (no bridge, no sk-public loss);",

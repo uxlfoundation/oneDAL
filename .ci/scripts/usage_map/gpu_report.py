@@ -16,7 +16,7 @@
 
 """gpu_report.py [build] -> out-<build>/GPU.md, out-<build>/gpu.json
 
-Host-side coverage of the GPU (DPC++) build from sklearnex/onedal GPU test runs
+Host-side coverage of the GPU (DPC++) build from GPU workloads and test runs
 (run_gpu_tests.sh, collect_gpu.py). Covers source files that exist only in the
 GPU build, i.e. code the CPU map (report2.py) cannot see. Device kernels are not
 instrumented: a kernel body counts through its host-side launcher only.
@@ -29,7 +29,7 @@ import sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from usage_consts import U, area  # noqa: E402
+from usage_consts import U, area, gpu_registration_lines  # noqa: E402
 
 B = sys.argv[1] if len(sys.argv) > 1 else "cov2"
 
@@ -47,7 +47,7 @@ def main():
     hit = defaultdict(set)
     for u in UNITS:
         for f, ls in load(f"{U}/data/gpu/{u}.json.gz")["lines"].items():
-            hit[f] |= set(ls)
+            hit[f] |= set(ls) - gpu_registration_lines(f)
     comps = {}
     for f, ls in uni["lines"].items():
         if f in cpu:
@@ -62,7 +62,7 @@ def main():
     L = sum(c["lines"] for c in rows)
     H = sum(c["hit"] for c in rows)
     md = ["# GPU-only code (files absent from the CPU build), host-side coverage\n",
-          f"{L} lines in {sum(c['files'] for c in rows)} files; GPU tests of sklearnex/onedal run {H} "
+          f"{L} lines in {sum(c['files'] for c in rows)} files; GPU workloads cover {H} "
           f"({100 * H / max(L, 1):.1f}%), {L - H} never run.\n",
           "| component | api | files | lines | run | never run |", "|---|---|---:|---:|---:|---:|"]
     md += [f"| {c['comp']} | {c['api']} | {c['files']} | {c['lines']} | {c['hit']} | {c['lines'] - c['hit']} |"

@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 
-ARGS = sys.argv[2:] if len(sys.argv) > 2 else sys.argv[1:]
+ARGS = sys.argv[1:]
 sys.argv = [sys.argv[0], "gpu"]
 import collect  # noqa: E402
 
@@ -64,9 +64,14 @@ def gcov_one(gcno, gcda_root):
                 return None
             os.symlink(gcda, base + ".gcda")
         # -i writes one .gcov per source into the cwd, so run inside the temp dir
-        subprocess.run([LLVM_COV, "gcov", "-i", "-m", "-o", td, base + ".gcno"],
-                       cwd=td, capture_output=True, text=True)
-        return parse(glob.glob(f"{td}/*.gcov"))
+        r = subprocess.run([LLVM_COV, "gcov", "-i", "-m", "-o", td, base + ".gcno"],
+                           cwd=td, capture_output=True, text=True)
+        outputs = glob.glob(f"{td}/*.gcov")
+        stderr = r.stderr.lower()
+        if r.returncode or not outputs or "error:" in stderr or "not a gcov data file" in stderr:
+            print(f"warning: llvm-cov failed on {gcno}: {r.stderr.strip()[:200]}", file=sys.stderr)
+            return "error"
+        return parse(outputs)
 
 
 def main():
