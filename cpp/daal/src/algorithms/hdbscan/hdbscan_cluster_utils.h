@@ -75,6 +75,7 @@ static services::Status sortMstEdges(DAAL_INT * mstFrom, DAAL_INT * mstTo, algor
 
     DAAL_CHECK_MALLOC(pairs && sortedFrom && sortedTo);
 
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < edgeCount; i++)
     {
         pairs[i].key   = mstWeights[i];
@@ -84,6 +85,7 @@ static services::Status sortMstEdges(DAAL_INT * mstFrom, DAAL_INT * mstTo, algor
     // IdxValType orders by key, then by index.
     daal::parallel_sort<algorithmFPType>(pairs, pairs + edgeCount);
 
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < edgeCount; i++)
     {
         const size_t src = pairs[i].index;
@@ -294,6 +296,7 @@ template <typename algorithmFPType, CpuType cpu>
 static void dumpSingleLinkageTree(size_t nRows, size_t edgeCount, const DAAL_INT * nodeSize, const DAAL_INT * leftChild, const DAAL_INT * rightChild,
                                   const algorithmFPType * nodeWeight, algorithmFPType * tree)
 {
+    PRAGMA_OMP_SIMD
     for (size_t e = 0; e < edgeCount; e++)
     {
         const size_t nid    = nRows + e;
@@ -657,6 +660,7 @@ static services::Status applyClusterSelectionEpsilon(const CondensedEdge * conde
         picked[target]   = true;
         isTarget[target] = true;
     }
+    PRAGMA_OMP_SIMD
     for (DAAL_INT c = 0; c < nClusters; c++) isSelected[c] = picked[c];
     return services::Status();
 }
@@ -822,6 +826,7 @@ static services::Status selectClusters(const CondensedEdge * condensed, const al
 static void resolveClusterLabels(DAAL_INT rootCid, DAAL_INT nClusters, const bool * isSelected, const int * clusterLabel,
                                  const DAAL_INT * clusterParent, int * resolvedLabel)
 {
+    PRAGMA_OMP_SIMD
     for (DAAL_INT c = 0; c < rootCid; c++) resolvedLabel[c] = -1;
     for (DAAL_INT c = rootCid; c < nClusters; c++)
     {
@@ -847,6 +852,7 @@ static void resolveClusterLabels(DAAL_INT rootCid, DAAL_INT nClusters, const boo
 static void resolveSelectedAncestors(DAAL_INT rootCid, DAAL_INT nClusters, const bool * isSelected, const DAAL_INT * clusterParent,
                                      DAAL_INT * resolvedCluster)
 {
+    PRAGMA_OMP_SIMD
     for (DAAL_INT c = 0; c < rootCid; c++) resolvedCluster[c] = -1;
     for (DAAL_INT c = rootCid; c < nClusters; c++)
     {
@@ -928,6 +934,7 @@ static services::Status computeMembershipProbabilities(const CondensedEdge * con
 /// @param[out] dendroParent Parent id per node (-1 for root and unused slots), length `totalNodes`
 static void buildDendroParent(const DAAL_INT * leftChild, const DAAL_INT * rightChild, size_t nRows, size_t totalNodes, DAAL_INT * dendroParent)
 {
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < totalNodes; i++) dendroParent[i] = -1;
     for (size_t nid = nRows; nid < totalNodes; nid++)
     {
@@ -1084,6 +1091,7 @@ static services::Status labelPoints(const CondensedEdge * condensed, const algor
     DAAL_CHECK_MALLOC(resolvedLabel);
     resolveClusterLabels(rootCid, nClusters, isSelected, clusterLabel, clusterParent, resolvedLabel);
 
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < nRows; i++)
     {
         const DAAL_INT c = pointFellFrom[i];

@@ -564,6 +564,7 @@ static services::Status computeCoreDistAndMstBallTree(const algorithmFPType * da
     DAAL_INT * compBestTo         = compBestToVec.get();
     DAAL_CHECK_MALLOC(compBestMrd && compBestFrom && compBestTo);
 
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < nRows; i++)
     {
         ufParent[i]    = static_cast<DAAL_INT>(i);
@@ -731,6 +732,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     TArray<DAAL_INT, cpu> pointIndicesVec(nRows);
     DAAL_INT * pointIndices = pointIndicesVec.get();
     DAAL_CHECK_MALLOC(pointIndices);
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < nRows; i++) pointIndices[i] = static_cast<DAAL_INT>(i);
 
     TArray<algorithmFPType, cpu> coreDistsVec(nRows);

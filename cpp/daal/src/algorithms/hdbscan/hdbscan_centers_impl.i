@@ -123,6 +123,7 @@ static services::Status computeMedoids(const algorithmFPType * data, const int *
     size_t * members = membersArr.get();
     size_t * fill    = fillArr.get();
     DAAL_CHECK_MALLOC(members && fill);
+    PRAGMA_OMP_SIMD
     for (size_t k = 0; k < nClusters; k++) fill[k] = offsets[k];
     for (size_t i = 0; i < nRows; i++)
     {
@@ -233,6 +234,7 @@ static services::Status computeMedoids(const algorithmFPType * data, const int *
             if (scores[q] < scores[best]) best = q;
         }
         const algorithmFPType * src = data + members[best] * nCols;
+        PRAGMA_OMP_SIMD
         for (size_t d = 0; d < nCols; d++) medoids[k * nCols + d] = src[d];
     }
     return services::Status();

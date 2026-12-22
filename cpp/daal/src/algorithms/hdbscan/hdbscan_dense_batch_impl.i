@@ -288,6 +288,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         DAAL_CHECK_MALLOC(compBestFrom);
         DAAL_CHECK_MALLOC(compBestTo);
 
+        PRAGMA_OMP_SIMD
         for (size_t i = 0; i < nRows; i++)
         {
             ufParent[i]    = static_cast<DAAL_INT>(i);
@@ -306,6 +307,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         const algorithmFPType inf      = daal::services::internal::MaxVal<algorithmFPType>::get();
         if (alpha != 1.0)
         {
+            PRAGMA_OMP_SIMD
             for (size_t i = 0; i < nRows; i++) coreDistances[i] *= invAlpha;
         }
 
