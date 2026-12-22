@@ -17,6 +17,7 @@
 """Analysis-time checks of the configured build graph; `bazel test //dev/bazel/tests:all`."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@onedal//dev/bazel/cc:common.bzl", onedal_cc_common = "common")
 load("@onedal//dev/bazel/config:config.bzl", "TARGET_ATTRS", "VERSION_ATTRS", "get_version_info", "target")
 
 _RELEASE_DPC = str(Label("@config//:release_dpc"))
@@ -45,6 +46,27 @@ def _dpc_lp64_test_impl(ctx):
     asserts.true(env, "MKL_LP64" in defines, "the DPC++ library objects compile with MKL_LP64")
     asserts.false(env, "MKL_ILP64" in defines, "the DPC++ library objects are LP64, as Make's")
     return analysistest.end(env)
+
+def _block_merge_inputs_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    kernel = "cpp/oneapi/dal/algo/basic_statistics/backend/gpu/compute_kernel_dense_impl_dpc.cpp"
+    protocol = "cpp/oneapi/dal/algo/basic_statistics/backend/gpu/block_merge.hpp"
+    memory = "cpp/oneapi/dal/backend/memory.hpp"
+    kernel_actions = [
+        action
+        for action in analysistest.target_actions(env)
+        if action.mnemonic == "CppCompile" and kernel in action.argv
+    ]
+    asserts.true(env, kernel_actions, "no GPU block-merge compile action")
+
+    target = analysistest.target_under_test(env)
+    headers = target[onedal_cc_common.ModuleInfo].compilation_context.headers.to_list()
+    header_paths = {f.short_path: True for f in headers}
+    asserts.true(env, protocol in header_paths, "block-merge protocol must be a declared header")
+    asserts.true(env, memory in header_paths, "USM lifetime implementation must be a declared header")
+    return analysistest.end(env)
+
+block_merge_inputs_test = analysistest.make(_block_merge_inputs_test_impl, config_settings = _DPC_SETTINGS)
 
 def _dpc_ilp64_test_impl(ctx):
     env = analysistest.begin(ctx)

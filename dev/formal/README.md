@@ -21,8 +21,8 @@ a model checker (TLA+) and a proof assistant (Lean 4) find, and what do they
 cost? It covers a single code path, the GPU dense `basic_statistics` compute
 (`cpp/oneapi/dal/algo/basic_statistics/backend/gpu/compute_kernel_dense_impl_dpc.cpp`),
 plus the CPU (DAAL) `low_order_moments` merge that implements the same math.
-The models and experiments run on demand. A CI notice flags edits to the
-mapped GPU declarations.
+The models and experiments run on demand. Bazel tests check the host
+protocol, and a CI notice flags edits to the mapped implementation.
 
 ## The idea
 
@@ -122,13 +122,13 @@ The mapping was last checked against oneDAL `main` at
 | Model step | Code |
 | --- | --- |
 | `SubmitK1`, `K1Write` | `compute_by_blocks`: `q_.submit` of `block_processor_kernel`, writes `ndbuf` |
-| `SubmitK2` | `merge_blocks`: `q_.submit` with `cgh.depends_on(deps)` |
+| `SubmitK2` | `submit_block_merge` queues the merge with a dependency on the block processor event |
 | `Load` | `merge_blocks_kernel` bounded loop `for (i = id; i < block_count; i += local_size)` |
 | `Barrier` | `sycl::group_barrier` at the top of each tree round |
 | `Reduce` | `if (stride > id)` merge the partner slot; `if (0 < id)` store own slot |
 | `Finish` | work-item completion after the tree; result writes and result-option masks in `if (0 == id)` are outside the model |
-| `Wait` | `last_event.wait_and_throw()` at the end of `merge_blocks` |
-| `Free` | `ndbuf` (a local of `compute_by_blocks`) destroyed on return; `usm_deleter` calls `sycl::free`, which does not wait |
+| `Wait` | `submit_block_merge` waits on the merge event |
+| `Free` | `run_block_merge` releases its intermediate buffers on return; `usm_deleter` calls `sycl::free`, which does not wait |
 
 The runtime rules come from SYCL 2020: `depends_on` delays the command group
 until the event completes, `wait_and_throw` returns after the command completes,
@@ -233,7 +233,20 @@ IEEE rounding. The cost grows faster than the benefit there.
 | CI, if adopted | one path-filtered job: TLC in seconds, Lean 3-5 min with a cached Mathlib | the cache is about 5 GB |
 
 The [Formal model drift workflow](../../.github/workflows/formal-model-drift.yml)
-posts a non-blocking annotation if a PR changes `get_row_block_count`,
-`block_processor_kernel`, `compute_by_blocks`, `merge_blocks`, or
-`merge_blocks_kernel` without updating `dev/formal/`. When an annotation
-appears, check the mapping table and update the recorded `main` revision.
+posts an advisory for changes to the GPU kernel, its host protocol or USM
+deleter, or the algorithm's BUILD file. Check the mapping and record the
+reviewed revision when it changes.
+
+Two Bazel tests cover the host protocol:
+
+```sh
+bazel test //dev/bazel/tests:block_merge_inputs_test
+bazel test --config=host //cpp/oneapi/dal/algo/basic_statistics:block_merge_trace_tests
+```
+
+The analysis test checks that Bazel compiles the GPU kernel and that the
+target's declared headers include the host protocol and the USM deleter. The
+trace test executes the host orchestration used by the GPU kernel with
+stand-ins for SYCL and the buffers. It checks the dependency on K1, K2
+submission, the wait on K2, and buffer destruction in order. TLC still checks
+the model separately. Device scheduling and barriers require their own checks.
