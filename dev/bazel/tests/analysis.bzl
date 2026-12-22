@@ -27,6 +27,25 @@ _BUILD_PARAMETERS_LIB = str(Label("@config//:build_parameters_lib"))
 # Every DPC++ graph is analysed on avx2 only; the DPC++ targets stay in the graph without icpx.
 _DPC_SETTINGS = {_RELEASE_DPC: True, _CPU: "avx2"}
 
+_BenchmarkTags = provider(fields = ["tags"])
+
+def _benchmark_tags_aspect_impl(_target, ctx):
+    return [_BenchmarkTags(tags = ctx.rule.attr.tags)]
+
+_benchmark_tags_aspect = aspect(implementation = _benchmark_tags_aspect_impl)
+
+def _benchmark_exclusive_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    benchmark = analysistest.target_under_test(env)
+    asserts.true(env, "exclusive" in benchmark[_BenchmarkTags].tags, "{} must run exclusively".format(benchmark.label))
+    return analysistest.end(env)
+
+benchmark_exclusive_test = analysistest.make(
+    _benchmark_exclusive_test_impl,
+    config_settings = _DPC_SETTINGS,
+    extra_target_under_test_aspects = [_benchmark_tags_aspect],
+)
+
 def _defines(actions):
     """The `-D` arguments of the compile actions, deduplicated."""
     defines = {}

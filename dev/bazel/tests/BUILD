@@ -5,6 +5,7 @@ load(
     "backend_probe",
     "backend_riscv64_test",
     "backend_x86_64_test",
+    "benchmark_exclusive_test",
     "build_date_invalid_test",
     "build_date_required_test",
     "coverage_core_test",
@@ -30,6 +31,14 @@ exports_files([
     "isa_coverage_test.sh",
     "mkl_linkage_test.sh",
 ])
+
+[benchmark_exclusive_test(
+    name = "benchmark_{}_exclusive_test".format(mode),
+    target_under_test = "@onedal//cpp/oneapi/dal/algo/covariance:bench_compute_" + mode,
+) for mode in [
+    "host",
+    "dpc",
+]]
 
 # The DPC++ library objects are LP64 as Make's; the DPC++ MKL test helper keeps ILP64.
 dpc_lp64_test(

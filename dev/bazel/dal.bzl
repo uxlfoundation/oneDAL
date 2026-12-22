@@ -388,7 +388,7 @@ def dal_benchmark_suite(name, srcs = [], tags = [], **kwargs):
         name = name,
         srcs = srcs,
         framework = "gbench",
-        tags = tags + ["bench"],
+        tags = tags + ["bench", "exclusive"],
         # A test_suite expands to its tests even when they are `manual`, so the suites must
         # be `manual` too, or `bazel test //...` runs the benchmarks.
         suite_tags = ["manual", "bench"],
