@@ -61,6 +61,27 @@ def revision(source):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def public_header_evidence(cpp, algo):
+    """Yield public algorithms reached from each top-level algorithm header."""
+    headers = {}
+    for top in sorted(algo.glob("*.hpp")):
+        pending = [top]
+        visited = set()
+        while pending:
+            path = pending.pop()
+            if path in visited or not path.is_file():
+                continue
+            visited.add(path)
+            match = ALGO_INCLUDE.match(path.relative_to(cpp).as_posix())
+            if match and path == top:
+                yield match[1], "public header"
+            elif match and match[1] != top.stem:
+                yield match[1], f"exposed by {top.name}"
+            if path not in headers:
+                headers[path] = [cpp / h for h in INCLUDE.findall(source_text(path))]
+            pending.extend(headers[path])
+
+
 def public_surface(source, compiled):
     """Return public evidence by component and the set of preview-only components."""
     source = Path(source)
@@ -73,24 +94,8 @@ def public_surface(source, compiled):
         if component in components:
             reasons[component].add(reason)
 
-    headers = {}
-    for top in sorted(algo.glob("*.hpp")):
-        pending = [top]
-        visited = set()
-        while pending:
-            path = pending.pop()
-            if path in visited or not path.is_file():
-                continue
-            visited.add(path)
-            match = ALGO_INCLUDE.match(path.relative_to(cpp).as_posix())
-            if match and path == top:
-                add(match[1], "public header")
-            elif match and match[1] != top.stem:
-                add(match[1], f"exposed by {top.name}")
-            if path not in headers:
-                headers[path] = [cpp / h for h in INCLUDE.findall(source_text(path))]
-            pending.extend(headers[path])
-
+    for component, reason in public_header_evidence(cpp, algo):
+        add(component, reason)
     for path in (source / "docs/source/api/algorithms").rglob("*.rst"):
         for component in DOC_NAMESPACE.findall(source_text(path)):
             add(component, "documented")
