@@ -175,26 +175,6 @@ Centroids initialization can be done using these methods:
 Computation
 -----------
 
-Computation of the goal function includes computation of the
-Euclidean distance between vectors :math:`||x_j - m_i||`.
-The algorithm uses the following modification of the Euclidean
-distance between feature vectors :math:`a` and :math:`b`: :math:`d(a,b) = d_1(a,b) + d_2(a,b)`, where :math:`d_1` is computed
-for continuous features as
-
-.. math::
- {d}_{1}(a,b)=\sqrt{{\sum }_{k=1}^{{p}_{1}}{({a}_{k}-{b}_{k})}^{2}}
-
-and :math:`d_2` is computed for binary categorical features as
-
-.. math::
- {d}_{2}(a,b)=\gamma \sqrt{\sum _{k=1}^{{p}_{2}}{({a}_{k}-{b}_{k})}^{2}}
-
-In these equations, :math:`\gamma` γ weighs the impact of binary categorical
-features on the clustering, :math:`p_1` is the number of continuous
-features, and :math:`p_2` is the number of binary categorical
-features. Note that the algorithm does not support non-binary
-categorical features.
-
 The K-Means clustering algorithm computes centroids using Lloyd's
 method [Lloyd82]_.
 For each feature vector :math:`x_1, \ldots{} , x_k`, you can also
