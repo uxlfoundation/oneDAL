@@ -24,6 +24,7 @@
 #include "src/services/service_arrays.h"
 #include "src/services/service_data_utils.h"
 #include "src/services/service_defines.h"
+#include "src/services/service_profiler.h"
 #include "src/threading/threading.h"
 
 namespace daal
@@ -1177,6 +1178,7 @@ services::Status sortMstAndExtractClusters(DAAL_INT * mstFrom, DAAL_INT * mstTo,
                                            double clusterSelectionEpsilon = 0.0, size_t maxClusterSize = 0, algorithmFPType * probabilities = nullptr,
                                            algorithmFPType * singleLinkageTree = nullptr)
 {
+    DAAL_PROFILER_TASK(hdbscan.sort_mst_and_extract_clusters);
     labelCounter = 0;
     // `edgeCount` and `totalNodes` below wrap for `nRows == 0` and then become allocation lengths.
     if (nRows == 0)
@@ -1186,7 +1188,11 @@ services::Status sortMstAndExtractClusters(DAAL_INT * mstFrom, DAAL_INT * mstTo,
     const size_t edgeCount  = nRows - 1;
     const size_t totalNodes = 2 * nRows - 1;
 
-    services::Status status = sortMstEdges<algorithmFPType, cpu>(mstFrom, mstTo, mstWeights, edgeCount);
+    services::Status status;
+    {
+        DAAL_PROFILER_TASK(hdbscan.sort_mst);
+        status = sortMstEdges<algorithmFPType, cpu>(mstFrom, mstTo, mstWeights, edgeCount);
+    }
     DAAL_CHECK_STATUS_VAR(status);
 
     TArray<DAAL_INT, cpu> nodeSizeArr(totalNodes);
@@ -1200,8 +1206,11 @@ services::Status sortMstAndExtractClusters(DAAL_INT * mstFrom, DAAL_INT * mstTo,
     DAAL_CHECK_MALLOC(nodeSize && leftChild && rightChild && nodeWeight);
 
     DAAL_INT root = -1;
-    status        = buildDendrogramFromSortedMst<algorithmFPType, cpu>(mstFrom, mstTo, mstWeights, nRows, edgeCount, nodeSize, leftChild, rightChild,
-                                                                       nodeWeight, totalNodes, root);
+    {
+        DAAL_PROFILER_TASK(hdbscan.build_dendrogram);
+        status = buildDendrogramFromSortedMst<algorithmFPType, cpu>(mstFrom, mstTo, mstWeights, nRows, edgeCount, nodeSize, leftChild, rightChild,
+                                                                    nodeWeight, totalNodes, root);
+    }
     DAAL_CHECK_STATUS_VAR(status);
 
     if (root < 0)
@@ -1242,8 +1251,11 @@ services::Status sortMstAndExtractClusters(DAAL_INT * mstFrom, DAAL_INT * mstTo,
 
     const DAAL_INT mcs = static_cast<DAAL_INT>(minClusterSize);
     size_t nCondensed  = 0;
-    status = buildCondensedTree<algorithmFPType, cpu>(root, nRows, mcs, nodeSize, leftChild, rightChild, nodeWeight, dendroToCluster, condensed,
-                                                      condensedLambda, nextCid, nCondensed);
+    {
+        DAAL_PROFILER_TASK(hdbscan.build_condensed_tree);
+        status = buildCondensedTree<algorithmFPType, cpu>(root, nRows, mcs, nodeSize, leftChild, rightChild, nodeWeight, dendroToCluster, condensed,
+                                                          condensedLambda, nextCid, nCondensed);
+    }
     DAAL_CHECK_STATUS_VAR(status);
 
     const DAAL_INT nClusters = nextCid;
@@ -1253,10 +1265,14 @@ services::Status sortMstAndExtractClusters(DAAL_INT * mstFrom, DAAL_INT * mstTo,
     bool * isSelected = isSelectedArr.get();
     DAAL_CHECK_MALLOC(isSelected);
 
-    status = selectClusters<algorithmFPType, cpu>(condensed, condensedLambda, nCondensed, nRows, nClusters, rootCid, mcs, maxClusterSize,
-                                                  clusterSelection, allowSingleCluster, clusterSelectionEpsilon, isSelected);
+    {
+        DAAL_PROFILER_TASK(hdbscan.select_clusters);
+        status = selectClusters<algorithmFPType, cpu>(condensed, condensedLambda, nCondensed, nRows, nClusters, rootCid, mcs, maxClusterSize,
+                                                      clusterSelection, allowSingleCluster, clusterSelectionEpsilon, isSelected);
+    }
     DAAL_CHECK_STATUS_VAR(status);
 
+    DAAL_PROFILER_TASK(hdbscan.label_points);
     return labelPoints<algorithmFPType, cpu>(condensed, condensedLambda, nCondensed, nRows, leftChild, rightChild, dendroToCluster, isSelected,
                                              nClusters, rootCid, allowSingleCluster, clusterSelectionEpsilon, assignments, probabilities,
                                              labelCounter);

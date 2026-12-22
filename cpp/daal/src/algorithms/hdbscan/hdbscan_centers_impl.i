@@ -24,6 +24,7 @@
 #include "src/services/service_arrays.h"
 #include "src/services/service_data_utils.h"
 #include "src/services/service_defines.h"
+#include "src/services/service_profiler.h"
 #include "src/threading/threading.h"
 
 namespace daal
@@ -265,6 +266,7 @@ services::Status HDBSCANCentersKernel<algorithmFPType, cpu>::compute(const Numer
     {
         WriteOnlyRows<algorithmFPType, cpu> centroidRows(ntCentroids, 0, nClusters);
         DAAL_CHECK_BLOCK_STATUS(centroidRows);
+        DAAL_PROFILER_TASK(hdbscan.compute_centroids);
         services::Status status;
         DAAL_CHECK_STATUS(status, (computeCentroids<algorithmFPType, cpu>(data, labels, weights, nRows, nCols, nClusters, centroidRows.get())));
     }
@@ -272,6 +274,7 @@ services::Status HDBSCANCentersKernel<algorithmFPType, cpu>::compute(const Numer
     {
         WriteOnlyRows<algorithmFPType, cpu> medoidRows(ntMedoids, 0, nClusters);
         DAAL_CHECK_BLOCK_STATUS(medoidRows);
+        DAAL_PROFILER_TASK(hdbscan.compute_medoids);
         services::Status status;
         DAAL_CHECK_STATUS(status, (computeMedoids<algorithmFPType, cpu>(data, labels, weights, nRows, nCols, nClusters, pairwiseDistance,
                                                                         minkowskiDegree, medoidRows.get())));
