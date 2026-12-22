@@ -555,6 +555,12 @@ public:
             if (bNorms[j] != FPType(0)) continue;
             for (size_t i = 0; i < aSize; i++) res[i * bSize + j] = FPType(1);
         }
+        // Round-off puts the distance of nearly parallel rows slightly below 0, and of nearly
+        // antiparallel rows above 2; scikit-learn's cosine_distances clips to [0, 2].
+        for (size_t i = 0; i < aSize * bSize; i++)
+        {
+            res[i] = res[i] < FPType(0) ? FPType(0) : (res[i] > FPType(2) ? FPType(2) : res[i]);
+        }
         return s;
     }
 };
