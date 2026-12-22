@@ -135,12 +135,12 @@ services::Status PredictRegressionTaskBase<algorithmFPType, cpu>::run(algorithmF
             if (dim.nCols > 1 && nRowsToProcess >= tile && dim.nRowsTotal / tile >= nThreads && nTreesToUse > 1
                 && !_featHelper.hasUnorderedFeatures())
             {
-                const size_t tiles = (nRowsToProcess + tile - 1) / tile;
+                const size_t tiles   = (nRowsToProcess + tile - 1) / tile;
                 const auto visitTile = [&](size_t block) {
-                    const size_t first         = block * tile;
-                    const size_t count         = (nRowsToProcess - first < tile) ? nRowsToProcess - first : tile;
-                    algorithmFPType sums[64]   = {};
-                    const auto x               = xBD.get() + first * dim.nCols;
+                    const size_t first       = block * tile;
+                    const size_t count       = (nRowsToProcess - first < tile) ? nRowsToProcess - first : tile;
+                    algorithmFPType sums[64] = {};
+                    const auto x             = xBD.get() + first * dim.nCols;
                     for (size_t tree = iTree; tree < iTree + nTreesToUse; ++tree)
                     {
                         const auto root = static_cast<const dtrees::internal::DecisionTreeNode *>(_aTree[tree]->getArray());
