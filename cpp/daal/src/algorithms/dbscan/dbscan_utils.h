@@ -532,6 +532,28 @@ public:
     }
 
 private:
+    /// Whether `b` is within epsilon of `a`, decided as brute force does. For Minkowski, the
+    /// L_inf and L_1 distances bound it on both sides, so the powers are taken only between them.
+    bool isNeighbor(const FPType * a, const FPType * b, size_t dim, FPType epsP, FPType * scratch) const
+    {
+        if (_metric == PairwiseDistanceType::minkowski)
+        {
+            FPType maxDiff = FPType(0);
+            FPType sumDiff = FPType(0);
+            PRAGMA_OMP_SIMD_ARGS(reduction(max : maxDiff) reduction(+ : sumDiff))
+            for (size_t k = 0; k < dim; k++)
+            {
+                const FPType d = (a[k] > b[k]) ? a[k] - b[k] : b[k] - a[k];
+                maxDiff        = (d > maxDiff) ? d : maxDiff;
+                sumDiff += d;
+            }
+            // The margins leave the cases rounding could decide to the exact check.
+            if (maxDiff > _eps + _eps * FPType(1e-5)) return false;
+            if (sumDiff + sumDiff * FPType(1e-5) <= _eps) return true;
+        }
+        return poweredDistance<FPType, cpu>(_metric, _p, a, b, dim, scratch) <= epsP;
+    }
+
     /// Find the neighborhoods of the `n` rows `indices` of the input table, or of its first `n`
     /// rows when `indices` is null, through the tree. Each candidate the tree returns is checked
     /// against the powered epsilon, as in brute force.
@@ -567,11 +589,7 @@ private:
         const FPType * const outData = _tree.data();
         const FPType epsP            = poweredEpsilon<FPType, cpu>(_metric, _eps, _p);
 
-        TlsMem<FPType, cpu> tlsScratch(dim);
-        SafeStatus safeStat;
-        daal::threader_for(n, 1, [&](size_t i) {
-            FPType * const scratch = tlsScratch.local();
-            DAAL_CHECK_MALLOC_THR(scratch);
+        const auto processRow = [&](size_t i, FPType * scratch) {
             const size_t row                  = indices ? indices[i] : i;
             const FPType * const queryRow     = inData + row * dim;
             Neighborhood<FPType, cpu> & neigh = neighs[i];
@@ -579,12 +597,27 @@ private:
             bool failed = false;
             _tree.forEachCandidate(queryRow, _eps, [&](size_t j) {
                 // A row is always in its own neighborhood, as in brute force.
-                if ((sameTable && j == row) || poweredDistance<FPType, cpu>(_metric, _p, queryRow, outData + j * outDim, dim, scratch) <= epsP)
+                if ((sameTable && j == row) || isNeighbor(queryRow, outData + j * outDim, dim, epsP, scratch))
                 {
                     failed |= (neigh.add(j, weights ? weights[j] : FPType(1)) != 0);
                 }
             });
-            if (failed) safeStat.add(services::ErrorMemoryAllocationFailed);
+            return !failed;
+        };
+
+        // The memory-saving mode asks for one row at a time; a parallel loop costs more than it.
+        if (n < _serialQueryCount)
+        {
+            if (_scratch.size() < dim) DAAL_CHECK_MALLOC(_scratch.reset(dim));
+            for (size_t i = 0; i < n; i++) DAAL_CHECK_MALLOC(processRow(i, _scratch.get()));
+            return services::Status();
+        }
+        TlsMem<FPType, cpu> tlsScratch(dim);
+        SafeStatus safeStat;
+        daal::threader_for(n, 1, [&](size_t i) {
+            FPType * const scratch = tlsScratch.local();
+            DAAL_CHECK_MALLOC_THR(scratch);
+            if (!processRow(i, scratch)) safeStat.add(services::ErrorMemoryAllocationFailed);
         });
         return safeStat.detach();
     }
@@ -808,6 +841,8 @@ private:
     size_t _leafSize;
     TreeNeighborhoodIndex<FPType, cpu> _tree;
     bool _treeBuilt = false;
+    TArray<FPType, cpu> _scratch;
+    static const size_t _serialQueryCount = 64;
 };
 
 template <typename FPType, CpuType cpu>
