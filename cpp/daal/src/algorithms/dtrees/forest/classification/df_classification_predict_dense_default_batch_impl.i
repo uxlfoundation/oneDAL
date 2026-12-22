@@ -178,7 +178,7 @@ protected:
 
     Status predictByBlocksOfTrees(const size_t nTreesTotal, const DimType & dim, algorithmFPType * const aClsCounters);
 
-    Status publishOneRow(const double * votes, size_t nTrees);
+    Status writeOneRowResults(const double * votes, size_t nTrees);
 
     Status predictOneRowByAllTrees(const size_t nTreesTotal);
 
@@ -724,10 +724,10 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByAllTrees(const 
     return safeStat.detach();
 }
 
-// Acquire only when the complete row is ready. A converted write-only block
-// publishes its contents on release, even when a later acquisition fails.
+// Acquire each output block only when its row is ready to write.
+// Releasing a converted write-only block copies its contents into the table.
 template <typename FPType, typename Fill>
-DAAL_FORCEINLINE Status publishForestRow(NumericTable * table, Fill fill)
+DAAL_FORCEINLINE Status writeResultRow(NumericTable * table, Fill fill)
 {
     if (!table) return Status();
     if (auto * direct = dynamic_cast<HomogenNumericTable<FPType> *>(table))
@@ -743,14 +743,14 @@ DAAL_FORCEINLINE Status publishForestRow(NumericTable * table, Fill fill)
 }
 
 template <typename algorithmFPType, CpuType cpu>
-Status PredictClassificationTask<algorithmFPType, cpu>::publishOneRow(const double * votes, size_t nTrees)
+Status PredictClassificationTask<algorithmFPType, cpu>::writeOneRowResults(const double * votes, size_t nTrees)
 {
-    const Status status = publishForestRow<algorithmFPType>(_prob, [&](algorithmFPType * probabilities) {
+    const Status status = writeResultRow<algorithmFPType>(_prob, [&](algorithmFPType * probabilities) {
         PRAGMA_OMP_SIMD
         for (size_t j = 0; j < _nClasses; ++j) probabilities[j] = votes[j] / nTrees;
     });
     DAAL_CHECK_STATUS_VAR(status);
-    return publishForestRow<algorithmFPType>(
+    return writeResultRow<algorithmFPType>(
         _res, [&](algorithmFPType * label) { label[0] = algorithmFPType(services::internal::getMaxElementIndex<double, cpu>(votes, _nClasses)); });
 }
 
@@ -795,7 +795,7 @@ DAAL_FORCEINLINE Status PredictClassificationTask<algorithmFPType, cpu>::predict
     const Status step = predictByTreesWithoutConversion(0, nTreesTotal, x_ptr, prob_d);
     DAAL_CHECK_STATUS_VAR(step);
 
-    return publishOneRow(prob_d, nTreesTotal);
+    return writeOneRowResults(prob_d, nTreesTotal);
 }
 
 #if defined(__AVX512F__) && defined(DAAL_INTEL_CPP_COMPILER)
@@ -990,7 +990,7 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowB
         const Status step     = predictByTreesWithoutConversion(iTree, tailSize, x_ptr, prob_d);
         DAAL_CHECK_STATUS_VAR(step);
     }
-    return publishOneRow(prob_d, nTreesTotal);
+    return writeOneRowResults(prob_d, nTreesTotal);
 }
 #endif
 

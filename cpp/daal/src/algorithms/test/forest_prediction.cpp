@@ -72,7 +72,7 @@ struct Prediction
     }
 };
 
-TEST("Forest publishes converted outputs before compute returns", "[unit][forest][publish]")
+TEST("Forest writes converted outputs before compute returns", "[unit][forest][write_back]")
 {
     Prediction<float, double> state;
     state.batch.input.set(cp::model, makeForest(1));
@@ -133,7 +133,7 @@ struct OutputTable : HomogenNumericTable<double>
     int releases     = 0;
 };
 
-TEST("Forest reports output errors and never publishes an unwritten label", "[unit][forest][output_error]")
+TEST("Forest reports output errors and keeps the label when probability writes fail", "[unit][forest][output_error]")
 {
     for (int failure : { 0, 1, 2 })
     {
