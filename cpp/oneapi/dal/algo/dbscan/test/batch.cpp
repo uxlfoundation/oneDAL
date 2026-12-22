@@ -327,6 +327,75 @@ TEMPLATE_LIST_TEST_M(dbscan_batch_test,
 }
 
 TEMPLATE_LIST_TEST_M(dbscan_batch_test,
+                     "dbscan tree methods sum the weights as brute force does",
+                     "[dbscan][batch]",
+                     dbscan_tree_types) {
+    SKIP_IF(this->not_float64_friendly());
+    using float_t = std::tuple_element_t<0, TestType>;
+    using method_t = std::tuple_element_t<1, TestType>;
+
+    // One column, rows 32 down to 0, all within epsilon of each other: the tree visits them
+    // in an order other than the input one, which a rounded weight sum would show.
+    constexpr std::int64_t row_count = 33;
+    std::vector<float_t> x(row_count);
+    for (std::int64_t i = 0; i < row_count; i++) {
+        x[i] = float_t(row_count - 1 - i);
+    }
+    const auto x_table = homogen_table::wrap(x.data(), row_count, 1);
+    constexpr double epsilon = 64.0;
+    constexpr std::int64_t min_observations = 1;
+
+    // Fractional weights that reach exactly 1 only in some orders.
+    std::vector<float_t> fractional(row_count, float_t(0));
+    for (std::int64_t i = 0; i < 4; i++) {
+        fractional[i] = float_t(0.01);
+    }
+    fractional[row_count - 1] = float_t(0.96);
+
+    // Signed weights whose sum is 0 or 1 depending on whether the 1 is added before the big
+    // values cancel: the big value is exact, but adding 1 to it rounds the 1 away.
+    const float_t big = std::is_same_v<float_t, float> ? float_t(1e8) : float_t(1e17);
+    std::vector<float_t> cancelling(row_count, float_t(0));
+    cancelling[0] = float_t(1);
+    cancelling[1] = big;
+    cancelling[2] = -big;
+    std::vector<float_t> cancelling_last(row_count, float_t(0));
+    cancelling_last[row_count - 3] = float_t(1);
+    cancelling_last[row_count - 2] = big;
+    cancelling_last[row_count - 1] = -big;
+
+    const auto weights = GENERATE_COPY(fractional, cancelling, cancelling_last);
+    const std::int64_t leaf_size = GENERATE(1, 2, 4, 30);
+    const bool mem_save_mode = GENERATE(false, true);
+    CAPTURE(weights[0], weights[row_count - 1], leaf_size, mem_save_mode);
+    const auto w_table = homogen_table::wrap(weights.data(), row_count, 1);
+
+    const auto options = result_options::responses | result_options::core_flags;
+    // Without memory saving, brute force sums each neighborhood in input order.
+    const auto brute_desc =
+        dbscan::descriptor<float_t, dbscan::method::brute_force>(epsilon, min_observations)
+            .set_mem_save_mode(false)
+            .set_result_options(options);
+    const auto tree_desc = dbscan::descriptor<float_t, method_t>(epsilon, min_observations)
+                               .set_mem_save_mode(mem_save_mode)
+                               .set_leaf_size(leaf_size)
+                               .set_result_options(options);
+    const auto brute = te::compute(this->get_policy(), brute_desc, x_table, w_table);
+    const auto tree = te::compute(this->get_policy(), tree_desc, x_table, w_table);
+
+    REQUIRE(tree.get_cluster_count() == brute.get_cluster_count());
+    const auto tree_flags = row_accessor<const std::int32_t>(tree.get_core_flags()).pull();
+    const auto brute_flags = row_accessor<const std::int32_t>(brute.get_core_flags()).pull();
+    const auto tree_labels = row_accessor<const std::int32_t>(tree.get_responses()).pull();
+    const auto brute_labels = row_accessor<const std::int32_t>(brute.get_responses()).pull();
+    for (std::int64_t i = 0; i < row_count; i++) {
+        CAPTURE(i);
+        REQUIRE(tree_flags[i] == brute_flags[i]);
+        REQUIRE(tree_labels[i] == brute_labels[i]);
+    }
+}
+
+TEMPLATE_LIST_TEST_M(dbscan_batch_test,
                      "dbscan cosine metric handles zero rows like scikit-learn",
                      "[dbscan][batch]",
                      dbscan_types) {

@@ -34,6 +34,7 @@
 #include "src/externals/service_math.h"
 #include "src/algorithms/service_kernel_math.h"
 #include "src/algorithms/service_error_handling.h"
+#include "src/algorithms/service_sort.h"
 #include "src/algorithms/dbscan/dbscan_tree_neighborhood.h"
 
 using namespace daal::internal;
@@ -302,6 +303,17 @@ public:
     }
 
     void addWeight(FPType w) { _weight += w; }
+
+    /// Sort the entries from `begin` on and add their weights to `weightBefore` in that order,
+    /// as brute force adds them; rounding makes a weight sum depend on the order of its terms.
+    void sortAndReweigh(size_t begin, FPType weightBefore, const FPType * weights)
+    {
+        if (_countOnly || _size - begin < 2) return;
+        daal::algorithms::internal::qSort<size_t, cpu>(_size - begin, _values + begin);
+        FPType sum = weightBefore;
+        for (size_t k = begin; k < _size; k++) sum += weights[_values[k]];
+        _weight = sum;
+    }
 
     size_t get(size_t id) const { return _values[id]; }
 
@@ -594,7 +606,9 @@ private:
             const FPType * const queryRow     = inData + row * dim;
             Neighborhood<FPType, cpu> & neigh = neighs[i];
             if (doReset) neigh.reset();
-            bool failed = false;
+            const size_t begin        = neigh.size();
+            const FPType weightBefore = neigh.weight();
+            bool failed               = false;
             _tree.forEachCandidate(queryRow, _eps, [&](size_t j) {
                 // A row is always in its own neighborhood, as in brute force.
                 if ((sameTable && j == row) || isNeighbor(queryRow, outData + j * outDim, dim, epsP, scratch))
@@ -602,6 +616,8 @@ private:
                     failed |= (neigh.add(j, weights ? weights[j] : FPType(1)) != 0);
                 }
             });
+            // The tree visits the rows out of input order, so the weights are summed again in it.
+            if (weights && !failed) neigh.sortAndReweigh(begin, weightBefore, weights);
             return !failed;
         };
 
