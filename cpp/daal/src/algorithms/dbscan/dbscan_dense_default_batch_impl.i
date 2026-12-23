@@ -26,7 +26,6 @@
 
 #include "algorithms/dbscan/dbscan_types.h"
 #include "src/algorithms/dbscan/dbscan_utils.h"
-#include "src/services/service_memory_info.h"
 
 using namespace daal::internal;
 using namespace daal::services;
@@ -222,8 +221,8 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeNoMemSave(const N
 
     NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric, search, leafSize);
 
-    // Count the neighborhoods, then store them in one allocation of their exact size; a fit whose
-    // neighborhoods exceed the physical memory fails here instead of being killed when it fills them.
+    // Count the neighborhoods, then store them in one allocation of their exact size, so a fit the
+    // allocator refuses fails before any neighborhood is stored.
     for (size_t i = 0; i < nRows; i++) neighs[i].countOnly();
     DAAL_CHECK_STATUS_VAR(nEngine.queryFull(neighs.get()));
 
@@ -234,8 +233,6 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeNoMemSave(const N
         totalEntries += neighs[i].size();
     }
     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, totalEntries, sizeof(size_t));
-    const size_t physicalMemory = getPhysicalMemorySize();
-    DAAL_CHECK_MALLOC(physicalMemory == 0 || totalEntries * sizeof(size_t) <= physicalMemory);
     TArrayScalable<size_t, cpu> neighStorage(totalEntries);
     DAAL_CHECK_MALLOC(totalEntries == 0 || neighStorage.get());
 
