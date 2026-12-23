@@ -1,5 +1,10 @@
 load(
     "@onedal//dev/bazel/tests:analysis.bzl",
+    "algorithms_all_test",
+    "algorithms_gbt_test",
+    "algorithms_pca_test",
+    "algorithms_unknown_test",
+    "algorithms_wrong_case_test",
     "backend_aarch64_test",
     "backend_explicit_ref_test",
     "backend_probe",
@@ -41,6 +46,62 @@ dpc_lp64_test(
 dpc_ilp64_test(
     name = "dpc_ilp64_test",
     target_under_test = "@onedal//cpp/oneapi/dal/test/engine/mkl:mkl_dpc",
+)
+
+# --//dev/bazel/config:algorithms (Make CORE.ALGORITHMS.CUSTOM): the kernels linked into the DAAL
+# core. A selected algorithm links the kernels it depends on.
+algorithms_all_test(
+    name = "algorithms_all_test",
+    target_under_test = "@onedal//cpp/daal:all_algorithms",
+    linked = [
+        "kmeans",
+        "pca",
+        "svm",
+        "dtrees/gbt/regression",
+    ],
+)
+
+algorithms_pca_test(
+    name = "algorithms_pca_test",
+    target_under_test = "@onedal//cpp/daal:all_algorithms",
+    # Make's pca also pulls pca/transform, svd, covariance and normalization.
+    linked = [
+        "pca",
+        "pca/transform",
+        "svd",
+        "covariance",
+        "normalization/zscore",
+    ],
+    not_linked = [
+        "kmeans",
+        "svm",
+        "dtrees/gbt/regression",
+    ],
+)
+
+algorithms_gbt_test(
+    name = "algorithms_gbt_test",
+    target_under_test = "@onedal//cpp/daal:all_algorithms",
+    linked = [
+        "dtrees/gbt/regression",
+        "dtrees/gbt/classification",
+    ],
+    not_linked = [
+        "dtrees/forest/regression",
+        "kmeans",
+    ],
+)
+
+algorithms_unknown_test(
+    name = "algorithms_unknown_test",
+    target_under_test = "@onedal//cpp/daal:all_algorithms",
+    expected = "unknown DAAL algorithm 'kmeanz'",
+)
+
+algorithms_wrong_case_test(
+    name = "algorithms_wrong_case_test",
+    target_under_test = "@onedal//cpp/daal:all_algorithms",
+    expected = "unknown DAAL algorithm 'KmEanS'",
 )
 
 # --build_parameters_lib: auto and yes stage the parameter libraries, no folds them in.

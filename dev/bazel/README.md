@@ -505,6 +505,27 @@ of copying it — copying would dereference the `.so` version symlinks — so it
 output stays at `bazel-bin/release/daal/latest`, not `bazel-bin/release_all/...`.
 Scripts that need a fixed path should use `//:release` on those platforms.
 
+### Build a subset of the DAAL algorithms
+
+`--//dev/bazel/config:algorithms` is Make's `CORE.ALGORITHMS.CUSTOM`: a
+comma-separated list of DAAL algorithm names, and only the DAAL core library
+(`//cpp/daal`, `//:release`) changes, as in Make.
+
+```bash
+bazel build //:release --//dev/bazel/config:algorithms=pca,kmeans
+```
+
+- A name links that algorithm and the sub-algorithms under it: `pca` also
+  links `pca/transform`, `dtrees/gbt` links both GBT kernels.
+- The kernels an algorithm depends on come along through the kernel `deps` in
+  the BUILD files, not through Make's `makefile.lst` table. For `pca` that
+  links `qr` (through `svd`) and `engines` (a direct dep), and not
+  `normalization/minmax` or `pca/metrics`, which Make's table lists.
+- Empty (the default) links every algorithm.
+- An unknown name fails analysis and lists the valid names. Names are
+  case-sensitive, as Make's directory names are: `KMeans` is unknown.
+- The analysis tests `algorithms_*` in `dev/bazel/tests` check the linked set.
+
 ### Release validation and platform helpers
 
 Nightly CI builds Make and Bazel releases on both Linux and Windows, then uses
@@ -990,34 +1011,35 @@ pkg-config, and Bazel metadata for the folded layout.
 
 ## Make → Bazel Flag Reference
 
-| Make option                    | Bazel equivalent                                             | Notes                                                                      |
-|--------------------------------|--------------------------------------------------------------|----------------------------------------------------------------------------|
-| `BUILD_PARAMETERS_LIB=yes\|no` | `--build_parameters_lib=yes\|no`                             | `auto` keeps non-Windows `yes` / Windows `no`; Windows `yes` unsupported   |
-| `REQDBG=yes`                   | `--config=dbg`                                               | Debug symbols + assertions                                                 |
-| `REQDBG=symbols`               | `--config=dbg-symbols`                                       | Debug symbols only                                                         |
-| `REQSAN=address`               | `--config=asan`                                              | AddressSanitizer                                                           |
-| `REQSAN=static`                | `--config=asan-static`                                       | ASan with static libasan                                                   |
-| `REQSAN=leak`                  | `--config=lsan`                                              | LeakSanitizer; Linux host builds only; compiler support required           |
-| `REQSAN=thread`                | `--config=tsan`                                              | ThreadSanitizer                                                            |
-| `REQSAN=undefined`             | `--config=ubsan`                                             | UBSan                                                                      |
-| `REQSAN=memory`                | `--config=msan`                                              | MemorySanitizer (Clang/LLVM + lld; instrumented dependencies recommended)  |
-| `REQSAN=type`                  | `--config=type`                                              | TypeSanitizer; Clang-only; GCC/ICPX unsupported                            |
-| `STDALLOC=yes`                  | `--stdalloc=true`                                            | Allocator-selection equivalent for Linux DAAL core objects; threading objects unchanged. Make ICX also adds `-static-libstdc++` |
-| `CODE_COVERAGE=yes`            | `--code_coverage=true`                                       | Linux with host compiler ID `icx`/`icpx`; Make-equivalent action-local flags |
-| `COMPILER=gnu`                 | `CC=gcc bazel build ...`                                     | Override compiler via `CC` env                                             |
-| `OPTFLAG=O2`                   | `--copt=-O2`                                                 | Override optimization level                                                |
-| `COPT=-flag`                   | `--copt=-flag` (C+C++) / `--cxxopt=-flag` (C++ only)         | Arbitrary compiler flag                                                    |
-| `REQCPU="avx2 avx512"`         | `--cpu="avx2 avx512"`                                        | ISA selection; space-separated, `sse2` baseline added on x86 only (`PLAT` selects the platform, not the ISA) |
-| Full CPU ISA release coverage  | `bazel build //:release --cpu=all`                           | Build all supported CPU ISA variants                                       |
-| `MSVC_RUNTIME_VERSION=release` | `<default>`                                                  | Windows release CRT (`-MD`); unsuffixed library names                      |
-| `MSVC_RUNTIME_VERSION=debug`   | `--config=mdd`                                               | Windows debug CRT (`-MDd`); `d`-suffixed library names                     |
-| Both runtimes in one tree      | `bazel build //:release_all`                                 | Windows only; equals `//:release` elsewhere                                |
-| `prepare_dal_nuget.sh --build-nupkg yes` | `bazel build //:nupkg`                              | NuGet `.nupkg` for redist, devel and static on Linux and Windows hosts (no macOS package yet); on Linux the member list and text members are compared with Make by `dev/release_tests/compare_nupkg.py` in CI |
-| `PLAT=lnxarm`                  | `--platforms=@config//:linux_aarch64 CC=aarch64-linux-gnu-gcc`| Cross-compile to Linux AArch64 (ref backend only)                          |
-| `PLAT=lnxriscv64`              | `--platforms=@config//:linux_riscv64 CC=riscv64-linux-gnu-gcc`| Cross-compile to Linux RISC-V64 (ref backend only)                         |
-| `PLAT=winarm`                  | `--platforms=@config//:windows_arm64`                        | Windows ARM64 with `clang-cl` (ref backend only); off an ARM64 host also `CC="clang-cl --target=aarch64-pc-windows-msvc"` |
-| `COMPILER=clang` (Windows)     | `ONEDAL_WIN_COMPILER=clang bazel build ...`                   | `clang-cl` + `lld-link` + `llvm-lib`; implied when targeting Windows ARM64, untested on x86_64 (Make has no `COMPILER.win.clang` for it either) |
-| `RNG_BACKEND=openrng`          | `--rng_backend=openrng --backend_config=ref`                  | Use OpenRNG instead of the ref RNG (ref backend only; needs `OPENRNGROOT`) |
+| Make option                           | Bazel equivalent                                               | Notes                                                                                                                                           |
+|---------------------------------------|----------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| `BUILD_PARAMETERS_LIB=yes\|no`        | `--build_parameters_lib=yes\|no`                               | `auto` keeps non-Windows `yes` / Windows `no`; Windows `yes` unsupported                                                                        |
+| `REQDBG=yes`                          | `--config=dbg`                                                 | Debug symbols + assertions                                                                                                                      |
+| `REQDBG=symbols`                      | `--config=dbg-symbols`                                         | Debug symbols only                                                                                                                              |
+| `REQSAN=address`                      | `--config=asan`                                                | AddressSanitizer                                                                                                                                |
+| `REQSAN=static`                       | `--config=asan-static`                                         | ASan with static libasan                                                                                                                        |
+| `REQSAN=leak`                         | `--config=lsan`                                                | LeakSanitizer; Linux host builds only; compiler support required                                                                                |
+| `REQSAN=thread`                       | `--config=tsan`                                                | ThreadSanitizer                                                                                                                                 |
+| `REQSAN=undefined`                    | `--config=ubsan`                                               | UBSan                                                                                                                                           |
+| `REQSAN=memory`                       | `--config=msan`                                                | MemorySanitizer (Clang/LLVM + lld; instrumented dependencies recommended)                                                                       |
+| `REQSAN=type`                         | `--config=type`                                                | TypeSanitizer; Clang-only; GCC/ICPX unsupported                                                                                                 |
+| `STDALLOC=yes`                        | `--stdalloc=true`                                              | Allocator-selection equivalent for Linux DAAL core objects; threading objects unchanged. Make ICX also adds `-static-libstdc++`                 |
+| `CODE_COVERAGE=yes`                   | `--code_coverage=true`                                         | Linux with host compiler ID `icx`/`icpx`; Make-equivalent action-local flags                                                                    |
+| `COMPILER=gnu`                        | `CC=gcc bazel build ...`                                       | Override compiler via `CC` env                                                                                                                  |
+| `OPTFLAG=O2`                          | `--copt=-O2`                                                   | Override optimization level                                                                                                                     |
+| `COPT=-flag`                          | `--copt=-flag` (C+C++) / `--cxxopt=-flag` (C++ only)           | Arbitrary compiler flag                                                                                                                         |
+| `REQCPU="avx2 avx512"`                | `--cpu="avx2 avx512"`                                          | ISA selection; space-separated, `sse2` baseline added on x86 only (`PLAT` selects the platform, not the ISA)                                    |
+| Full CPU ISA release coverage         | `bazel build //:release --cpu=all`                             | Build all supported CPU ISA variants                                                                                                            |
+| `MSVC_RUNTIME_VERSION=release`        | `<default>`                                                    | Windows release CRT (`-MD`); unsuffixed library names                                                                                           |
+| `MSVC_RUNTIME_VERSION=debug`          | `--config=mdd`                                                 | Windows debug CRT (`-MDd`); `d`-suffixed library names                                                                                          |
+| Both runtimes in one tree             | `bazel build //:release_all`                                   | Windows only; equals `//:release` elsewhere                                                                                                     |
+| `prepare_dal_nuget.sh`                | `bazel build //:nupkg`                                         | NuGet redist, devel and static packages on Linux and Windows hosts; CI compares Linux with Make (`dev/release_tests/compare_nupkg.py`)          |
+| `PLAT=lnxarm`                         | `--platforms=@config//:linux_aarch64 CC=aarch64-linux-gnu-gcc` | Cross-compile to Linux AArch64 (ref backend only)                                                                                               |
+| `PLAT=lnxriscv64`                     | `--platforms=@config//:linux_riscv64 CC=riscv64-linux-gnu-gcc` | Cross-compile to Linux RISC-V64 (ref backend only)                                                                                              |
+| `PLAT=winarm`                         | `--platforms=@config//:windows_arm64`                          | Windows ARM64 with `clang-cl` (ref backend only); off an ARM64 host also `CC="clang-cl --target=aarch64-pc-windows-msvc"`                       |
+| `COMPILER=clang` (Windows)            | `ONEDAL_WIN_COMPILER=clang bazel build ...`                    | `clang-cl` + `lld-link` + `llvm-lib`; implied when targeting Windows ARM64, untested on x86_64 (Make has no `COMPILER.win.clang` for it either) |
+| `RNG_BACKEND=openrng`                 | `--rng_backend=openrng --backend_config=ref`                   | Use OpenRNG instead of the ref RNG (ref backend only; needs `OPENRNGROOT`)                                                                      |
+| `CORE.ALGORITHMS.CUSTOM="pca kmeans"` | `--//dev/bazel/config:algorithms=pca,kmeans`                   | Link only these DAAL algorithms; see [Build a subset of the DAAL algorithms](#build-a-subset-of-the-daal-algorithms)                            |
 
 With `--code_coverage=true`, Bazel keeps instrumentation on oneDAL-owned
 actions instead of forwarding global `--copt`/`--linkopt` values into external
