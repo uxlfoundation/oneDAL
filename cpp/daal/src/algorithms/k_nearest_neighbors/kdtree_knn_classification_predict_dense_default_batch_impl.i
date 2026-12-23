@@ -60,7 +60,10 @@ struct SearchNode
 {
     size_t nodeIndex;
     algorithmFpType minDistance;
-    DAAL_UINT64 cutColumns; // Columns that minDistance accounts for, one bit per column index modulo 64.
+    // Columns that minDistance accounts for, one bit per column. Columns that share a bit are treated as one:
+    // their offsets are not summed, so minDistance can only get smaller and no neighbor is missed.
+    DAAL_UINT64 cutColumns;
+    static constexpr size_t cutColumnBits = sizeof(DAAL_UINT64) * 8;
 };
 
 template <typename algorithmFpType, CpuType cpu>
@@ -419,7 +422,7 @@ void KNNClassificationPredictKernel<algorithmFpType, defaultDense, cpu>::findNea
                 val -= node->cutPoint;
 
                 // A second cut of the same column must not add its offset on top of the first one.
-                const DAAL_UINT64 cutColumn = static_cast<DAAL_UINT64>(1) << (node->dimension % 64);
+                const DAAL_UINT64 cutColumn = static_cast<DAAL_UINT64>(1) << (node->dimension % SearchNode<algorithmFpType>::cutColumnBits);
                 toPush.minDistance          = (cur.cutColumns & cutColumn) ? max<cpu>(cur.minDistance, val * val) : cur.minDistance + val * val;
                 toPush.cutColumns           = cur.cutColumns | cutColumn;
                 stack.push(toPush);

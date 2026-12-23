@@ -274,7 +274,8 @@ KNN_CLS_SYNTHETIC_TEST("knn kd-tree distances with repeated values in a column")
     constexpr std::int64_t high_row_count = 30;
     constexpr std::int64_t k = 5;
 
-    // With no low rows the repeated value is the smallest one in the column.
+    // With no low rows only the split at the median is tested: every path cuts the column on one side.
+    // With low rows a path can cut it on both sides, which also tests the distance bound of the search.
     const std::int64_t low_row_count = GENERATE(0, 30);
 
     CAPTURE(train_row_count, infer_row_count, column_count, high_row_count, low_row_count, k);
@@ -282,23 +283,25 @@ KNN_CLS_SYNTHETIC_TEST("knn kd-tree distances with repeated values in a column")
     std::mt19937 rng(7777);
     std::uniform_real_distribution<float_t> uniform(-1, 1);
 
-    std::vector<float_t> train(train_row_count * column_count);
+    std::vector<float_t> train_data(train_row_count * column_count);
     for (std::int64_t i = 0; i < train_row_count; ++i) {
         const bool is_high = i < high_row_count;
         const bool is_low = !is_high && i < high_row_count + low_row_count;
-        train[i * column_count] = is_high ? 3 : (is_low ? -3 : 0);
-        train[i * column_count + 1] = uniform(rng);
+        train_data[i * column_count] = is_high ? 3 : (is_low ? -3 : 0);
+        train_data[i * column_count + 1] = uniform(rng);
     }
 
     // Half of the queries are at the high value, the others beside the repeated one.
-    std::vector<float_t> infer(infer_row_count * column_count);
+    std::vector<float_t> infer_data(infer_row_count * column_count);
     for (std::int64_t i = 0; i < infer_row_count; ++i) {
-        infer[i * column_count] = i % 2 == 0 ? 3 : 1;
-        infer[i * column_count + 1] = uniform(rng);
+        infer_data[i * column_count] = i % 2 == 0 ? 3 : 1;
+        infer_data[i * column_count + 1] = uniform(rng);
     }
 
-    const auto x_train_table = homogen_table::wrap(train.data(), train_row_count, column_count);
-    const auto x_infer_table = homogen_table::wrap(infer.data(), infer_row_count, column_count);
+    const auto x_train_table =
+        homogen_table::wrap(train_data.data(), train_row_count, column_count);
+    const auto x_infer_table =
+        homogen_table::wrap(infer_data.data(), infer_row_count, column_count);
     const auto y_train_table = this->arange(train_row_count);
 
     const auto knn_desc = this->get_descriptor(train_row_count, k);
@@ -308,19 +311,25 @@ KNN_CLS_SYNTHETIC_TEST("knn kd-tree distances with repeated values in a column")
 
     const auto distances = row_accessor<const float_t>(infer_result.get_distances()).pull();
 
-    // A missed neighbor is replaced by a farther row, so the largest of the k distances is enough.
+    const double tol = te::get_tolerance<float_t>(1e-6, 1e-14);
+
     std::vector<float_t> reference(train_row_count);
     for (std::int64_t j = 0; j < infer_row_count; ++j) {
         for (std::int64_t i = 0; i < train_row_count; ++i) {
-            reference[i] = std::hypot(infer[j * column_count] - train[i * column_count],
-                                      infer[j * column_count + 1] - train[i * column_count + 1]);
+            const float_t d0 = infer_data[j * column_count] - train_data[i * column_count];
+            const float_t d1 = infer_data[j * column_count + 1] - train_data[i * column_count + 1];
+            reference[i] = std::sqrt(d0 * d0 + d1 * d1);
         }
-        std::nth_element(reference.begin(), reference.begin() + k - 1, reference.end());
-        const float_t expected = reference[k - 1];
+        std::partial_sort(reference.begin(), reference.begin() + k, reference.end());
+
         const float_t* const row = distances.get_data() + j * k;
-        const float_t actual = *std::max_element(row, row + k);
-        CAPTURE(j, expected, actual);
-        REQUIRE(std::abs(actual - expected) < 1e-4);
+        std::vector<float_t> actual(row, row + k);
+        std::sort(actual.begin(), actual.end());
+
+        for (std::int64_t i = 0; i < k; ++i) {
+            CAPTURE(j, i, reference[i], actual[i]);
+            REQUIRE(std::abs(actual[i] - reference[i]) < tol);
+        }
     }
 }
 
