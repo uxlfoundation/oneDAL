@@ -20,9 +20,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
 #include <limits>
 #include <string>
 #include <type_traits>
@@ -34,6 +31,7 @@
 #include "oneapi/dal/exceptions.hpp"
 #include "oneapi/dal/test/engine/bench/config.hpp"
 #include "oneapi/dal/test/engine/bench/data_generation.hpp"
+#include "oneapi/dal/test/engine/bench/dataset.hpp"
 #include "oneapi/dal/test/engine/policy.hpp"
 
 namespace oneapi::dal::test::bench {
@@ -91,28 +89,17 @@ inline void report_flops(benchmark::State& state, double operation_count) {
         benchmark::Counter(operation_count, benchmark::Counter::kIsIterationInvariantRate);
 }
 
-/// Resolve external benchmark inputs outside the timed loop, before invoking a format reader.
-inline std::filesystem::path external_dataset(benchmark::State& state) {
-    const char* name = std::getenv("ONEDAL_BENCHMARK_DATASET");
-    if (!name || !*name) {
-        state.SkipWithMessage("Set ONEDAL_BENCHMARK_DATASET to run this case");
-        return {};
+/// The data from the file of the argument `dataset`, or without it uniform data from the arguments
+/// `rows`, `cols` and `is_column_major`. The table is empty when the file cannot be read.
+template <typename Float>
+inline table get_data(benchmark::State& state) {
+    if (has_arg(state, "dataset")) {
+        return read_dataset<Float>(state);
     }
-    std::filesystem::path path{ name };
-    if (path.is_relative()) {
-        const char* root = std::getenv("DAAL_DATASETS");
-        if (!root || !*root) {
-            state.SkipWithError("Set DAAL_DATASETS or use an absolute dataset path");
-            return {};
-        }
-        path = std::filesystem::path{ root } / path;
-    }
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error) || !std::ifstream{ path }) {
-        state.SkipWithError("Cannot open benchmark dataset: " + path.string());
-        return {};
-    }
-    return path;
+    return make_uniform_table<Float>(get_arg(state, "rows"),
+                                     get_arg(state, "cols"),
+                                     777,
+                                     get_layout(state));
 }
 
 #ifdef ONEDAL_DATA_PARALLEL

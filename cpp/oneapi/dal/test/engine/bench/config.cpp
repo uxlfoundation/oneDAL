@@ -42,6 +42,12 @@ static std::vector<config_request>& get_requests() {
     return requests;
 }
 
+/// The values of the arguments `dataset`; an argument is an index in this list.
+static std::vector<std::string>& get_dataset_names() {
+    static std::vector<std::string> names;
+    return names;
+}
+
 /// The objects of an entry, which is one object or a list of them.
 static std::vector<json> get_objects(const json& config, const std::string& entry) {
     const auto it = config.find(entry);
@@ -90,7 +96,20 @@ static std::vector<std::int64_t> get_values(const json& args, const std::string&
     }
     std::vector<std::int64_t> values;
     for (const auto& value : *it) {
-        if (value.is_boolean()) {
+        if (name == "dataset") {
+            if (!value.is_string()) {
+                throw std::runtime_error("'dataset' has a value " + value.dump() +
+                                         ", not a file name");
+            }
+            auto& names = get_dataset_names();
+            const auto file = value.get<std::string>();
+            const auto position = std::find(names.begin(), names.end(), file);
+            values.push_back(std::distance(names.begin(), position));
+            if (position == names.end()) {
+                names.push_back(file);
+            }
+        }
+        else if (value.is_boolean()) {
             values.push_back(value.get<bool>());
         }
         else if (value.is_number_integer()) {
@@ -133,19 +152,32 @@ void args_from_config(benchmark::internal::Benchmark* b, const std::string& entr
     get_requests().push_back({ b, entry, {} });
 }
 
-std::int64_t get_arg(const benchmark::State& state, const std::string& name) {
+static const config_request& get_request(const benchmark::State& state) {
     for (const auto& request : get_requests()) {
-        if (request.b->GetName() != state.name()) {
-            continue;
+        if (request.b->GetName() == state.name()) {
+            return request;
         }
-        const auto& names = request.names;
-        const auto it = std::find(names.begin(), names.end(), name);
-        if (it == names.end()) {
-            throw std::runtime_error(request.entry + ": no argument '" + name + "'");
-        }
-        return state.range(std::distance(names.begin(), it));
     }
     throw std::runtime_error(state.name() + " does not take its arguments from a file");
+}
+
+bool has_arg(const benchmark::State& state, const std::string& name) {
+    const auto& names = get_request(state).names;
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+std::int64_t get_arg(const benchmark::State& state, const std::string& name) {
+    const auto& request = get_request(state);
+    const auto& names = request.names;
+    const auto it = std::find(names.begin(), names.end(), name);
+    if (it == names.end()) {
+        throw std::runtime_error(request.entry + ": no argument '" + name + "'");
+    }
+    return state.range(std::distance(names.begin(), it));
+}
+
+std::string get_dataset_name(const benchmark::State& state) {
+    return get_dataset_names().at(get_arg(state, "dataset"));
 }
 
 void load_config(const std::string& path) {

@@ -28,15 +28,18 @@ dal_test_module(
         "bench.hpp",
         "config.hpp",
         "data_generation.hpp",
+        "dataset.hpp",
     ],
     srcs = [
         "main.cpp",
         "config.cpp",
         "data_generation.cpp",
+        "dataset.cpp",
     ],
     dal_deps = [
         "@onedal//cpp/oneapi/dal:common",
         "@onedal//cpp/oneapi/dal:table",
+        "@onedal//cpp/oneapi/dal/io:csv",
     ],
     dal_test_deps = [
         "@onedal//cpp/oneapi/dal/test/engine:common",

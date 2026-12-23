@@ -82,7 +82,6 @@ dal_benchmark_suite(
     name = "benchmarks",
     srcs = glob(["bench/*.cpp"]),
     dal_deps = [
-        "@onedal//cpp/oneapi/dal/io:csv",
         ":covariance",
     ],
 )

@@ -689,23 +689,6 @@ TEST("my test that uses external dataset", "[external-dataset]") {
 }
 ```
 
-### Benchmark covariance on an external dataset
-
-Set `ONEDAL_BENCHMARK_DATASET` to an absolute path or to a filename relative
-to `DAAL_DATASETS`. Use a headerless numeric CSV with at least two rows.
-
-```sh
-export DAAL_DATASETS="$HOME/datasets"
-ONEDAL_BENCHMARK_DATASET=features.csv bazel run --config=host \
-  //cpp/oneapi/dal/algo/covariance:bench_compute_host -- --benchmark_filter=covariance_csv
-```
-
-The float and double cases read the file and warm up before timing. Without
-a dataset they skip. A missing file or unsupported extension produces a
-case error with the path. Synthetic cases keep their generated inputs.
-Other benchmarks can use `test::bench::external_dataset(state)` to check the
-path before calling their own reader.
-
 ### Benchmark arguments in a file
 
 A benchmark that calls `test::bench::configure` takes its arguments from the JSON file of
@@ -717,6 +700,20 @@ does not rebuild the benchmark. Use an absolute path to run with another file:
 bazel run --config=host //cpp/oneapi/dal/algo/linear_regression:bench_train_host -- \
   --bench_config="$PWD/my_arguments.json"
 ```
+
+### Benchmarks on data from files
+
+`"dataset": ["file.csv"]` instead of `rows`, `cols` and `is_column_major` runs a benchmark that calls
+`test::bench::get_data` on files from the folder `ONEDAL_BENCHMARK_DATASET`. The files are CSV with
+only numbers, without a header. `bench/dataset.json` of covariance uses files from `data/`:
+
+```sh
+ONEDAL_BENCHMARK_DATASET="$PWD/data" bazel run --config=host \
+  //cpp/oneapi/dal/algo/covariance:bench_compute_host -- \
+  --bench_config="$PWD/cpp/oneapi/dal/algo/covariance/bench/dataset.json"
+```
+
+A file that cannot be read is an error of its cases only.
 
 ### CPU variant ISA flags
 `isa_flags_*_test` in `dev/bazel/tests/analysis.bzl` check the compile actions of each CPU variant

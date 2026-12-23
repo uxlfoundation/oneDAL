@@ -29,12 +29,14 @@ static void covariance_online(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
+    const auto x = tb::get_data<Float>(state);
+    if (!x.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
     const std::int64_t blocks = tb::get_arg(state, "blocks");
-    const auto xs = tb::split_table_by_rows<Float>(
-        tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state)),
-        blocks);
+    const auto xs = tb::split_table_by_rows<Float>(x, blocks);
     const auto desc = descriptor<Float, method::dense>{};
     const auto run = [&] {
         partial_compute_result<> partial;
