@@ -27,31 +27,25 @@ static void rbf_kernel_dense(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t x_rows = state.range(0);
-    const std::int64_t y_rows = state.range(1);
-    const std::int64_t cols = state.range(2);
-    const auto x = tb::make_uniform_table<Float>(x_rows, cols);
-    const auto y = tb::make_uniform_table<Float>(y_rows, cols, 42);
+    const std::int64_t x_rows = tb::get_arg(state, "x_rows");
+    const std::int64_t y_rows = tb::get_arg(state, "y_rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const auto layout = tb::get_layout(state);
+    const auto x = tb::make_uniform_table<Float>(x_rows, cols, 777, layout);
+    const auto y = tb::make_uniform_table<Float>(y_rows, cols, 42, layout);
     const auto desc = descriptor<Float, method::dense>{};
-    if (!tb::supported(state, [&] {
-            tb::compute(desc, x, y);
-        })) {
+    const auto run = [&] {
+        return tb::compute(desc, x, y);
+    };
+    if (!tb::supported(state, run)) {
         return;
     }
-    for (auto _ : state) {
-        auto result = tb::compute(desc, x, y);
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, run);
     state.SetItemsProcessed(state.iterations() * x_rows * y_rows);
 }
 
 static void shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "x_rows", "y_rows", "cols" });
-    b->Args({ 10000, 10000, 20 });
-    b->Args({ 10000, 1000, 1000 });
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    b->MinWarmUpTime(0.1);
+    tb::configure(b, "rbf_kernel_dense");
 }
 
 BENCHMARK(rbf_kernel_dense<float>)->Apply(shapes);

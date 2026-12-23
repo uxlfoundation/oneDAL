@@ -27,30 +27,23 @@ static void basic_statistics_sparse(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const std::int64_t nnz = state.range(2);
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const std::int64_t nnz = tb::get_arg(state, "nnz");
     const auto x = tb::make_random_csr<Float>(rows, cols, nnz);
     const auto desc = descriptor<Float, method::sparse>{};
-    if (!tb::supported(state, [&] {
-            tb::compute(desc, x);
-        })) {
+    const auto run = [&] {
+        return tb::compute(desc, x);
+    };
+    if (!tb::supported(state, run)) {
         return;
     }
-    for (auto _ : state) {
-        auto result = tb::compute(desc, x);
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, run);
     state.SetItemsProcessed(state.iterations() * rows * nnz);
 }
 
 static void shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols", "nnz" });
-    b->Args({ 1000000, 1000, 10 });
-    b->Args({ 100000, 10000, 100 });
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    b->MinWarmUpTime(0.1);
+    tb::configure(b, "basic_statistics_sparse");
 }
 
 BENCHMARK(basic_statistics_sparse<float>)->Apply(shapes);

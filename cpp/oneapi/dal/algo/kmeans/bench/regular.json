@@ -1,0 +1,25 @@
+{
+    "kmeans_lloyd_train": [
+        {
+            "rows": [400000],
+            "cols": [24],
+            "clusters": [10],
+            "max_iterations": [10],
+            "is_column_major": [false]
+        },
+        {
+            "rows": [100000],
+            "cols": [50],
+            "clusters": [20, 30],
+            "max_iterations": [10],
+            "is_column_major": [false]
+        },
+        {
+            "rows": [1000000],
+            "cols": [40],
+            "clusters": [10],
+            "max_iterations": [10],
+            "is_column_major": [false]
+        }
+    ]
+}

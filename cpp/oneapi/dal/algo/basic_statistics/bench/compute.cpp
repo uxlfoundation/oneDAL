@@ -26,30 +26,24 @@ static void basic_statistics_dense(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
     // All statistics (the default result options).
     const auto desc = descriptor<Float, method::dense>{};
-    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
-    tb::compute(desc, x);
-    for (auto _ : state) {
-        auto result = tb::compute(desc, x);
-        benchmark::DoNotOptimize(result);
+    const auto run = [&] {
+        return tb::compute(desc, x);
+    };
+    if (!tb::supported(state, run)) {
+        return;
     }
+    tb::measure(state, run);
     state.SetItemsProcessed(state.iterations() * rows);
     state.SetBytesProcessed(state.iterations() * rows * cols * sizeof(Float));
 }
 
 static void shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols" });
-    b->Args({ 1000000, 20 });
-    b->Args({ 100000, 100 });
-    b->Args({ 10000, 1000 });
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    // The first DPC++ call JIT-compiles the kernels; keep it out of the timing.
-    b->MinWarmUpTime(0.1);
+    tb::configure(b, "basic_statistics_dense");
 }
 
 BENCHMARK(basic_statistics_dense<float>)->Apply(shapes);

@@ -26,30 +26,23 @@ static void kmeans_init(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const std::int64_t k = state.range(2);
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
-    const auto desc = descriptor<Float, Method>{ k };
-    if (!tb::supported(state, [&] {
-            tb::compute(desc, x);
-        })) {
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const std::int64_t clusters = tb::get_arg(state, "clusters");
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
+    const auto desc = descriptor<Float, Method>{ clusters };
+    const auto run = [&] {
+        return tb::compute(desc, x);
+    };
+    if (!tb::supported(state, run)) {
         return;
     }
-    for (auto _ : state) {
-        auto result = tb::compute(desc, x);
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, run);
     state.SetItemsProcessed(state.iterations() * rows);
 }
 
 static void shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols", "k" });
-    b->Args({ 100000, 50, 20 });
-    b->Args({ 1000000, 20, 10 });
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    b->MinWarmUpTime(0.1);
+    tb::configure(b, "kmeans_init");
 }
 
 // Methods without an implementation for the device are reported as skipped.

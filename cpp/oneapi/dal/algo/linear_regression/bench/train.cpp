@@ -14,8 +14,6 @@
 * limitations under the License.
 *******************************************************************************/
 
-#include <limits>
-
 #include "oneapi/dal/algo/linear_regression/finalize_train.hpp"
 #include "oneapi/dal/algo/linear_regression/infer.hpp"
 #include "oneapi/dal/algo/linear_regression/partial_train.hpp"
@@ -26,22 +24,6 @@ namespace oneapi::dal::linear_regression::bench {
 
 namespace tb = oneapi::dal::test::bench;
 
-// A fixed count: Google Benchmark otherwise repeats a case, with its data setup, to fill 0.5 s.
-constexpr std::int64_t iteration_count = 10;
-
-/// Sets the CPU hyperparameters from the arguments of `state`.
-/// They do not affect the performance of batch ridge regression, which ignores them.
-[[maybe_unused]] static void set_cpu_hyperparameters(
-    detail::train_parameters<task::regression>& params,
-    const benchmark::State& state) {
-    const bool is_blocked(tb::get_arg(state, "is_blocked_path"));
-    // The rows are split into blocks when the number of columns is below both limits.
-    const std::int64_t max_cols = is_blocked ? std::numeric_limits<std::int64_t>::max() : 1;
-    params.set_cpu_macro_block(tb::get_arg(state, "cpu_block_size"));
-    params.set_cpu_max_cols_batched(max_cols);
-    params.set_cpu_small_rows_max_cols_batched(max_cols);
-}
-
 // With an intercept; the constructor, as set_compute_intercept() does not compile (const, no such base member).
 template <typename Float>
 static auto make_descriptor(bool is_ridge) {
@@ -49,11 +31,7 @@ static auto make_descriptor(bool is_ridge) {
     return is_ridge ? descriptor_t{ true, 1.0 } : descriptor_t{ true };
 }
 
-static data_layout get_layout(bool is_column_major) {
-    return is_column_major ? data_layout::column_major : data_layout::row_major;
-}
-
-/// Reports the FLOPS of the normal equations method, additions and multiplications counted separately:
+/// Reports the FLOPS of the normal equations method:
 /// X^T * X and X^T * Y, then the Cholesky decomposition and the triangular solves.
 static void set_train_flops(benchmark::State& state,
                             std::int64_t rows,
@@ -63,8 +41,7 @@ static void set_train_flops(benchmark::State& state,
     const double p = cols + 1; // with the intercept
     const double r = responses;
     const double flops = n * p * p + 2 * n * p * r + p * p * p / 3 + 2 * p * p * r;
-    state.counters["FLOPS"] =
-        benchmark::Counter(flops, benchmark::Counter::kIsIterationInvariantRate);
+    tb::report_flops(state, flops);
 }
 
 // Without `use_hyperparameters` the library chooses the hyperparameters.
@@ -77,14 +54,14 @@ static void linear_regression_train(benchmark::State& state) {
     const std::int64_t cols = tb::get_arg(state, "cols");
     const std::int64_t responses = tb::get_arg(state, "responses");
     const bool is_ridge(tb::get_arg(state, "is_ridge"));
-    const bool is_column_major(tb::get_arg(state, "is_column_major"));
 
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, get_layout(is_column_major));
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
     const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto desc = make_descriptor<Float>(is_ridge);
     detail::train_parameters<task::regression> params;
     if constexpr (use_hyperparameters) {
-        set_cpu_hyperparameters(params, state);
+        // Batch ridge regression ignores them.
+        tb::set_cpu_cross_product_hyperparameters(params, state);
     }
     const auto run = [&] {
         if constexpr (use_hyperparameters) {
@@ -105,19 +82,13 @@ static void linear_regression_train(benchmark::State& state) {
 
 template <bool use_hyperparameters>
 static void train_shapes(benchmark::internal::Benchmark* b) {
-    tb::args_from_config(b,
-                         use_hyperparameters ? "linear_regression_train_cpu_hyperparameters"
-                                             : "linear_regression_train");
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    b->Iterations(iteration_count);
+    tb::configure(b,
+                  use_hyperparameters ? "linear_regression_train_cpu_hyperparameters"
+                                      : "linear_regression_train");
 }
 
 static void infer_shapes(benchmark::internal::Benchmark* b) {
-    tb::args_from_config(b, "linear_regression_infer");
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    b->Iterations(iteration_count);
+    tb::configure(b, "linear_regression_infer");
 }
 
 template <typename Float>
@@ -128,7 +99,7 @@ static void linear_regression_infer(benchmark::State& state) {
     const std::int64_t rows = tb::get_arg(state, "rows");
     const std::int64_t cols = tb::get_arg(state, "cols");
     const std::int64_t responses = tb::get_arg(state, "responses");
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
     const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true };
     const auto m = tb::train(desc, x, y).get_model();
@@ -153,15 +124,14 @@ static void linear_regression_online(benchmark::State& state) {
     const std::int64_t responses = tb::get_arg(state, "responses");
     const std::int64_t blocks = tb::get_arg(state, "blocks");
     const bool is_ridge(tb::get_arg(state, "is_ridge"));
-    const bool is_column_major(tb::get_arg(state, "is_column_major"));
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, get_layout(is_column_major));
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
     const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto xs = tb::split_table_by_rows<Float>(x, blocks);
     const auto ys = tb::split_table_by_rows<Float>(y, blocks);
     const auto desc = make_descriptor<Float>(is_ridge);
     detail::train_parameters<task::regression> params;
     if constexpr (use_hyperparameters) {
-        set_cpu_hyperparameters(params, state);
+        tb::set_cpu_cross_product_hyperparameters(params, state);
     }
     // finalize_train does not use the hyperparameters.
     const auto run = [&] {
@@ -186,12 +156,9 @@ static void linear_regression_online(benchmark::State& state) {
 
 template <bool use_hyperparameters>
 static void online_shapes(benchmark::internal::Benchmark* b) {
-    tb::args_from_config(b,
-                         use_hyperparameters ? "linear_regression_online_cpu_hyperparameters"
-                                             : "linear_regression_online");
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    b->Iterations(iteration_count);
+    tb::configure(b,
+                  use_hyperparameters ? "linear_regression_online_cpu_hyperparameters"
+                                      : "linear_regression_online");
 }
 
 BENCHMARK(linear_regression_train<float, false>)->Apply(train_shapes<false>);

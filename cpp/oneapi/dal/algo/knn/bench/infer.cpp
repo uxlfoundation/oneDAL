@@ -28,22 +28,24 @@ static void knn_brute_force_infer(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t train_rows = state.range(0);
-    const std::int64_t query_rows = state.range(1);
-    const std::int64_t cols = state.range(2);
-    const std::int64_t k = state.range(3);
-    constexpr std::int64_t class_count = 2;
-    const auto x = tb::make_uniform_table<Float>(train_rows, cols);
-    const auto y = tb::make_labels<Float>(x, class_count);
-    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42);
-    const auto desc = descriptor<Float, method::brute_force>{ class_count, k };
+    const std::int64_t train_rows = tb::get_arg(state, "train_rows");
+    const std::int64_t query_rows = tb::get_arg(state, "query_rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const std::int64_t neighbors = tb::get_arg(state, "neighbors");
+    const std::int64_t classes = tb::get_arg(state, "classes");
+    const auto layout = tb::get_layout(state);
+    const auto x = tb::make_uniform_table<Float>(train_rows, cols, 777, layout);
+    const auto y = tb::make_labels<Float>(x, classes);
+    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42, layout);
+    const auto desc = descriptor<Float, method::brute_force>{ classes, neighbors };
     const auto model = tb::train(desc, x, y).get_model();
-    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
-    tb::infer(desc, q, model);
-    for (auto _ : state) {
-        auto result = tb::infer(desc, q, model);
-        benchmark::DoNotOptimize(result);
+    const auto run = [&] {
+        return tb::infer(desc, q, model);
+    };
+    if (!tb::supported(state, run)) {
+        return;
     }
+    tb::measure(state, run);
     state.SetItemsProcessed(state.iterations() * query_rows);
 }
 
@@ -53,14 +55,16 @@ static void knn_kd_tree_infer(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t train_rows = state.range(0);
-    const std::int64_t query_rows = state.range(1);
-    const std::int64_t cols = state.range(2);
-    const std::int64_t k = state.range(3);
-    const auto x = tb::make_uniform_table<Float>(train_rows, cols);
-    const auto y = tb::make_labels<Float>(x, 2);
-    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42);
-    const auto desc = descriptor<Float, method::kd_tree>{ 2, k };
+    const std::int64_t train_rows = tb::get_arg(state, "train_rows");
+    const std::int64_t query_rows = tb::get_arg(state, "query_rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const std::int64_t neighbors = tb::get_arg(state, "neighbors");
+    const std::int64_t classes = tb::get_arg(state, "classes");
+    const auto layout = tb::get_layout(state);
+    const auto x = tb::make_uniform_table<Float>(train_rows, cols, 777, layout);
+    const auto y = tb::make_labels<Float>(x, classes);
+    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42, layout);
+    const auto desc = descriptor<Float, method::kd_tree>{ classes, neighbors };
     model<task::classification> m;
     if (!tb::supported(state, [&] {
             m = tb::train(desc, x, y).get_model();
@@ -68,23 +72,23 @@ static void knn_kd_tree_infer(benchmark::State& state) {
         })) {
         return;
     }
-    for (auto _ : state) {
-        auto result = tb::infer(desc, q, m);
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, [&] {
+        return tb::infer(desc, q, m);
+    });
     state.SetItemsProcessed(state.iterations() * query_rows);
 }
 
 template <typename Float>
 static void knn_brute_force_regression(benchmark::State& state) {
-    const std::int64_t train_rows = state.range(0);
-    const std::int64_t query_rows = state.range(1);
-    const std::int64_t cols = state.range(2);
-    const std::int64_t k = state.range(3);
-    const auto x = tb::make_uniform_table<Float>(train_rows, cols);
+    const std::int64_t train_rows = tb::get_arg(state, "train_rows");
+    const std::int64_t query_rows = tb::get_arg(state, "query_rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const std::int64_t neighbors = tb::get_arg(state, "neighbors");
+    const auto layout = tb::get_layout(state);
+    const auto x = tb::make_uniform_table<Float>(train_rows, cols, 777, layout);
     const auto y = tb::make_responses<Float>(x);
-    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42);
-    const auto desc = descriptor<Float, method::brute_force, task::regression>{ k };
+    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42, layout);
+    const auto desc = descriptor<Float, method::brute_force, task::regression>{ neighbors };
     model<task::regression> m;
     if (!tb::supported(state, [&] {
             m = tb::train(desc, x, y).get_model();
@@ -92,10 +96,9 @@ static void knn_brute_force_regression(benchmark::State& state) {
         })) {
         return;
     }
-    for (auto _ : state) {
-        auto result = tb::infer(desc, q, m);
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, [&] {
+        return tb::infer(desc, q, m);
+    });
     state.SetItemsProcessed(state.iterations() * query_rows);
 }
 
@@ -105,14 +108,16 @@ static void knn_brute_force_search(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t train_rows = state.range(0);
-    const std::int64_t query_rows = state.range(1);
-    const std::int64_t cols = state.range(2);
-    const std::int64_t k = state.range(3);
-    const auto x = tb::make_uniform_table<Float>(train_rows, cols);
-    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42);
-    const auto desc = descriptor<Float, method::brute_force, task::search>{ k }.set_result_options(
-        result_options::indices | result_options::distances);
+    const std::int64_t train_rows = tb::get_arg(state, "train_rows");
+    const std::int64_t query_rows = tb::get_arg(state, "query_rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const std::int64_t neighbors = tb::get_arg(state, "neighbors");
+    const auto layout = tb::get_layout(state);
+    const auto x = tb::make_uniform_table<Float>(train_rows, cols, 777, layout);
+    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42, layout);
+    const auto desc =
+        descriptor<Float, method::brute_force, task::search>{ neighbors }.set_result_options(
+            result_options::indices | result_options::distances);
     model<task::search> m;
     if (!tb::supported(state, [&] {
             m = tb::train(desc, x).get_model();
@@ -120,30 +125,30 @@ static void knn_brute_force_search(benchmark::State& state) {
         })) {
         return;
     }
-    for (auto _ : state) {
-        auto result = tb::infer(desc, q, m);
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, [&] {
+        return tb::infer(desc, q, m);
+    });
     state.SetItemsProcessed(state.iterations() * query_rows);
 }
 
-static void shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "train", "query", "cols", "k" });
-    b->Args({ 100000, 10000, 20, 10 });
-    b->Args({ 100000, 10000, 100, 10 });
-    b->Args({ 1000000, 1000, 20, 5 });
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    // The first DPC++ call JIT-compiles the kernels; keep it out of the timing.
-    b->MinWarmUpTime(0.1);
+static void classification_shapes(benchmark::internal::Benchmark* b) {
+    tb::configure(b, "knn_classification_infer");
 }
 
-BENCHMARK(knn_brute_force_infer<float>)->Apply(shapes);
-BENCHMARK(knn_brute_force_infer<double>)->Apply(shapes);
-BENCHMARK(knn_kd_tree_infer<float>)->Apply(shapes);
-BENCHMARK(knn_kd_tree_infer<double>)->Apply(shapes);
-BENCHMARK(knn_brute_force_regression<float>)->Apply(shapes);
-BENCHMARK(knn_brute_force_search<float>)->Apply(shapes);
-BENCHMARK(knn_brute_force_search<double>)->Apply(shapes);
+static void regression_shapes(benchmark::internal::Benchmark* b) {
+    tb::configure(b, "knn_regression_infer");
+}
+
+static void search_shapes(benchmark::internal::Benchmark* b) {
+    tb::configure(b, "knn_search");
+}
+
+BENCHMARK(knn_brute_force_infer<float>)->Apply(classification_shapes);
+BENCHMARK(knn_brute_force_infer<double>)->Apply(classification_shapes);
+BENCHMARK(knn_kd_tree_infer<float>)->Apply(classification_shapes);
+BENCHMARK(knn_kd_tree_infer<double>)->Apply(classification_shapes);
+BENCHMARK(knn_brute_force_regression<float>)->Apply(regression_shapes);
+BENCHMARK(knn_brute_force_search<float>)->Apply(search_shapes);
+BENCHMARK(knn_brute_force_search<double>)->Apply(search_shapes);
 
 } // namespace oneapi::dal::knn::bench

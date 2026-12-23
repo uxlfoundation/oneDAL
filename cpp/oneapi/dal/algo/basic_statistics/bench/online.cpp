@@ -29,11 +29,12 @@ static void basic_statistics_online(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const std::int64_t blocks = state.range(2);
-    const auto xs =
-        tb::split_table_by_rows<Float>(tb::make_uniform_table<Float>(rows, cols), blocks);
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const std::int64_t blocks = tb::get_arg(state, "blocks");
+    const auto xs = tb::split_table_by_rows<Float>(
+        tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state)),
+        blocks);
     const auto desc = descriptor<Float, method::dense>{};
     const auto run = [&] {
         partial_compute_result<> partial;
@@ -45,22 +46,13 @@ static void basic_statistics_online(benchmark::State& state) {
     if (!tb::supported(state, run)) {
         return;
     }
-    for (auto _ : state) {
-        auto result = run();
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, run);
     state.SetItemsProcessed(state.iterations() * rows);
     state.SetBytesProcessed(state.iterations() * rows * cols * sizeof(Float));
 }
 
 static void shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols", "blocks" });
-    b->Args({ 1000000, 20, 10 });
-    b->Args({ 100000, 100, 10 });
-    b->Args({ 10000, 1000, 4 });
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    b->MinWarmUpTime(0.1);
+    tb::configure(b, "basic_statistics_online");
 }
 
 BENCHMARK(basic_statistics_online<float>)->Apply(shapes);

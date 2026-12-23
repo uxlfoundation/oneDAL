@@ -55,24 +55,48 @@ table make_uniform_table(std::int64_t rows,
     return homogen_table::wrap(data, rows, cols, layout);
 }
 
-/// A `rows` x 1 table of `target(row)`, where `row` points to the values of a row of `x`.
-template <typename Float, typename Target>
-static table make_target(const table& x, const Target& target) {
+/// The first `used` columns of `x` in host memory, row by row.
+static array<float> get_first_columns(const table& x, std::int64_t used) {
     const std::int64_t rows = x.get_row_count();
     const std::int64_t cols = x.get_column_count();
-    const auto x_host = row_accessor<const float>{ x }.pull();
+    auto block = array<float>::empty(rows * used);
+    float* block_ptr = block.get_mutable_data();
+    // By columns or by rows, as pulling against the layout of a GPU table copies row by row.
+    if (x.get_data_layout() == data_layout::column_major) {
+        const column_accessor<const float> accessor{ x };
+        for (std::int64_t j = 0; j < used; ++j) {
+            const auto column = accessor.pull(j);
+            for (std::int64_t i = 0; i < rows; ++i) {
+                block_ptr[i * used + j] = column[i];
+            }
+        }
+    }
+    else {
+        const auto data = row_accessor<const float>{ x }.pull();
+        for (std::int64_t i = 0; i < rows; ++i) {
+            std::copy_n(data.get_data() + i * cols, used, block_ptr + i * used);
+        }
+    }
+    return block;
+}
+
+/// A `rows` x 1 table of `target(row)`, where `row` points to the first `used` values of a row of `x`.
+template <typename Float, typename Target>
+static table make_target(const table& x, std::int64_t used, const Target& target) {
+    const std::int64_t rows = x.get_row_count();
+    const auto x_host = get_first_columns(x, used);
     const float* x_ptr = x_host.get_data();
     auto y = array<float>::empty(rows);
     float* y_ptr = y.get_mutable_data();
     for (std::int64_t i = 0; i < rows; ++i) {
-        y_ptr[i] = target(x_ptr + i * cols);
+        y_ptr[i] = target(x_ptr + i * used);
     }
     return to_table<Float>(te::dataframe{ y, rows, 1 });
 }
 
 template <typename Float>
 table make_labels(const table& x, std::int64_t class_count) {
-    return make_target<Float>(x, [=](const float* row) {
+    return make_target<Float>(x, 1, [=](const float* row) {
         const auto bin = std::int64_t((row[0] + 1.0f) / 2.0f * float(class_count));
         return float(std::clamp<std::int64_t>(bin, 0, class_count - 1));
     });
@@ -81,7 +105,7 @@ table make_labels(const table& x, std::int64_t class_count) {
 template <typename Float>
 table make_responses(const table& x) {
     const std::int64_t used = std::min<std::int64_t>(x.get_column_count(), 5);
-    return make_target<Float>(x, [=](const float* row) {
+    return make_target<Float>(x, used, [=](const float* row) {
         return std::accumulate(row, row + used, 0.0f);
     });
 }

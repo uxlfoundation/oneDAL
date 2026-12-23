@@ -26,34 +26,30 @@ static void dbscan_brute_force(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    // range(2) is epsilon in thousandths, as benchmark arguments are integers.
-    const double epsilon = double(state.range(2)) / 1000.0;
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
-    const auto desc = descriptor<Float, method::brute_force>{ epsilon, 5 };
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    // In thousandths, as benchmark arguments are integers.
+    const double epsilon = double(tb::get_arg(state, "epsilon_milli")) / 1000.0;
+    const std::int64_t min_observations = tb::get_arg(state, "min_observations");
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
+    const auto desc = descriptor<Float, method::brute_force>{ epsilon, min_observations };
     std::int64_t clusters = 0;
-    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
-    tb::compute(desc, x);
-    for (auto _ : state) {
+    const auto run = [&] {
         auto result = tb::compute(desc, x);
         clusters = result.get_cluster_count();
-        benchmark::DoNotOptimize(result);
+        return result;
+    };
+    if (!tb::supported(state, run)) {
+        return;
     }
+    tb::measure(state, run);
     // So a change in the clustering shows up next to the time.
     state.counters["clusters"] = double(clusters);
     state.SetItemsProcessed(state.iterations() * rows);
 }
 
 static void shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols", "eps_milli" });
-    b->Args({ 20000, 3, 50 });
-    b->Args({ 50000, 3, 30 });
-    b->Args({ 20000, 10, 800 });
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    // The first DPC++ call JIT-compiles the kernels; keep it out of the timing.
-    b->MinWarmUpTime(0.1);
+    tb::configure(b, "dbscan_brute_force");
 }
 
 BENCHMARK(dbscan_brute_force<float>)->Apply(shapes);

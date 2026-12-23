@@ -22,38 +22,33 @@ namespace oneapi::dal::logistic_regression::bench {
 
 namespace tb = oneapi::dal::test::bench;
 
-// Logistic regression has no CPU implementation yet: report the case as skipped
-// on a CPU device instead of aborting the whole binary.
-template <typename Desc>
-static bool trains(benchmark::State& state, const Desc& desc, const table& x, const table& y) {
-    try {
-        tb::train(desc, x, y);
-        return true;
-    }
-    catch (const dal::unimplemented& e) {
-        state.SkipWithError(e.what());
-        return false;
-    }
+template <typename Float>
+static auto make_descriptor(const benchmark::State& state) {
+    // The inverse regularization, in thousandths, as benchmark arguments are integers.
+    const double c = double(tb::get_arg(state, "c_milli")) / 1000.0;
+    // With an intercept.
+    return descriptor<Float, method::dense_batch>{ true, c }.set_optimizer(
+        newton_cg::descriptor<Float>{}.set_max_iteration(tb::get_arg(state, "max_iterations")));
 }
 
+// There is no CPU implementation yet, so the cases are reported as skipped on a CPU device.
 template <typename Float>
 static void logistic_regression_train(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
     const auto y = tb::make_labels<Float>(x, 2);
-    // Intercept on, C = 1, the default Newton-CG optimizer.
-    const auto desc = descriptor<Float, method::dense_batch>{ true, 1.0 };
-    if (!trains(state, desc, x, y)) {
+    const auto desc = make_descriptor<Float>(state);
+    const auto run = [&] {
+        return tb::train(desc, x, y);
+    };
+    if (!tb::supported(state, run)) {
         return;
     }
-    for (auto _ : state) {
-        auto result = tb::train(desc, x, y);
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, run);
     state.SetItemsProcessed(state.iterations() * rows);
     state.SetBytesProcessed(state.iterations() * rows * cols * sizeof(Float));
 }
@@ -63,38 +58,36 @@ static void logistic_regression_infer(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
     const auto y = tb::make_labels<Float>(x, 2);
-    const auto desc = descriptor<Float, method::dense_batch>{ true, 1.0 };
-    if (!trains(state, desc, x, y)) {
+    const auto desc = make_descriptor<Float>(state);
+    model<task::classification> m;
+    if (!tb::supported(state, [&] {
+            m = tb::train(desc, x, y).get_model();
+            tb::infer(desc, x, m);
+        })) {
         return;
     }
-    const auto model = tb::train(desc, x, y).get_model();
-    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
-    tb::infer(desc, x, model);
-    for (auto _ : state) {
-        auto result = tb::infer(desc, x, model);
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, [&] {
+        return tb::infer(desc, x, m);
+    });
     state.SetItemsProcessed(state.iterations() * rows);
     state.SetBytesProcessed(state.iterations() * rows * cols * sizeof(Float));
 }
 
-static void shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols" });
-    b->Args({ 1000000, 20 });
-    b->Args({ 100000, 100 });
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    // The first DPC++ call JIT-compiles the kernels; keep it out of the timing.
-    b->MinWarmUpTime(0.1);
+static void train_shapes(benchmark::internal::Benchmark* b) {
+    tb::configure(b, "logistic_regression_train");
 }
 
-BENCHMARK(logistic_regression_train<float>)->Apply(shapes);
-BENCHMARK(logistic_regression_train<double>)->Apply(shapes);
-BENCHMARK(logistic_regression_infer<float>)->Apply(shapes);
-BENCHMARK(logistic_regression_infer<double>)->Apply(shapes);
+static void infer_shapes(benchmark::internal::Benchmark* b) {
+    tb::configure(b, "logistic_regression_infer");
+}
+
+BENCHMARK(logistic_regression_train<float>)->Apply(train_shapes);
+BENCHMARK(logistic_regression_train<double>)->Apply(train_shapes);
+BENCHMARK(logistic_regression_infer<float>)->Apply(infer_shapes);
+BENCHMARK(logistic_regression_infer<double>)->Apply(infer_shapes);
 
 } // namespace oneapi::dal::logistic_regression::bench

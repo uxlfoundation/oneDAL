@@ -27,10 +27,15 @@ namespace oneapi::dal::svm::bench {
 namespace tb = oneapi::dal::test::bench;
 
 template <typename Float, typename Method, typename Task>
-static auto make_descriptor(std::int64_t cols) {
+static auto make_descriptor(const benchmark::State& state) {
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    // In thousandths, as benchmark arguments are integers.
+    const double c = double(tb::get_arg(state, "c_milli")) / 1000.0;
     // RBF with sigma = sqrt(cols), close to the sklearn gamma="scale" default for this data.
     const auto kernel = rbf_kernel::descriptor<Float>{}.set_sigma(std::sqrt(double(cols)));
-    return descriptor<Float, Method, Task, rbf_kernel::descriptor<Float>>{ kernel }.set_c(1.0);
+    return descriptor<Float, Method, Task, rbf_kernel::descriptor<Float>>{ kernel }
+        .set_c(c)
+        .set_cache_size(tb::get_arg(state, "cache_size_mb"));
 }
 
 template <typename Float, typename Task>
@@ -48,30 +53,28 @@ static void svm_train(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
     const auto y = make_target<Float, Task>(x);
-    const auto desc = make_descriptor<Float, Method, Task>(cols);
-    if (!tb::supported(state, [&] {
-            tb::train(desc, x, y);
-        })) {
+    const auto desc = make_descriptor<Float, Method, Task>(state);
+    const auto run = [&] {
+        return tb::train(desc, x, y);
+    };
+    if (!tb::supported(state, run)) {
         return;
     }
-    for (auto _ : state) {
-        auto result = tb::train(desc, x, y);
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, run);
     state.SetItemsProcessed(state.iterations() * rows);
 }
 
 template <typename Float, typename Task>
 static void svm_infer(benchmark::State& state) {
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
     const auto y = make_target<Float, Task>(x);
-    const auto desc = make_descriptor<Float, method::thunder, Task>(cols);
+    const auto desc = make_descriptor<Float, method::thunder, Task>(state);
     model<Task> m;
     if (!tb::supported(state, [&] {
             m = tb::train(desc, x, y).get_model();
@@ -79,39 +82,33 @@ static void svm_infer(benchmark::State& state) {
         })) {
         return;
     }
-    for (auto _ : state) {
-        auto result = tb::infer(desc, m, x);
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, [&] {
+        return tb::infer(desc, m, x);
+    });
     state.SetItemsProcessed(state.iterations() * rows);
 }
 
-static void shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols" });
-    b->Args({ 10000, 20 });
-    b->Args({ 20000, 100 });
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    b->MinWarmUpTime(0.1);
+static void thunder_shapes(benchmark::internal::Benchmark* b) {
+    tb::configure(b, "svm_train_thunder");
 }
 
-// SMO is O(n^2) per pass: 20000x100 takes minutes on CPU, so it gets the small shape only.
+// SMO is O(n^2) per pass and takes minutes on CPU for the bigger shapes of the thunder method.
 static void smo_shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols" });
-    b->Args({ 10000, 20 });
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    b->MinWarmUpTime(0.1);
+    tb::configure(b, "svm_train_smo");
+}
+
+static void infer_shapes(benchmark::internal::Benchmark* b) {
+    tb::configure(b, "svm_infer");
 }
 
 using cls = task::classification;
 using reg = task::regression;
 
-BENCHMARK(svm_train<float, method::thunder, cls>)->Apply(shapes);
-BENCHMARK(svm_train<double, method::thunder, cls>)->Apply(shapes);
+BENCHMARK(svm_train<float, method::thunder, cls>)->Apply(thunder_shapes);
+BENCHMARK(svm_train<double, method::thunder, cls>)->Apply(thunder_shapes);
 BENCHMARK(svm_train<float, method::smo, cls>)->Apply(smo_shapes);
-BENCHMARK(svm_train<float, method::thunder, reg>)->Apply(shapes);
-BENCHMARK(svm_infer<float, cls>)->Apply(shapes);
-BENCHMARK(svm_infer<float, reg>)->Apply(shapes);
+BENCHMARK(svm_train<float, method::thunder, reg>)->Apply(thunder_shapes);
+BENCHMARK(svm_infer<float, cls>)->Apply(infer_shapes);
+BENCHMARK(svm_infer<float, reg>)->Apply(infer_shapes);
 
 } // namespace oneapi::dal::svm::bench

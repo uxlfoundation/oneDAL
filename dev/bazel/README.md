@@ -708,10 +708,10 @@ path before calling their own reader.
 
 ### Benchmark arguments in a file
 
-A benchmark that calls `test::bench::args_from_config` takes its arguments from the JSON file of
-`--bench_config`. For linear regression it is `bench/regular.json`, passed by `args` in `BUILD`.
-`"base": "<entry>"` adds the arguments of another entry. Editing the file does not rebuild the
-benchmark. Use an absolute path to run with another file:
+A benchmark that calls `test::bench::configure` takes its arguments from the JSON file of
+`--bench_config`, by default `bench/regular.json` of the algorithm (`config` of
+`dal_benchmark_suite`). `"base": "<entry>"` adds the arguments of another entry. Editing the file
+does not rebuild the benchmark. Use an absolute path to run with another file:
 
 ```sh
 bazel run --config=host //cpp/oneapi/dal/algo/linear_regression:bench_train_host -- \

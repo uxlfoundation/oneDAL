@@ -375,7 +375,7 @@ def dal_test_suite(
         tags = suite_tags,
     )
 
-def dal_benchmark_suite(name, srcs = [], tags = [], **kwargs):
+def dal_benchmark_suite(name, srcs = [], tags = [], config = "bench/regular.json", **kwargs):
     """Google Benchmark binaries, one per file of `srcs`, as `<file>_host` / `<file>_dpc`.
 
     Like every dal_test target they are `manual`, so `bazel test //...` skips them; the `bench`
@@ -383,11 +383,15 @@ def dal_benchmark_suite(name, srcs = [], tags = [], **kwargs):
     `dal_module(auto = True)`, as `test/` ones are. Run one with
     `bazel run //<pkg>:<file>_host -- --benchmark_filter=...`; `--test_link_mode` picks
     sources or a release, as for tests.
+
+    `config` is the JSON file with the benchmark arguments; a later `--bench_config` overrides it.
     """
     dal_test_suite(
         name = name,
         srcs = srcs,
         framework = "gbench",
+        data = [config],
+        args = ["--bench_config=$(rootpath {})".format(config)],
         tags = tags + ["bench", "exclusive"],
         # A test_suite expands to its tests even when they are `manual`, so the suites must
         # be `manual` too, or `bazel test //...` runs the benchmarks.

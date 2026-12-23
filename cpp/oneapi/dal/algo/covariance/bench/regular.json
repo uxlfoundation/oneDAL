@@ -1,0 +1,51 @@
+{
+    "covariance_dense": [
+        {
+            "rows": [100000],
+            "cols": [10, 100],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [10000],
+            "cols": [1000],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [6000],
+            "cols": [600],
+            "is_column_major": [false, true]
+        }
+    ],
+    "covariance_dense_cpu_hyperparameters": [
+        {
+            "base": "covariance_dense",
+            "cpu_block_size": [128, 512, 8192],
+            "is_blocked_path": [true]
+        },
+        {
+            "base": "covariance_dense",
+            "cpu_block_size": [256],
+            "is_blocked_path": [false]
+        }
+    ],
+    "covariance_online": [
+        {
+            "rows": [1000000],
+            "cols": [20],
+            "blocks": [10],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [100000],
+            "cols": [100],
+            "blocks": [10],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [10000],
+            "cols": [1000],
+            "blocks": [4],
+            "is_column_major": [false, true]
+        }
+    ]
+}

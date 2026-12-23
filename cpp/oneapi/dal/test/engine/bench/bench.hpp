@@ -23,6 +23,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -43,6 +45,50 @@ inline bool precision_supported(benchmark::State& state) {
         return false;
     }
     return true;
+}
+
+/// The options of every benchmark. The iteration count is fixed: Google Benchmark otherwise
+/// repeats a case, with its data setup, to fill 0.5 s.
+inline void set_run_options(benchmark::internal::Benchmark* b) {
+#ifdef ONEDAL_DATA_PARALLEL
+    constexpr std::int64_t iteration_count = 3;
+#else
+    constexpr std::int64_t iteration_count = 10;
+#endif
+    b->Unit(benchmark::kMillisecond);
+    b->UseRealTime();
+    b->Iterations(iteration_count);
+}
+
+/// Sets the run options and takes the arguments from the entry `entry` of the config file.
+inline void configure(benchmark::internal::Benchmark* b, const std::string& entry) {
+    args_from_config(b, entry);
+    set_run_options(b);
+}
+
+/// The data layout from the argument `is_column_major`.
+inline data_layout get_layout(const benchmark::State& state) {
+    return get_arg(state, "is_column_major") ? data_layout::column_major : data_layout::row_major;
+}
+
+/// Sets the CPU hyperparameters of the cross-product computation, X^T * X, from the arguments
+/// `cpu_block_size` and `is_blocked_path`. Several algorithms have them under the same names.
+template <typename Parameters>
+inline void set_cpu_cross_product_hyperparameters(Parameters& params,
+                                                  const benchmark::State& state) {
+    const bool is_blocked(get_arg(state, "is_blocked_path"));
+    // The rows are split into blocks when the number of columns is below both limits.
+    const std::int64_t max_cols = is_blocked ? std::numeric_limits<std::int64_t>::max() : 1;
+    params.set_cpu_macro_block(get_arg(state, "cpu_block_size"));
+    params.set_cpu_max_cols_batched(max_cols);
+    params.set_cpu_small_rows_max_cols_batched(max_cols);
+}
+
+/// Reports FLOPS from the operation count of one iteration, additions and multiplications
+/// counted separately.
+inline void report_flops(benchmark::State& state, double operation_count) {
+    state.counters["FLOPS"] =
+        benchmark::Counter(operation_count, benchmark::Counter::kIsIterationInvariantRate);
 }
 
 /// Resolve external benchmark inputs outside the timed loop, before invoking a format reader.

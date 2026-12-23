@@ -1,6 +1,6 @@
 {
     "linear_regression_train": {
-        "rows": [10000, 100000, 1000000],
+        "rows": [10000, 1000000],
         "cols": [20, 100],
         "responses": [1, 10],
         "is_ridge": [false, true],
@@ -8,7 +8,7 @@
     },
     "linear_regression_train_cpu_hyperparameters": {
         "base": "linear_regression_train",
-        "cpu_block_size": [128, 256, 512, 1024, 8192],
+        "cpu_block_size": [128, 512, 8192],
         "is_blocked_path": [true]
     },
     "linear_regression_online": [
@@ -47,8 +47,9 @@
         }
     ],
     "linear_regression_infer": {
-        "rows": [10000, 100000, 1000000],
+        "rows": [10000, 1000000],
         "cols": [20, 100],
-        "responses": [1, 10]
+        "responses": [1, 10],
+        "is_column_major": [false]
     }
 }

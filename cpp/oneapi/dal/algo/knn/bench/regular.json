@@ -1,0 +1,25 @@
+{
+    "knn_regression_infer": [
+        {
+            "train_rows": [100000],
+            "query_rows": [10000],
+            "cols": [20, 100],
+            "neighbors": [10],
+            "is_column_major": [false, true]
+        },
+        {
+            "train_rows": [1000000],
+            "query_rows": [1000],
+            "cols": [20],
+            "neighbors": [5],
+            "is_column_major": [false, true]
+        }
+    ],
+    "knn_classification_infer": {
+        "base": "knn_regression_infer",
+        "classes": [2]
+    },
+    "knn_search": {
+        "base": "knn_regression_infer"
+    }
+}
