@@ -25,34 +25,18 @@
 
 #include <benchmark/benchmark.h>
 
-#include "oneapi/dal/compute.hpp"
 #include "oneapi/dal/exceptions.hpp"
-#include "oneapi/dal/finalize_compute.hpp"
-#include "oneapi/dal/finalize_train.hpp"
-#include "oneapi/dal/infer.hpp"
-#include "oneapi/dal/partial_compute.hpp"
-#include "oneapi/dal/partial_train.hpp"
-#include "oneapi/dal/train.hpp"
 #include "oneapi/dal/test/engine/bench/data_generation.hpp"
-
-#ifdef ONEDAL_DATA_PARALLEL
-#include <sycl/sycl.hpp>
-#endif
+#include "oneapi/dal/test/engine/policy.hpp"
 
 namespace oneapi::dal::test::bench {
 
 template <typename Float>
 inline bool precision_supported(benchmark::State& state) {
-#ifdef ONEDAL_DATA_PARALLEL
-    if constexpr (std::is_same_v<Float, double>) {
-        if (!get_queue().get_device().has(sycl::aspect::fp64)) {
-            state.SkipWithError("The selected device does not support FP64");
-            return false;
-        }
+    if (std::is_same_v<Float, double> && !get_policy().has_native_float64()) {
+        state.SkipWithError("The selected device does not support FP64");
+        return false;
     }
-#else
-    (void)state;
-#endif
     return true;
 }
 
@@ -80,41 +64,32 @@ inline std::filesystem::path external_dataset(benchmark::State& state) {
     return path;
 }
 
-/// `dal::compute` on the selected device.
-template <typename... Args>
-inline auto compute(Args&&... args) {
 #ifdef ONEDAL_DATA_PARALLEL
-    auto result = dal::compute(get_queue(), std::forward<Args>(args)...);
-    get_queue().wait_and_throw();
-    return result;
+#define ONEDAL_BENCH_WAIT() get_queue().wait_and_throw()
 #else
-    return dal::compute(std::forward<Args>(args)...);
+#define ONEDAL_BENCH_WAIT()
 #endif
-}
 
-/// `dal::train` on the selected device.
-template <typename... Args>
-inline auto train(Args&&... args) {
-#ifdef ONEDAL_DATA_PARALLEL
-    auto result = dal::train(get_queue(), std::forward<Args>(args)...);
-    get_queue().wait_and_throw();
-    return result;
-#else
-    return dal::train(std::forward<Args>(args)...);
-#endif
-}
+// The test engine functions do not wait for the queue; the timed loop has to include all device work.
+#define ONEDAL_BENCH_WRAP(fn)                                                \
+    template <typename... Args>                                              \
+    inline auto fn(Args&&... args) {                                         \
+        auto result = engine::fn(get_policy(), std::forward<Args>(args)...); \
+        ONEDAL_BENCH_WAIT();                                                 \
+        return result;                                                       \
+    }
 
-/// `dal::infer` on the selected device.
-template <typename... Args>
-inline auto infer(Args&&... args) {
-#ifdef ONEDAL_DATA_PARALLEL
-    auto result = dal::infer(get_queue(), std::forward<Args>(args)...);
-    get_queue().wait_and_throw();
-    return result;
-#else
-    return dal::infer(std::forward<Args>(args)...);
-#endif
-}
+/// The test engine functions of the same names, on the selected device.
+ONEDAL_BENCH_WRAP(compute)
+ONEDAL_BENCH_WRAP(train)
+ONEDAL_BENCH_WRAP(infer)
+ONEDAL_BENCH_WRAP(partial_compute)
+ONEDAL_BENCH_WRAP(finalize_compute)
+ONEDAL_BENCH_WRAP(partial_train)
+ONEDAL_BENCH_WRAP(finalize_train)
+
+#undef ONEDAL_BENCH_WRAP
+#undef ONEDAL_BENCH_WAIT
 
 /// Runs `f` once, untimed. When oneDAL has no implementation for this device, method or
 /// type, reports the case as skipped and returns false instead of aborting the binary.
@@ -129,29 +104,5 @@ inline bool supported(benchmark::State& state, F&& f) {
         return false;
     }
 }
-
-#ifdef ONEDAL_DATA_PARALLEL
-#define ONEDAL_BENCH_WRAP(fn)                                            \
-    template <typename... Args>                                          \
-    inline auto fn(Args&&... args) {                                     \
-        auto result = dal::fn(get_queue(), std::forward<Args>(args)...); \
-        get_queue().wait_and_throw();                                    \
-        return result;                                                   \
-    }
-#else
-#define ONEDAL_BENCH_WRAP(fn)                        \
-    template <typename... Args>                      \
-    inline auto fn(Args&&... args) {                 \
-        return dal::fn(std::forward<Args>(args)...); \
-    }
-#endif
-
-/// `dal::partial_compute` and the rest of the online API on the selected device.
-ONEDAL_BENCH_WRAP(partial_compute)
-ONEDAL_BENCH_WRAP(finalize_compute)
-ONEDAL_BENCH_WRAP(partial_train)
-ONEDAL_BENCH_WRAP(finalize_train)
-
-#undef ONEDAL_BENCH_WRAP
 
 } // namespace oneapi::dal::test::bench

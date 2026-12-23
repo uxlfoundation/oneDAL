@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "oneapi/dal/table/common.hpp"
+#include "oneapi/dal/test/engine/policy.hpp"
 
 #ifdef ONEDAL_DATA_PARALLEL
 #include <sycl/sycl.hpp>
@@ -31,6 +32,16 @@ namespace oneapi::dal::test::bench {
 /// The queue of the device that `--device=cpu|gpu` picked (GPU when present by default).
 sycl::queue& get_queue();
 #endif
+
+/// The test engine policy for the selected device.
+inline auto& get_policy() {
+#ifdef ONEDAL_DATA_PARALLEL
+    static engine::device_test_policy policy{ get_queue() };
+#else
+    static engine::host_test_policy policy;
+#endif
+    return policy;
+}
 
 /// A row-major `rows` x `cols` table of uniform [-1, 1) values from the test engine, which
 /// caches the data by shape and seed. In a DPC++ build the table is in device USM.

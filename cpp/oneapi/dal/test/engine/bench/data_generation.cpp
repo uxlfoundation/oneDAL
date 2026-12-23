@@ -29,20 +29,11 @@ namespace oneapi::dal::test::bench {
 
 namespace te = oneapi::dal::test::engine;
 
-static auto make_policy() {
-#ifdef ONEDAL_DATA_PARALLEL
-    return te::device_test_policy{ get_queue() };
-#else
-    return te::host_test_policy{};
-#endif
-}
-
 template <typename Float>
 static table to_table(const te::dataframe& data) {
     const auto id = te::table_id::homogen<Float>();
 #ifdef ONEDAL_DATA_PARALLEL
-    auto policy = make_policy();
-    return data.get_table(policy, id, sycl::usm::alloc::device);
+    return data.get_table(get_policy(), id, sycl::usm::alloc::device);
 #else
     return data.get_table(id);
 #endif
@@ -93,17 +84,15 @@ table make_random_csr(std::int64_t rows,
     const std::int64_t pattern_count = std::min<std::int64_t>(rows, 100);
     // The engine truncates `cols * fraction`; the extra 0.5 keeps rounding from losing a non-zero.
     const float fraction = (float(nnz_per_row) + 0.5f) / float(cols);
-    auto policy = make_policy();
     return te::csr_make_blobs<Float>{
         pattern_count, rows, cols, fraction, sparse_indexing::zero_based, seed
     }
-        .get_data(policy);
+        .get_data(get_policy());
 }
 
 template <typename Float>
 std::vector<table> split_table_by_rows(const table& t, std::int64_t block_count) {
-    auto policy = make_policy();
-    return te::split_table_by_rows<Float>(policy, t, block_count);
+    return te::split_table_by_rows<Float>(get_policy(), t, block_count);
 }
 
 #define INSTANTIATE(Float)                                                                         \
