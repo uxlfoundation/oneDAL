@@ -1,0 +1,51 @@
+{
+    "basic_statistics_dense": [
+        {
+            "rows": [1000000],
+            "cols": [20],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [100000],
+            "cols": [100],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [10000],
+            "cols": [1000],
+            "is_column_major": [false, true]
+        }
+    ],
+    "basic_statistics_online": [
+        {
+            "rows": [1000000],
+            "cols": [20],
+            "blocks": [10],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [100000],
+            "cols": [100],
+            "blocks": [10],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [10000],
+            "cols": [1000],
+            "blocks": [4],
+            "is_column_major": [false, true]
+        }
+    ],
+    "basic_statistics_sparse": [
+        {
+            "rows": [1000000],
+            "cols": [1000],
+            "nnz": [10]
+        },
+        {
+            "rows": [100000],
+            "cols": [10000],
+            "nnz": [100]
+        }
+    ]
+}

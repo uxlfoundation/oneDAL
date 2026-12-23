@@ -1,0 +1,14 @@
+{
+    "covariance_dense": {
+        "dataset": ["qr.csv", "dbscan_dense.csv"]
+    },
+    "covariance_dense_cpu_hyperparameters": {
+        "base": "covariance_dense",
+        "cpu_block_size": [128, 512, 8192],
+        "is_blocked_path": [true]
+    },
+    "covariance_online": {
+        "base": "covariance_dense",
+        "blocks": [10]
+    }
+}

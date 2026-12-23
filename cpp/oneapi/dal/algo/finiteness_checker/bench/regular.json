@@ -1,0 +1,14 @@
+{
+    "finiteness_checker_dense": [
+        {
+            "rows": [1000000],
+            "cols": [20],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [100000],
+            "cols": [1000],
+            "is_column_major": [false, true]
+        }
+    ]
+}

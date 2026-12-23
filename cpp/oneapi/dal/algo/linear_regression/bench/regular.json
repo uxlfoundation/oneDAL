@@ -1,0 +1,55 @@
+{
+    "linear_regression_train": {
+        "rows": [10000, 1000000],
+        "cols": [20, 100],
+        "responses": [1, 10],
+        "is_ridge": [false, true],
+        "is_column_major": [false, true]
+    },
+    "linear_regression_train_cpu_hyperparameters": {
+        "base": "linear_regression_train",
+        "cpu_block_size": [128, 512, 8192],
+        "is_blocked_path": [true]
+    },
+    "linear_regression_online": [
+        {
+            "rows": [1000000],
+            "cols": [20],
+            "responses": [1, 10],
+            "blocks": [10],
+            "is_ridge": [false, true],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [100000],
+            "cols": [100],
+            "responses": [1, 10],
+            "blocks": [10],
+            "is_ridge": [false, true],
+            "is_column_major": [false, true]
+        }
+    ],
+    "linear_regression_online_cpu_hyperparameters": [
+        {
+            "base": "linear_regression_online",
+            "cpu_block_size": [256],
+            "is_blocked_path": [false]
+        },
+        {
+            "rows": [100000],
+            "cols": [100],
+            "responses": [10],
+            "blocks": [10],
+            "is_ridge": [false],
+            "is_column_major": [false, true],
+            "cpu_block_size": [1024],
+            "is_blocked_path": [true]
+        }
+    ],
+    "linear_regression_infer": {
+        "rows": [10000, 1000000],
+        "cols": [20, 100],
+        "responses": [1, 10],
+        "is_column_major": [false]
+    }
+}

@@ -710,6 +710,41 @@ TEST("my test that uses external dataset", "[external-dataset]") {
 }
 ```
 
+### Benchmark arguments in a file
+
+A benchmark that calls `test::bench::configure` takes its arguments from the JSON file of
+`--bench_config`, by default `bench/regular.json` of the algorithm (`config` of
+`dal_benchmark_suite`). `"base": "<entry>"` adds the arguments of another entry. Editing the file
+does not rebuild the benchmark. Use an absolute path to run with another file:
+
+```sh
+bazel run --config=host //cpp/oneapi/dal/algo/linear_regression:bench_train_host -- \
+  --bench_config="$PWD/my_arguments.json"
+```
+
+### Benchmarks on data from files
+
+`"dataset": ["file.csv"]` instead of the sizes and `is_column_major` runs a benchmark on files from
+the folder `ONEDAL_BENCHMARK_DATASET`. The files are CSV with only numbers, without a header.
+Some benchmarks need more files:
+
+| Argument | Benchmarks |
+| --- | --- |
+| `responses_dataset`, class labels from 0 or regression responses | all with labels or responses |
+| `query_dataset` | knn |
+| `y_dataset`, the second table | linear_kernel, rbf_kernel |
+
+An object of the config runs all combinations of its values, so give each dataset its own object
+when it has more files. `bench/dataset.json` of covariance uses files from `data/`:
+
+```sh
+ONEDAL_BENCHMARK_DATASET="$PWD/data" bazel run --config=host \
+  //cpp/oneapi/dal/algo/covariance:bench_compute_host -- \
+  --bench_config="$PWD/cpp/oneapi/dal/algo/covariance/bench/dataset.json"
+```
+
+A file that cannot be read is an error of its cases only.
+
 ### CPU variant ISA flags
 `isa_flags_*_test` in `dev/bazel/tests/analysis.bzl` check the compile actions of each CPU variant
 (sse2, avx2, avx512) against Make's `-march` and CPU define, with the table's source lines cited.

@@ -1,5 +1,6 @@
 load(
     "@onedal//dev/bazel:dal.bzl",
+    "dal_benchmark_suite",
     "dal_module",
     "dal_test_suite",
 )
@@ -133,6 +134,15 @@ dal_test_suite(
             "backend/gpu/test/perf_*.cpp",
         ],
     ),
+    dal_deps = [
+        ":kmeans",
+    ],
+)
+
+# bazel run //cpp/oneapi/dal/algo/kmeans:bench_train_host -- --benchmark_filter=float
+dal_benchmark_suite(
+    name = "benchmarks",
+    srcs = glob(["bench/*.cpp"]),
     dal_deps = [
         ":kmeans",
     ],

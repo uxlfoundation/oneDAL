@@ -1,0 +1,16 @@
+{
+    "rbf_kernel_dense": [
+        {
+            "x_rows": [10000],
+            "y_rows": [10000],
+            "cols": [20],
+            "is_column_major": [false, true]
+        },
+        {
+            "x_rows": [10000],
+            "y_rows": [1000],
+            "cols": [1000],
+            "is_column_major": [false, true]
+        }
+    ]
+}

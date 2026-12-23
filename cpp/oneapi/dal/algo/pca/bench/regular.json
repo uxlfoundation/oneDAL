@@ -1,0 +1,34 @@
+{
+    "pca_train": [
+        {
+            "rows": [1000000],
+            "cols": [20],
+            "components": [0],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [100000],
+            "cols": [100],
+            "components": [0],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [10000],
+            "cols": [1000],
+            "components": [0],
+            "is_column_major": [false, true]
+        }
+    ],
+    "pca_train_cpu_hyperparameters": [
+        {
+            "base": "pca_train",
+            "cpu_block_size": [128, 512, 8192],
+            "is_blocked_path": [true]
+        },
+        {
+            "base": "pca_train",
+            "cpu_block_size": [256],
+            "is_blocked_path": [false]
+        }
+    ]
+}

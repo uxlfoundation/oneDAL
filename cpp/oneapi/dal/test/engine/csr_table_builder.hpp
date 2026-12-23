@@ -14,7 +14,14 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <algorithm>
+#include <iostream>
+#include <random>
+#include <set>
+
 #include "oneapi/dal/table/csr.hpp"
+#include "oneapi/dal/table/homogen.hpp"
+#include "oneapi/dal/test/engine/common.hpp"
 #include "oneapi/dal/test/engine/math.hpp"
 
 namespace oneapi::dal::test::engine {

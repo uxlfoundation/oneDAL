@@ -1,0 +1,51 @@
+{
+    "decision_forest_train_regression": {
+        "rows": [100000],
+        "cols": [20, 50],
+        "tree_count": [50],
+        "max_depth": [8, 16],
+        "features_per_node": [0],
+        "max_bins": [256],
+        "min_leaf_size": [5],
+        "is_column_major": [false, true]
+    },
+    "decision_forest_train_classification": {
+        "base": "decision_forest_train_regression",
+        "max_depth": [16],
+        "min_leaf_size": [1],
+        "classes": [2, 10]
+    },
+    "decision_forest_train_classification_cpu_hyperparameters": {
+        "rows": [100000],
+        "cols": [20, 50],
+        "tree_count": [50],
+        "max_depth": [16],
+        "features_per_node": [0],
+        "max_bins": [256],
+        "min_leaf_size": [1],
+        "is_column_major": [false, true],
+        "classes": [2],
+        "cpu_small_classes_threshold": [1, 8]
+    },
+    "decision_forest_infer_regression": {
+        "rows": [100000],
+        "cols": [20, 50],
+        "tree_count": [50],
+        "max_depth": [8, 16],
+        "is_column_major": [false, true]
+    },
+    "decision_forest_infer_classification": {
+        "base": "decision_forest_infer_regression",
+        "max_depth": [16],
+        "classes": [2, 10]
+    },
+    "decision_forest_infer_classification_cpu_hyperparameters": {
+        "rows": [100000],
+        "cols": [20, 50],
+        "tree_count": [50],
+        "max_depth": [16],
+        "is_column_major": [false, true],
+        "classes": [2, 10],
+        "cpu_block_size": [16, 32, 64, 128]
+    }
+}
