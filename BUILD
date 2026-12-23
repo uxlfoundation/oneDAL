@@ -1,4 +1,9 @@
 load(
+    "@onedal//dev/bazel:nuget.bzl",
+    "nupkg",
+    "nupkg_target_compatible_with",
+)
+load(
     "@onedal//dev/bazel:release.bzl",
     "release",
     "release_all",
@@ -85,6 +90,44 @@ generate_nuspec(
     name = "release_nuspec_static",
     template = "deploy/nuget/inteldal.nuspec.tpl",
     distr_type = "static",
+)
+
+# The packages prepare_dal_nuget.sh builds with --build-nupkg yes, for the host platform.
+nupkg(
+    name = "nupkg_redist",
+    distr_type = "redist",
+    release = ":release",
+    nuspec = ":release_nuspec_redist",
+    license = "LICENSE",
+    target_compatible_with = nupkg_target_compatible_with(),
+)
+
+nupkg(
+    name = "nupkg_devel",
+    distr_type = "devel",
+    release = ":release",
+    nuspec = ":release_nuspec_devel",
+    license = "LICENSE",
+    target_compatible_with = nupkg_target_compatible_with(),
+)
+
+nupkg(
+    name = "nupkg_static",
+    distr_type = "static",
+    release = ":release",
+    nuspec = ":release_nuspec_static",
+    license = "LICENSE",
+    target_compatible_with = nupkg_target_compatible_with(),
+)
+
+filegroup(
+    name = "nupkg",
+    srcs = [
+        ":nupkg_devel",
+        ":nupkg_redist",
+        ":nupkg_static",
+    ],
+    target_compatible_with = nupkg_target_compatible_with(),
 )
 
 filegroup(
