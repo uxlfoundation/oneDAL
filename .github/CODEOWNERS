@@ -19,6 +19,11 @@ examples/      @maria-Petrova @Alexandr-Solovev @Vika-F @ethanglaser @icfaust @d
 .github/       @napetrov @homksei @ethanglaser @icfaust
 .bazelversion  @napetrov @homksei @ethanglaser @icfaust
 
+# Usage map tooling and product intent
+.ci/scripts/usage_map/                  @napetrov @syakov-intel
+.ci/scripts/usage_map/intent.json       @Vika-F @avolkov-intel @syakov-intel
+.github/workflows/usage-map-scripts.yml @napetrov @syakov-intel
+
 # Build & dev infrastructure
 make*          @Alexandr-Solovev
 cmake/         @Alexandr-Solovev

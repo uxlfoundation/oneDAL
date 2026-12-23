@@ -1,0 +1,9 @@
+{
+  "_doc": "Planned use, set by maintainers. intent: grow | keep | deprecate. grow/keep rows are never proposed for removal.",
+  "oneapi:cosine_distance": {"intent": "grow", "why": "candidate backend for unpatched estimators (KDTree, KernelDensity, ...)"},
+  "oneapi:correlation_distance": {"intent": "grow", "why": "candidate backend for unpatched estimators (KDTree, KernelDensity, ...)"},
+  "oneapi:minkowski_distance": {"intent": "grow", "why": "candidate backend for unpatched estimators (KDTree, KernelDensity, ...)"},
+  "oneapi:chebyshev_distance": {"intent": "grow", "why": "candidate backend for unpatched estimators (KDTree, KernelDensity, ...)"},
+  "oneapi:linear_kernel": {"intent": "keep", "why": "public onedal.primitives.linear_kernel API"},
+  "oneapi:newton_cg": {"intent": "keep", "why": "optimizer type in the logistic_regression public descriptor; sklearnex binds it (onedal/primitives/optimizers.hpp)"}
+}
