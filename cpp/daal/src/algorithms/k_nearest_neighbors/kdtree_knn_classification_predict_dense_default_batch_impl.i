@@ -60,6 +60,10 @@ struct SearchNode
 {
     size_t nodeIndex;
     algorithmFpType minDistance;
+    // Columns that minDistance accounts for, one bit per column. Columns that share a bit are treated as one:
+    // their offsets are not summed, so minDistance can only get smaller and no neighbor is missed.
+    DAAL_UINT64 cutColumns;
+    static constexpr size_t cutColumnBits = sizeof(DAAL_UINT64) * 8;
 };
 
 template <typename algorithmFpType, CpuType cpu>
@@ -354,6 +358,7 @@ void KNNClassificationPredictKernel<algorithmFpType, defaultDense, cpu>::findNea
     const KDTreeNode * node;
     cur.nodeIndex   = rootTreeNodeIndex;
     cur.minDistance = 0;
+    cur.cutColumns  = 0;
 
     DAAL_ALIGNAS(256) algorithmFpType distance[__KDTREE_LEAF_BUCKET_SIZE + 1];
     size_t start, end;
@@ -415,7 +420,11 @@ void KNNClassificationPredictKernel<algorithmFpType, defaultDense, cpu>::findNea
                 cur.nodeIndex    = (diff < 0) ? node->leftIndex : node->rightIndex;
                 toPush.nodeIndex = (diff < 0) ? node->rightIndex : node->leftIndex;
                 val -= node->cutPoint;
-                toPush.minDistance = cur.minDistance + val * val;
+
+                // A second cut of the same column must not add its offset on top of the first one.
+                const DAAL_UINT64 cutColumn = static_cast<DAAL_UINT64>(1) << (node->dimension % SearchNode<algorithmFpType>::cutColumnBits);
+                toPush.minDistance          = (cur.cutColumns & cutColumn) ? max<cpu>(cur.minDistance, val * val) : cur.minDistance + val * val;
+                toPush.cutColumns           = cur.cutColumns | cutColumn;
                 stack.push(toPush);
             }
             else if (!stack.empty())
