@@ -77,7 +77,7 @@ static void covariance_csv(benchmark::State& state) {
     try {
         const auto source = csv::data_source<Float>{ path.string() };
 #ifdef ONEDAL_DATA_PARALLEL
-        x = dal::read<table>(tb::get_queue(), source);
+        x = dal::read<table>(tb::get_policy().get_queue(), source);
 #else
         x = dal::read<table>(source);
 #endif

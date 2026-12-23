@@ -16,46 +16,21 @@
 
 #include <cstring>
 #include <iostream>
-#include <string>
 #include <vector>
 
 #include "oneapi/dal/test/engine/bench/bench.hpp"
-
-namespace oneapi::dal::test::bench {
-
-#ifdef ONEDAL_DATA_PARALLEL
-static std::string device_name = "auto";
-
-sycl::queue& get_queue() {
-    static sycl::queue q = [] {
-        if (device_name == "cpu") {
-            return sycl::queue{ sycl::cpu_selector_v };
-        }
-        if (device_name == "gpu") {
-            return sycl::queue{ sycl::gpu_selector_v };
-        }
-        try {
-            return sycl::queue{ sycl::gpu_selector_v };
-        }
-        catch (const sycl::exception&) {
-            return sycl::queue{ sycl::cpu_selector_v };
-        }
-    }();
-    return q;
-}
-#endif
-
-} // namespace oneapi::dal::test::bench
+#include "oneapi/dal/test/engine/config.hpp"
 
 int main(int argc, char** argv) {
+    namespace te = oneapi::dal::test::engine;
+
+    te::global_config config;
     // `--device=` comes from the Bazel `--device` setting, as for the Catch2 tests;
     // Google Benchmark rejects flags it does not know, so take it out first.
     std::vector<char*> args;
     for (int i = 0; i < argc; ++i) {
         if (std::strncmp(argv[i], "--device=", 9) == 0) {
-#ifdef ONEDAL_DATA_PARALLEL
-            oneapi::dal::test::bench::device_name = argv[i] + 9;
-#endif
+            config.device_selector = argv[i] + 9;
             continue;
         }
         args.push_back(argv[i]);
@@ -65,13 +40,15 @@ int main(int argc, char** argv) {
     if (benchmark::ReportUnrecognizedArguments(args_count, args.data())) {
         return 1;
     }
+    te::global_setup(config);
 #ifdef ONEDAL_DATA_PARALLEL
-    const auto device = oneapi::dal::test::bench::get_queue().get_device();
+    const auto device = oneapi::dal::test::bench::get_policy().get_queue().get_device();
     benchmark::AddCustomContext("device", device.get_info<sycl::info::device::name>());
 #else
     benchmark::AddCustomContext("device", "host");
 #endif
     benchmark::RunSpecifiedBenchmarks();
     benchmark::Shutdown();
+    te::global_cleanup();
     return 0;
 }

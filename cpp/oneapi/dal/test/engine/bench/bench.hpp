@@ -65,7 +65,7 @@ inline std::filesystem::path external_dataset(benchmark::State& state) {
 }
 
 #ifdef ONEDAL_DATA_PARALLEL
-#define ONEDAL_BENCH_WAIT() get_queue().wait_and_throw()
+#define ONEDAL_BENCH_WAIT() get_policy().get_queue().wait_and_throw()
 #else
 #define ONEDAL_BENCH_WAIT()
 #endif

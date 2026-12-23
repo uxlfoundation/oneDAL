@@ -22,21 +22,12 @@
 #include "oneapi/dal/table/common.hpp"
 #include "oneapi/dal/test/engine/policy.hpp"
 
-#ifdef ONEDAL_DATA_PARALLEL
-#include <sycl/sycl.hpp>
-#endif
-
 namespace oneapi::dal::test::bench {
 
-#ifdef ONEDAL_DATA_PARALLEL
-/// The queue of the device that `--device=cpu|gpu` picked (GPU when present by default).
-sycl::queue& get_queue();
-#endif
-
-/// The test engine policy for the selected device.
+/// The test engine policy for the device that `--device=cpu|gpu` picked (GPU when present by default).
 inline auto& get_policy() {
 #ifdef ONEDAL_DATA_PARALLEL
-    static engine::device_test_policy policy{ get_queue() };
+    static engine::device_test_policy policy;
 #else
     static engine::host_test_policy policy;
 #endif
