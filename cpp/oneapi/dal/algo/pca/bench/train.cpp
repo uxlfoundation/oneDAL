@@ -27,11 +27,14 @@ static void pca_train(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
     // Zero for all components.
     const std::int64_t components = tb::get_arg(state, "components");
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
+    const auto x = tb::get_data<Float>(state);
+    if (!x.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
     const auto desc = descriptor<Float, Method>{ components };
     detail::train_parameters<task::dim_reduction> params;
     if constexpr (use_hyperparameters) {

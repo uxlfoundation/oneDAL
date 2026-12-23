@@ -37,10 +37,13 @@ static void logistic_regression_train(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
-    const auto y = tb::make_labels<Float>(x, 2);
+    const auto x = tb::get_data<Float>(state);
+    const auto y = tb::get_labels<Float>(state, x, 2);
+    if (!x.has_data() || !y.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
     const auto desc = make_descriptor<Float>(state);
     const auto run = [&] {
         return tb::train(desc, x, y);
@@ -58,10 +61,13 @@ static void logistic_regression_infer(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
-    const auto y = tb::make_labels<Float>(x, 2);
+    const auto x = tb::get_data<Float>(state);
+    const auto y = tb::get_labels<Float>(state, x, 2);
+    if (!x.has_data() || !y.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
     const auto desc = make_descriptor<Float>(state);
     model<task::classification> m;
     if (!tb::supported(state, [&] {

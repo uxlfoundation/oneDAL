@@ -31,6 +31,15 @@ static auto make_descriptor(bool is_ridge) {
     return is_ridge ? descriptor_t{ true, 1.0 } : descriptor_t{ true };
 }
 
+/// The responses for `x`: from the file of the argument `responses_dataset`, or uniform.
+template <typename Float>
+static table get_y(benchmark::State& state, const table& x) {
+    if (tb::has_arg(state, "dataset")) {
+        return tb::read_responses<Float>(state, x);
+    }
+    return tb::make_uniform_table<Float>(x.get_row_count(), tb::get_arg(state, "responses"), 42);
+}
+
 /// Reports the FLOPS of the normal equations method:
 /// X^T * X and X^T * Y, then the Cholesky decomposition and the triangular solves.
 static void set_train_flops(benchmark::State& state,
@@ -50,13 +59,16 @@ static void linear_regression_train(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const std::int64_t responses = tb::get_arg(state, "responses");
     const bool is_ridge(tb::get_arg(state, "is_ridge"));
 
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
-    const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
+    const auto x = tb::get_data<Float>(state);
+    const auto y = get_y<Float>(state, x);
+    if (!x.has_data() || !y.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
+    const auto responses = y.get_column_count();
     const auto desc = make_descriptor<Float>(is_ridge);
     detail::train_parameters<task::regression> params;
     if constexpr (use_hyperparameters) {
@@ -96,11 +108,13 @@ static void linear_regression_infer(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const std::int64_t responses = tb::get_arg(state, "responses");
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
-    const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
+    const auto x = tb::get_data<Float>(state);
+    const auto y = get_y<Float>(state, x);
+    if (!x.has_data() || !y.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
     const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true };
     const auto m = tb::train(desc, x, y).get_model();
     const auto run = [&] {
@@ -119,13 +133,16 @@ static void linear_regression_online(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const std::int64_t responses = tb::get_arg(state, "responses");
     const std::int64_t blocks = tb::get_arg(state, "blocks");
     const bool is_ridge(tb::get_arg(state, "is_ridge"));
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
-    const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
+    const auto x = tb::get_data<Float>(state);
+    const auto y = get_y<Float>(state, x);
+    if (!x.has_data() || !y.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
+    const auto responses = y.get_column_count();
     const auto xs = tb::split_table_by_rows<Float>(x, blocks);
     const auto ys = tb::split_table_by_rows<Float>(y, blocks);
     const auto desc = make_descriptor<Float>(is_ridge);

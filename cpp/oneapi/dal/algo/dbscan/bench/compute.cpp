@@ -26,12 +26,14 @@ static void dbscan_brute_force(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
     // In thousandths, as benchmark arguments are integers.
     const double epsilon = double(tb::get_arg(state, "epsilon_milli")) / 1000.0;
     const std::int64_t min_observations = tb::get_arg(state, "min_observations");
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
+    const auto x = tb::get_data<Float>(state);
+    if (!x.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
     const auto desc = descriptor<Float, method::brute_force>{ epsilon, min_observations };
     std::int64_t clusters = 0;
     const auto run = [&] {

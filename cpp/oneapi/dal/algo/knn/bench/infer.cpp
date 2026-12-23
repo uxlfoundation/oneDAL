@@ -28,15 +28,15 @@ static void knn_brute_force_infer(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t train_rows = tb::get_arg(state, "train_rows");
-    const std::int64_t query_rows = tb::get_arg(state, "query_rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
     const std::int64_t neighbors = tb::get_arg(state, "neighbors");
     const std::int64_t classes = tb::get_arg(state, "classes");
-    const auto layout = tb::get_layout(state);
-    const auto x = tb::make_uniform_table<Float>(train_rows, cols, 777, layout);
-    const auto y = tb::make_labels<Float>(x, classes);
-    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42, layout);
+    const auto x = tb::get_data<Float>(state, "dataset", "train_rows");
+    const auto y = tb::get_labels<Float>(state, x, classes);
+    const auto q = tb::get_data<Float>(state, "query_dataset", "query_rows", 42);
+    if (!x.has_data() || !y.has_data() || !q.has_data()) {
+        return;
+    }
+    const auto query_rows = q.get_row_count();
     const auto desc = descriptor<Float, method::brute_force>{ classes, neighbors };
     const auto model = tb::train(desc, x, y).get_model();
     const auto run = [&] {
@@ -55,15 +55,15 @@ static void knn_kd_tree_infer(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t train_rows = tb::get_arg(state, "train_rows");
-    const std::int64_t query_rows = tb::get_arg(state, "query_rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
     const std::int64_t neighbors = tb::get_arg(state, "neighbors");
     const std::int64_t classes = tb::get_arg(state, "classes");
-    const auto layout = tb::get_layout(state);
-    const auto x = tb::make_uniform_table<Float>(train_rows, cols, 777, layout);
-    const auto y = tb::make_labels<Float>(x, classes);
-    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42, layout);
+    const auto x = tb::get_data<Float>(state, "dataset", "train_rows");
+    const auto y = tb::get_labels<Float>(state, x, classes);
+    const auto q = tb::get_data<Float>(state, "query_dataset", "query_rows", 42);
+    if (!x.has_data() || !y.has_data() || !q.has_data()) {
+        return;
+    }
+    const auto query_rows = q.get_row_count();
     const auto desc = descriptor<Float, method::kd_tree>{ classes, neighbors };
     model<task::classification> m;
     if (!tb::supported(state, [&] {
@@ -80,14 +80,14 @@ static void knn_kd_tree_infer(benchmark::State& state) {
 
 template <typename Float>
 static void knn_brute_force_regression(benchmark::State& state) {
-    const std::int64_t train_rows = tb::get_arg(state, "train_rows");
-    const std::int64_t query_rows = tb::get_arg(state, "query_rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
     const std::int64_t neighbors = tb::get_arg(state, "neighbors");
-    const auto layout = tb::get_layout(state);
-    const auto x = tb::make_uniform_table<Float>(train_rows, cols, 777, layout);
-    const auto y = tb::make_responses<Float>(x);
-    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42, layout);
+    const auto x = tb::get_data<Float>(state, "dataset", "train_rows");
+    const auto y = tb::get_responses<Float>(state, x);
+    const auto q = tb::get_data<Float>(state, "query_dataset", "query_rows", 42);
+    if (!x.has_data() || !y.has_data() || !q.has_data()) {
+        return;
+    }
+    const auto query_rows = q.get_row_count();
     const auto desc = descriptor<Float, method::brute_force, task::regression>{ neighbors };
     model<task::regression> m;
     if (!tb::supported(state, [&] {
@@ -108,13 +108,13 @@ static void knn_brute_force_search(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t train_rows = tb::get_arg(state, "train_rows");
-    const std::int64_t query_rows = tb::get_arg(state, "query_rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
     const std::int64_t neighbors = tb::get_arg(state, "neighbors");
-    const auto layout = tb::get_layout(state);
-    const auto x = tb::make_uniform_table<Float>(train_rows, cols, 777, layout);
-    const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42, layout);
+    const auto x = tb::get_data<Float>(state, "dataset", "train_rows");
+    const auto q = tb::get_data<Float>(state, "query_dataset", "query_rows", 42);
+    if (!x.has_data() || !q.has_data()) {
+        return;
+    }
+    const auto query_rows = q.get_row_count();
     const auto desc =
         descriptor<Float, method::brute_force, task::search>{ neighbors }.set_result_options(
             result_options::indices | result_options::distances);

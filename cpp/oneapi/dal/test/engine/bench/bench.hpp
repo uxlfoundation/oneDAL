@@ -89,17 +89,35 @@ inline void report_flops(benchmark::State& state, double operation_count) {
         benchmark::Counter(operation_count, benchmark::Counter::kIsIterationInvariantRate);
 }
 
-/// The data from the file of the argument `dataset`, or without it uniform data from the arguments
-/// `rows`, `cols` and `is_column_major`. The table is empty when the file cannot be read.
+/// The data from the file of the argument `dataset_arg` when the benchmark has the argument `dataset`.
+/// Otherwise uniform data from the arguments `rows_arg`, `cols` and `is_column_major`.
+/// The table is empty when the file cannot be read.
 template <typename Float>
-inline table get_data(benchmark::State& state) {
+inline table get_data(benchmark::State& state,
+                      const std::string& dataset_arg = "dataset",
+                      const std::string& rows_arg = "rows",
+                      std::int64_t seed = 777) {
     if (has_arg(state, "dataset")) {
-        return read_dataset<Float>(state);
+        return read_dataset<Float>(state, dataset_arg);
     }
-    return make_uniform_table<Float>(get_arg(state, "rows"),
+    return make_uniform_table<Float>(get_arg(state, rows_arg),
                                      get_arg(state, "cols"),
-                                     777,
+                                     seed,
                                      get_layout(state));
+}
+
+/// The class labels 0 .. `class_count` - 1 for `x` from `get_data`: from the file of the argument
+/// `responses_dataset`, or generated for generated data.
+template <typename Float>
+inline table get_labels(benchmark::State& state, const table& x, std::int64_t class_count) {
+    return has_arg(state, "dataset") ? read_responses<Float>(state, x)
+                                     : make_labels<Float>(x, class_count);
+}
+
+/// The regression responses for `x`, from the same sources as in `get_labels`.
+template <typename Float>
+inline table get_responses(benchmark::State& state, const table& x) {
+    return has_arg(state, "dataset") ? read_responses<Float>(state, x) : make_responses<Float>(x);
 }
 
 #ifdef ONEDAL_DATA_PARALLEL

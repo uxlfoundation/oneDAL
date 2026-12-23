@@ -16,16 +16,23 @@
 
 #pragma once
 
+#include <string>
+
 #include <benchmark/benchmark.h>
 
 #include "oneapi/dal/table/common.hpp"
 
 namespace oneapi::dal::test::bench {
 
-/// Reads the CSV file of the argument `dataset` from the folder ONEDAL_BENCHMARK_DATASET.
+/// Reads the CSV file of the argument `name` from the folder ONEDAL_BENCHMARK_DATASET.
 /// The file has only numbers, without a header. In a DPC++ build the table is in device USM.
 /// On a failure reports the case as an error and returns an empty table.
 template <typename Float>
-table read_dataset(benchmark::State& state);
+table read_dataset(benchmark::State& state, const std::string& name);
+
+/// Reads the responses or class labels of the rows of `x` from the file of the argument
+/// `responses_dataset`. Returns an empty table on a failure, also when `x` is empty.
+template <typename Float>
+table read_responses(benchmark::State& state, const table& x);
 
 } // namespace oneapi::dal::test::bench

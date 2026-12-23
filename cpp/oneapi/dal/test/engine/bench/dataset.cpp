@@ -39,14 +39,14 @@ static table read_csv(const std::string& path) {
 }
 
 template <typename Float>
-table read_dataset(benchmark::State& state) {
+table read_dataset(benchmark::State& state, const std::string& name) {
     const char* folder = std::getenv("ONEDAL_BENCHMARK_DATASET");
     if (!folder || !*folder) {
         state.SkipWithError("Set ONEDAL_BENCHMARK_DATASET to the folder with the datasets");
         return {};
     }
-    const auto name = get_dataset_name(state);
-    const auto path = std::filesystem::path{ folder } / name;
+    const auto file_name = get_dataset_name(state, name);
+    const auto path = std::filesystem::path{ folder } / file_name;
     if (path.extension() != ".csv") {
         state.SkipWithError("Expected a .csv dataset: " + path.string());
         return {};
@@ -66,8 +66,11 @@ table read_dataset(benchmark::State& state) {
     }
     try {
         const auto data = read_csv<Float>(path.string());
-        state.SetLabel(name + " " + std::to_string(data.get_row_count()) + "x" +
-                       std::to_string(data.get_column_count()));
+        // The label is for the main dataset, not for the responses or queries.
+        if (name == "dataset") {
+            state.SetLabel(file_name + " " + std::to_string(data.get_row_count()) + "x" +
+                           std::to_string(data.get_column_count()));
+        }
         return data;
     }
     catch (const std::exception& e) {
@@ -76,7 +79,25 @@ table read_dataset(benchmark::State& state) {
     }
 }
 
-template table read_dataset<float>(benchmark::State&);
-template table read_dataset<double>(benchmark::State&);
+template <typename Float>
+table read_responses(benchmark::State& state, const table& x) {
+    if (!x.has_data()) {
+        return {};
+    }
+    const std::string name = "responses_dataset";
+    const auto y = read_dataset<Float>(state, name);
+    if (y.has_data() && y.get_row_count() != x.get_row_count()) {
+        state.SkipWithError(get_dataset_name(state, name) + " has " +
+                            std::to_string(y.get_row_count()) + " rows, the data " +
+                            std::to_string(x.get_row_count()));
+        return {};
+    }
+    return y;
+}
+
+template table read_dataset<float>(benchmark::State&, const std::string&);
+template table read_dataset<double>(benchmark::State&, const std::string&);
+template table read_responses<float>(benchmark::State&, const table&);
+template table read_responses<double>(benchmark::State&, const table&);
 
 } // namespace oneapi::dal::test::bench

@@ -21,18 +21,20 @@ namespace oneapi::dal::linear_kernel::bench {
 
 namespace tb = oneapi::dal::test::bench;
 
-// The x_rows x y_rows kernel matrix of two random tables.
+// The x_rows x y_rows kernel matrix of two tables.
 template <typename Float>
 static void linear_kernel_dense(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t x_rows = tb::get_arg(state, "x_rows");
-    const std::int64_t y_rows = tb::get_arg(state, "y_rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const auto layout = tb::get_layout(state);
-    const auto x = tb::make_uniform_table<Float>(x_rows, cols, 777, layout);
-    const auto y = tb::make_uniform_table<Float>(y_rows, cols, 42, layout);
+    const auto x = tb::get_data<Float>(state, "dataset", "x_rows");
+    const auto y = tb::get_data<Float>(state, "y_dataset", "y_rows", 42);
+    if (!x.has_data() || !y.has_data()) {
+        return;
+    }
+    const auto x_rows = x.get_row_count();
+    const auto y_rows = y.get_row_count();
+    const auto cols = x.get_column_count();
     const auto desc = descriptor<Float, method::dense>{};
     const auto run = [&] {
         return tb::compute(desc, x, y);

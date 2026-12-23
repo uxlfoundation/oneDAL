@@ -59,6 +59,14 @@ table make_random_csr(std::int64_t rows,
                       std::int64_t nnz_per_row,
                       std::int64_t seed = 777);
 
+/// The non-zeros of the dense table `t` as a zero-based CSR table. Throws `std::runtime_error` without any.
+template <typename Float>
+table make_csr(const table& t);
+
+/// The first `row_count` rows of `t` as a row-major table.
+template <typename Float>
+table get_first_rows(const table& t, std::int64_t row_count);
+
 /// `t` split by rows into `block_count` tables of the same layout, for the online (partial + finalize) benchmarks.
 template <typename Float>
 std::vector<table> split_table_by_rows(const table& t, std::int64_t block_count);

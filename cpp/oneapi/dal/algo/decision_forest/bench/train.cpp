@@ -40,12 +40,12 @@ static auto make_descriptor(const benchmark::State& state) {
 }
 
 template <typename Float, typename Task>
-static table make_target(const benchmark::State& state, const table& x) {
+static table get_target(benchmark::State& state, const table& x) {
     if constexpr (std::is_same_v<Task, cls>) {
-        return tb::make_labels<Float>(x, tb::get_arg(state, "classes"));
+        return tb::get_labels<Float>(state, x, tb::get_arg(state, "classes"));
     }
     else {
-        return tb::make_responses<Float>(x);
+        return tb::get_responses<Float>(state, x);
     }
 }
 
@@ -55,10 +55,12 @@ static void decision_forest_train(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
-    const auto y = make_target<Float, Task>(state, x);
+    const auto x = tb::get_data<Float>(state);
+    const auto y = get_target<Float, Task>(state, x);
+    if (!x.has_data() || !y.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
     // Zero features per node is the default of the task: sqrt(cols) or cols / 3.
     const auto desc = make_descriptor<Float, Task>(state)
                           .set_features_per_node(tb::get_arg(state, "features_per_node"))
@@ -89,10 +91,12 @@ static void decision_forest_infer(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
-    const auto y = make_target<Float, Task>(state, x);
+    const auto x = tb::get_data<Float>(state);
+    const auto y = get_target<Float, Task>(state, x);
+    if (!x.has_data() || !y.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
     const auto desc = make_descriptor<Float, Task>(state);
     const auto m = tb::train(desc, x, y).get_model();
     detail::infer_parameters<Task> params;

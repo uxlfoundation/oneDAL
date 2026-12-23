@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include <stdexcept>
 
 // Catch2, included by the test engine, and Google Benchmark both define BENCHMARK: keep bench.hpp out.
 #include "oneapi/dal/table/column_accessor.hpp"
@@ -124,6 +125,51 @@ table make_random_csr(std::int64_t rows,
         .get_data(get_policy());
 }
 
+// Not te::dense_to_sparse_csr: it has a Catch2 assertion, which aborts outside of a test.
+template <typename Float>
+table make_csr(const table& t) {
+    const std::int64_t rows = t.get_row_count();
+    const std::int64_t cols = t.get_column_count();
+    const auto dense = row_accessor<const Float>{ t }.pull();
+    const Float* dense_ptr = dense.get_data();
+    const std::int64_t nonzeros =
+        rows * cols - std::count(dense_ptr, dense_ptr + rows * cols, Float(0));
+    if (nonzeros == 0) {
+        throw std::runtime_error("The table for the CSR format has only zeros");
+    }
+    auto data = array<Float>::empty(nonzeros);
+    auto column_indices = array<std::int64_t>::empty(nonzeros);
+    auto row_offsets = array<std::int64_t>::empty(rows + 1);
+    Float* data_ptr = data.get_mutable_data();
+    std::int64_t* column_indices_ptr = column_indices.get_mutable_data();
+    std::int64_t* row_offsets_ptr = row_offsets.get_mutable_data();
+    std::int64_t position = 0;
+    for (std::int64_t i = 0; i < rows; ++i) {
+        row_offsets_ptr[i] = position;
+        for (std::int64_t j = 0; j < cols; ++j) {
+            const Float value = dense_ptr[i * cols + j];
+            if (value != Float(0)) {
+                data_ptr[position] = value;
+                column_indices_ptr[position++] = j;
+            }
+        }
+    }
+    row_offsets_ptr[rows] = position;
+    constexpr auto indexing = sparse_indexing::zero_based;
+#ifdef ONEDAL_DATA_PARALLEL
+    auto& q = get_policy().get_queue();
+    return te::copy_data_to_csr(q, data, column_indices, row_offsets, indexing, cols, rows);
+#else
+    return csr_table::wrap(data, column_indices, row_offsets, cols, indexing);
+#endif
+}
+
+template <typename Float>
+table get_first_rows(const table& t, std::int64_t row_count) {
+    const auto block = te::get_table_block<Float>(get_policy(), t, { 0, row_count });
+    return homogen_table::wrap(block, row_count, t.get_column_count());
+}
+
 /// The rows `rows` of `t` as a column-major table.
 template <typename Float>
 static table get_column_major_block(const table& t, const range& rows) {
@@ -172,6 +218,8 @@ std::vector<table> split_table_by_rows(const table& t, std::int64_t block_count)
     template table make_labels<Float>(const table&, std::int64_t);                                 \
     template table make_responses<Float>(const table&);                                            \
     template table make_random_csr<Float>(std::int64_t, std::int64_t, std::int64_t, std::int64_t); \
+    template table make_csr<Float>(const table&);                                                  \
+    template table get_first_rows<Float>(const table&, std::int64_t);                              \
     template std::vector<table> split_table_by_rows<Float>(const table&, std::int64_t);
 
 INSTANTIATE(float)

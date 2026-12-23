@@ -37,9 +37,9 @@ std::int64_t get_arg(const benchmark::State& state, const std::string& name);
 /// Whether the entry of the benchmark has the argument `name`.
 bool has_arg(const benchmark::State& state, const std::string& name);
 
-/// The file name from the argument `dataset`, the only one with string values. The case names have
-/// its index, as Google Benchmark arguments are integers.
-std::string get_dataset_name(const benchmark::State& state);
+/// The file name from the argument `name`: `dataset` or one that ends with `_dataset`. Only these have
+/// string values. The case names have an index instead, as Google Benchmark arguments are integers.
+std::string get_dataset_name(const benchmark::State& state, const std::string& name);
 
 /// Adds the arguments to the benchmarks that called `args_from_config`.
 /// Throws `std::runtime_error` when the file has no valid arguments for them.

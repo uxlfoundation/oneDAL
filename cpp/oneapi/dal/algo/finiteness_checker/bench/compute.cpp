@@ -27,9 +27,12 @@ static void finiteness_checker_dense(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
+    const auto x = tb::get_data<Float>(state);
+    if (!x.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
     const auto desc = descriptor<Float, method::dense>{};
     const auto run = [&] {
         return tb::compute(desc, x);

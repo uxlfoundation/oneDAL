@@ -42,7 +42,7 @@ static std::vector<config_request>& get_requests() {
     return requests;
 }
 
-/// The values of the arguments `dataset`; an argument is an index in this list.
+/// The values of the dataset arguments; an argument is an index in this list.
 static std::vector<std::string>& get_dataset_names() {
     static std::vector<std::string> names;
     return names;
@@ -86,6 +86,13 @@ static std::vector<json> expand_base(const json& config, json args) {
     return expanded;
 }
 
+static bool is_dataset_arg(const std::string& name) {
+    const std::string suffix = "_dataset";
+    return name == "dataset" ||
+           (name.size() > suffix.size() &&
+            name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0);
+}
+
 static std::vector<std::int64_t> get_values(const json& args, const std::string& name) {
     const auto it = args.find(name);
     if (it == args.end()) {
@@ -96,9 +103,9 @@ static std::vector<std::int64_t> get_values(const json& args, const std::string&
     }
     std::vector<std::int64_t> values;
     for (const auto& value : *it) {
-        if (name == "dataset") {
+        if (is_dataset_arg(name)) {
             if (!value.is_string()) {
-                throw std::runtime_error("'dataset' has a value " + value.dump() +
+                throw std::runtime_error("'" + name + "' has a value " + value.dump() +
                                          ", not a file name");
             }
             auto& names = get_dataset_names();
@@ -176,8 +183,8 @@ std::int64_t get_arg(const benchmark::State& state, const std::string& name) {
     return state.range(std::distance(names.begin(), it));
 }
 
-std::string get_dataset_name(const benchmark::State& state) {
-    return get_dataset_names().at(get_arg(state, "dataset"));
+std::string get_dataset_name(const benchmark::State& state, const std::string& name) {
+    return get_dataset_names().at(get_arg(state, name));
 }
 
 void load_config(const std::string& path) {

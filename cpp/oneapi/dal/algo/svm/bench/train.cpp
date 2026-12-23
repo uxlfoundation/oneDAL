@@ -27,8 +27,7 @@ namespace oneapi::dal::svm::bench {
 namespace tb = oneapi::dal::test::bench;
 
 template <typename Float, typename Method, typename Task>
-static auto make_descriptor(const benchmark::State& state) {
-    const std::int64_t cols = tb::get_arg(state, "cols");
+static auto make_descriptor(const benchmark::State& state, std::int64_t cols) {
     // In thousandths, as benchmark arguments are integers.
     const double c = double(tb::get_arg(state, "c_milli")) / 1000.0;
     // RBF with sigma = sqrt(cols), close to the sklearn gamma="scale" default for this data.
@@ -39,12 +38,12 @@ static auto make_descriptor(const benchmark::State& state) {
 }
 
 template <typename Float, typename Task>
-static table make_target(const table& x) {
+static table get_target(benchmark::State& state, const table& x) {
     if constexpr (std::is_same_v<Task, task::classification>) {
-        return tb::make_labels<Float>(x, 2);
+        return tb::get_labels<Float>(state, x, 2);
     }
     else {
-        return tb::make_responses<Float>(x);
+        return tb::get_responses<Float>(state, x);
     }
 }
 
@@ -53,11 +52,14 @@ static void svm_train(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
-    const auto y = make_target<Float, Task>(x);
-    const auto desc = make_descriptor<Float, Method, Task>(state);
+    const auto x = tb::get_data<Float>(state);
+    const auto y = get_target<Float, Task>(state, x);
+    if (!x.has_data() || !y.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
+    const auto desc = make_descriptor<Float, Method, Task>(state, cols);
     const auto run = [&] {
         return tb::train(desc, x, y);
     };
@@ -70,11 +72,14 @@ static void svm_train(benchmark::State& state) {
 
 template <typename Float, typename Task>
 static void svm_infer(benchmark::State& state) {
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
-    const auto y = make_target<Float, Task>(x);
-    const auto desc = make_descriptor<Float, method::thunder, Task>(state);
+    const auto x = tb::get_data<Float>(state);
+    const auto y = get_target<Float, Task>(state, x);
+    if (!x.has_data() || !y.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
+    const auto desc = make_descriptor<Float, method::thunder, Task>(state, cols);
     model<Task> m;
     if (!tb::supported(state, [&] {
             m = tb::train(desc, x, y).get_model();

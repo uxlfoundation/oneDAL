@@ -15,22 +15,34 @@
 *******************************************************************************/
 
 #include "oneapi/dal/algo/basic_statistics/compute.hpp"
+#include "oneapi/dal/table/csr.hpp"
 #include "oneapi/dal/test/engine/bench/bench.hpp"
 
 namespace oneapi::dal::basic_statistics::bench {
 
 namespace tb = oneapi::dal::test::bench;
 
-// CSR input: `nnz` non-zeros per row in random columns.
+/// The non-zeros of the file of the argument `dataset`, or `nnz` non-zeros per row in random columns.
+template <typename Float>
+static table get_csr_data(benchmark::State& state) {
+    if (tb::has_arg(state, "dataset")) {
+        const auto x = tb::read_dataset<Float>(state, "dataset");
+        return x.has_data() ? tb::make_csr<Float>(x) : x;
+    }
+    return tb::make_random_csr<Float>(tb::get_arg(state, "rows"),
+                                      tb::get_arg(state, "cols"),
+                                      tb::get_arg(state, "nnz"));
+}
+
 template <typename Float>
 static void basic_statistics_sparse(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
-    const std::int64_t nnz = tb::get_arg(state, "nnz");
-    const auto x = tb::make_random_csr<Float>(rows, cols, nnz);
+    const auto x = get_csr_data<Float>(state);
+    if (!x.has_data()) {
+        return;
+    }
     const auto desc = descriptor<Float, method::sparse>{};
     const auto run = [&] {
         return tb::compute(desc, x);
@@ -39,7 +51,8 @@ static void basic_statistics_sparse(benchmark::State& state) {
         return;
     }
     tb::measure(state, run);
-    state.SetItemsProcessed(state.iterations() * rows * nnz);
+    const auto nonzeros = static_cast<const csr_table&>(x).get_non_zero_count();
+    state.SetItemsProcessed(state.iterations() * nonzeros);
 }
 
 static void shapes(benchmark::internal::Benchmark* b) {

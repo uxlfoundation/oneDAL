@@ -27,12 +27,18 @@ static void kmeans_lloyd_train(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = tb::get_arg(state, "rows");
-    const std::int64_t cols = tb::get_arg(state, "cols");
     const std::int64_t clusters = tb::get_arg(state, "clusters");
     const std::int64_t max_iterations = tb::get_arg(state, "max_iterations");
-    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, tb::get_layout(state));
-    const auto centroids = tb::make_uniform_table<Float>(clusters, cols, 42);
+    const auto x = tb::get_data<Float>(state);
+    if (!x.has_data()) {
+        return;
+    }
+    const auto rows = x.get_row_count();
+    const auto cols = x.get_column_count();
+    // Uniform centroids can be far from the data of a file, so it starts from its first rows.
+    const auto centroids = tb::has_arg(state, "dataset")
+                               ? tb::get_first_rows<Float>(x, clusters)
+                               : tb::make_uniform_table<Float>(clusters, cols, 42);
     const auto desc = descriptor<Float, method::lloyd_dense, task::clustering>{}
                           .set_cluster_count(clusters)
                           .set_max_iteration_count(max_iterations)

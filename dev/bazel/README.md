@@ -703,9 +703,18 @@ bazel run --config=host //cpp/oneapi/dal/algo/linear_regression:bench_train_host
 
 ### Benchmarks on data from files
 
-`"dataset": ["file.csv"]` instead of `rows`, `cols` and `is_column_major` runs a benchmark that calls
-`test::bench::get_data` on files from the folder `ONEDAL_BENCHMARK_DATASET`. The files are CSV with
-only numbers, without a header. `bench/dataset.json` of covariance uses files from `data/`:
+`"dataset": ["file.csv"]` instead of the sizes and `is_column_major` runs a benchmark on files from
+the folder `ONEDAL_BENCHMARK_DATASET`. The files are CSV with only numbers, without a header.
+Some benchmarks need more files:
+
+| Argument | Benchmarks |
+| --- | --- |
+| `responses_dataset`, class labels from 0 or regression responses | all with labels or responses |
+| `query_dataset` | knn |
+| `y_dataset`, the second table | linear_kernel, rbf_kernel |
+
+An object of the config runs all combinations of its values, so give each dataset its own object
+when it has more files. `bench/dataset.json` of covariance uses files from `data/`:
 
 ```sh
 ONEDAL_BENCHMARK_DATASET="$PWD/data" bazel run --config=host \
