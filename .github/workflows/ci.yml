@@ -274,6 +274,164 @@ jobs:
           export MKLROOT="${CONDA_PREFIX}"
           .ci/scripts/test.sh --test-kind samples --build-dir "${RELEASE_DIR}" --compiler gnu --interface daal/cpp/mpi --conda-env ci-env --build-system cmake
 
+  # Blocking abicheck gate: five public libraries, public headers and exports, header depth.
+  # Design, rules and rotation: .github/abicheck/README.md.
+  LinuxAbicheckScan:
+    name: Abicheck (${{ matrix.reference }})
+    strategy:
+      fail-fast: false
+      matrix:
+        reference: [release, main]
+    needs: LinuxMakeDPCPP
+    if: |
+      github.repository == 'uxlfoundation/oneDAL' &&
+      github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout oneDAL
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Identify the main revision in the candidate SDK
+        if: matrix.reference == 'main'
+        id: base
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          parent=$(git rev-parse HEAD^1)
+          echo "sha=$parent" >> "$GITHUB_OUTPUT"
+      - name: Restore the main baseline
+        id: main-facts
+        if: matrix.reference == 'main'
+        uses: actions/cache/restore@v6
+        with:
+          path: main.bundlefacts.zip
+          key: abicheck-main-${{ runner.os }}-${{ runner.arch }}-${{ steps.base.outputs.sha }}-${{ hashFiles('.github/abicheck/**', '.github/workflows/ci.yml', '.ci/scripts/oneapi_pin.sh') }}
+      - name: Download oneDAL build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: __release_lnx
+          path: ./__release_lnx
+      - name: Restore the main SDK used by the PR merge commit
+        id: main-sdk
+        if: matrix.reference == 'main' && steps.main-facts.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          key: __release_lnx-${{ steps.base.outputs.sha }}
+          path: ./__release_lnx_main
+      - name: Prepare the merge parent for its compiler pin and SDK build
+        if: matrix.reference == 'main'
+        run: git worktree add --detach __abi_main HEAD^1
+      - name: Build the missing main SDK
+        if: matrix.reference == 'main' && steps.main-facts.outputs.cache-hit != 'true' && steps.main-sdk.outputs.cache-hit != 'true'
+        working-directory: __abi_main
+        run: |
+          .ci/env/apt.sh dpcpp
+          .ci/env/apt.sh mkl
+          source /opt/intel/oneapi/setvars.sh
+          for target in daal oneapi_c oneapi_dpc; do
+            .ci/scripts/build.sh --compiler icx --optimizations avx2 --target "$target" --jobs 20
+            rm -rf __work
+          done
+          mv __release_lnx ../__release_lnx_main
+      - name: Cache the rebuilt main SDK
+        if: matrix.reference == 'main' && steps.main-facts.outputs.cache-hit != 'true' && steps.main-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ./__release_lnx_main
+          key: ${{ steps.main-sdk.outputs.cache-primary-key }}
+      - name: Read the release baseline manifest
+        id: release-baseline
+        if: matrix.reference == 'release'
+        run: .ci/scripts/abi_release_manifest.sh .github/abicheck/baselines.sha256 >> "$GITHUB_OUTPUT"
+      - name: Download and verify the release baseline
+        if: matrix.reference == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release-baseline.outputs.tag }}
+          RELEASE_BASELINE: ${{ steps.release-baseline.outputs.asset }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$RELEASE_BASELINE"
+          sha256sum --check .github/abicheck/baselines.sha256
+          mv "$RELEASE_BASELINE" release-baseline.zip
+      - name: Checkout the release compiler pin
+        if: matrix.reference == 'release'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ steps.release-baseline.outputs.tag }}
+          path: __abi_release
+          sparse-checkout: .ci/env
+          persist-credentials: false
+      - name: Install the SYCL header compiler
+        env:
+          REFERENCE: ${{ matrix.reference }}
+          FACTS_CACHE_HIT: ${{ steps.main-facts.outputs.cache-hit }}
+          MAIN_CACHE_HIT: ${{ steps.main-sdk.outputs.cache-hit }}
+        run: |
+          if [[ "$REFERENCE" == release ]]; then
+            installer=__abi_release/.ci/env/apt.sh
+          else
+            installer=__abi_main/.ci/env/apt.sh
+          fi
+          if [[ "$REFERENCE" == release || "$MAIN_CACHE_HIT" == true || "$FACTS_CACHE_HIT" == true ]]; then
+            "$installer" dpcpp
+          fi
+          version=$(.ci/scripts/oneapi_pin.sh "$installer" intel-oneapi-compiler-dpcpp-cpp)
+          compiler_bin="/opt/intel/oneapi/compiler/${version:?missing DPC++ version}/bin"
+          "$compiler_bin/icpx" --version
+          echo "$compiler_bin" >> "$GITHUB_PATH"
+      - name: Exclude the internal threading library from ABI discovery
+        run: |
+          for sdk in __release_lnx __release_lnx_main; do
+            if [[ -d "$sdk" ]]; then
+              find "$sdk" -name 'libonedal_thread.so*' -delete
+            fi
+          done
+      - name: Capture the main SDK with CastXML/Clang and SYCL
+        if: matrix.reference == 'main' && steps.main-facts.outputs.cache-hit != 'true'
+        uses: abicheck/abicheck/actions/capture-baselines@e7b6296f1870a751dcc6588674e6b8129cdd2685 # v0.10.0
+        with:
+          sdk: __release_lnx_main/daal/latest
+          matrix: .github/abicheck/main-clients.yml
+          label: ${{ steps.base.outputs.sha }}
+          output: main.bundlefacts.zip
+      - name: Cache the captured main baseline
+        if: matrix.reference == 'main' && steps.main-facts.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: main.bundlefacts.zip
+          key: ${{ steps.main-facts.outputs.cache-primary-key }}
+      - name: Read the current breaking-change approval
+        id: approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          approved=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'any(.labels[]; .name == "API/ABI breaking change")')
+          echo "allowed=$approved" >> "$GITHUB_OUTPUT"
+      - name: Compare the candidate SDK
+        id: compare
+        uses: abicheck/abicheck/actions/compare-clients@e7b6296f1870a751dcc6588674e6b8129cdd2685 # v0.10.0
+        with:
+          sdk: __release_lnx/daal/latest
+          matrix: .github/abicheck/${{ matrix.reference }}-clients.yml
+          reports: __abi_report
+          policy: ${{ matrix.reference == 'release' && '.github/abicheck/policy.yaml' || '' }}
+          new-label: ${{ github.sha }}
+          jobs: 2
+          allow-breaking: ${{ steps.approval.outputs.allowed }}
+      - name: Archive the full ABI report
+        if: ${{ !cancelled() && (steps.compare.outcome == 'success' || steps.compare.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: abicheck-${{ matrix.reference }}-report
+          path: __abi_report/
+          if-no-files-found: warn
+
   LinuxBazelNoCompiler:
     if: github.repository == 'uxlfoundation/oneDAL'
     runs-on: ubuntu-26.04
@@ -322,10 +480,30 @@ jobs:
         with:
           path: ${{ steps.bazel-disk.outputs.dir }}/bazel-repo
           key: bazel-repo-linux-nocompiler-${{ hashFiles('.bazelversion', 'MODULE.bazel', 'dev/bazel/deps/*.bzl') }}
-      - name: Bazel tests
-        run: bazel test --cpu=avx2 //cpp/oneapi/dal/algo/pca:tests
-      - name: Bazel example
-        run: bazel test --cpu=avx2 //examples/oneapi/cpp:pca
+      # Default pca test and example first; then each subset builds the DAAL core with only its
+      # algorithms (--//dev/bazel/config:algorithms, Make's CORE.ALGORITHMS.CUSTOM), checked in its archive.
+      - name: Bazel algorithm tests and subsets
+        run: |
+          bazel test --cpu=avx2 //cpp/oneapi/dal/algo/pca:tests //examples/oneapi/cpp:pca
+          # grep on the mangled names, not nm: the image has no binutils.
+          check_subset() {
+            local subset=$1 present=$2 other
+            shift 2
+            bazel build --cpu=avx2 --//dev/bazel/config:algorithms="${subset}" //cpp/daal:core_static
+            grep -a -q "${present}" bazel-bin/cpp/daal/libonedal_core.a || {
+              echo "${subset}: no ${present} symbols in the core" >&2
+              exit 1
+            }
+            for other in "$@"; do
+              if grep -a -q "${other}" bazel-bin/cpp/daal/libonedal_core.a; then
+                echo "${subset}: ${other} symbols are in the core" >&2
+                exit 1
+              fi
+            done
+          }
+          check_subset pca 10algorithms3pca 10algorithms6kmeans 10algorithms15decision_forest
+          check_subset kmeans 10algorithms6kmeans 10algorithms3pca 10algorithms15decision_forest
+          check_subset dtrees/forest 10algorithms15decision_forest 10algorithms3pca 10algorithms6kmeans
       # `shutdown` runs the disk-cache GC; when the server does not stop in time (exit 36) the
       # cache is saved without that pass, which the next run tolerates.
       - name: Trim the Bazel disk cache

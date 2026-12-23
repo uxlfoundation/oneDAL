@@ -161,6 +161,28 @@ static void fillFullDistMatrix(const FPType * data, size_t nRows, size_t nCols, 
 template <typename FPType>
 struct EuclideanDist
 {
+    /// Compute the squared L2 distance between two rows from their coordinate differences.
+    ///
+    /// @tparam cpu CPU dispatch tag
+    ///
+    /// @param[in]  a     First row, length `nCols`
+    /// @param[in]  b     Second row, length `nCols`
+    /// @param[in]  nCols Number of features
+    ///
+    /// @return `||a - b||_2^2`
+    template <daal::internal::CpuType cpu>
+    static FPType squaredPointDist(const FPType * a, const FPType * b, size_t nCols)
+    {
+        FPType sum = FPType(0);
+        PRAGMA_OMP_SIMD_ARGS(reduction(+ : sum))
+        for (size_t d = 0; d < nCols; d++)
+        {
+            const FPType diff = a[d] - b[d];
+            sum += diff * diff;
+        }
+        return sum;
+    }
+
     /// Compute the L2 distance between two rows.
     ///
     /// @tparam cpu CPU dispatch tag
@@ -173,14 +195,7 @@ struct EuclideanDist
     template <daal::internal::CpuType cpu>
     static FPType pointDist(const FPType * a, const FPType * b, size_t nCols)
     {
-        FPType sum = FPType(0);
-        PRAGMA_OMP_SIMD_ARGS(reduction(+ : sum))
-        for (size_t d = 0; d < nCols; d++)
-        {
-            const FPType diff = a[d] - b[d];
-            sum += diff * diff;
-        }
-        return daal::internal::MathInst<FPType, cpu>::sSqrt(sum);
+        return daal::internal::MathInst<FPType, cpu>::sSqrt(squaredPointDist<cpu>(a, b, nCols));
     }
 
     /// L2 distance from a query point to the nearest point of a box (0 inside the box).
@@ -519,7 +534,7 @@ template <typename FPType, daal::internal::CpuType cpu>
 static FPType kthSmallestBounded(const FPType * values, size_t n, size_t k, FPType * heapBuf)
 {
     const auto less = [](FPType a, FPType b) { return a < b; };
-    for (size_t i = 0; i < k; i++) heapBuf[i] = values[i];
+    daal::services::internal::daal_memcpy_s(heapBuf, k * sizeof(FPType), values, k * sizeof(FPType));
     daal::algorithms::internal::makeMaxHeap<cpu>(heapBuf, heapBuf + k, less);
 
     for (size_t i = k; i < n; i++)

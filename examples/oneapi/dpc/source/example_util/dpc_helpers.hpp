@@ -24,7 +24,7 @@
 
 void try_add_device(std::vector<sycl::device>& devices, int (*selector)(const sycl::device&)) {
     try {
-        devices.push_back(sycl::ext::oneapi::detail::select_device(selector));
+        devices.push_back(sycl::device{ selector });
     }
     catch (...) {
     }
