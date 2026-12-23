@@ -56,7 +56,6 @@ Our documentation is written in restructured text markup and built with [Sphinx]
 - Python 3.12 or later
 - `pip` package manager
 - Doxygen for the C++ API reference
-- [Pandoc](https://pandoc.org/installing.html) for the Markdown export
 
 ## Generate documentation
 
@@ -80,13 +79,15 @@ To build oneDAL documentation locally:
 
 	The HTML starts at `build/index.html`.
 
-	For the release output, install the Pandoc executable, confirm that
-	`pandoc --version` works, and run:
+	For the release output, run:
 
 		make html-publish
 
-	This generates the HTML, the corresponding `.md` files, and
-	`build/llms.txt`. Update `docs/llms.txt` when a page linked from the
-	index moves or is removed.
+	[Sphinx-LLM](https://github.com/NVIDIA/sphinx-llm) generates Markdown
+	companions and `build/llms.txt` alongside the HTML. The build checks that
+	the pages advertise their Markdown companions and the index resolves.
+	Edit `source/llms-index.rst` to update the curated links.
+	Use a clean output directory when changing publication formats so obsolete
+	files stay out of the release artifact.
 
 	For HTML with the unbranded library name, run `make html-github`.

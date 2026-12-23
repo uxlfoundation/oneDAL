@@ -67,7 +67,18 @@ extensions = ['sphinx_prompt',
               'sphinx_tabs.tabs',
               'dalapi',
               'sphinx.ext.githubpages',
-              'notfound.extension']
+              'notfound.extension',
+              'sphinx_llm.txt',
+              'llm_docs']
+
+llms_txt_enabled = False
+llms_txt_suffix_mode = 'replace'
+llms_txt_nested_enabled = False
+llms_txt_override_source = 'llms-index'
+# Run after HTML so both builders share Doxygen output and image paths.
+llms_txt_build_parallel = False
+markdown_anchor_sections = True
+markdown_anchor_signatures = True
 
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ['_templates']

@@ -22,6 +22,7 @@ SPHINXOPTS    = "-j`nproc`"
 SPHINXBUILD   = sphinx-build
 SOURCEDIR     = source
 BUILDDIR      = build
+SPHINXHTML    = $(SPHINXBUILD) -W --keep-going -w docbuild-log.txt -n -b html "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O)
 
 # Put it first so that "make" without argument is like "make help".
 help:
@@ -43,13 +44,15 @@ parse-doxygen: doxygen
 # Catch-all target: route all unknown targets to Sphinx using the new
 # "make mode" option.  $(O) is meant as a shortcut for $(SPHINXOPTS).
 html: create_rst_examples Makefile
-	@$(SPHINXBUILD) -W --keep-going -w docbuild-log.txt -n -t use_intelname -b $@ "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O)
+	@$(SPHINXHTML) -t use_intelname
 
 html-github: create_rst_examples Makefile
-	@$(SPHINXBUILD) -W --keep-going -w docbuild-log.txt -n -b html "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O)
+	@$(SPHINXHTML)
 
-html-publish: html
-	python3 export_markdown.py "$(BUILDDIR)"
+html-publish: create_rst_examples Makefile
+	rm -f "$(BUILDDIR)/llms.txt"
+	@$(SPHINXHTML) -a -t use_intelname -D llms_txt_enabled=1
+	DOCS_HTML_DIR="$(BUILDDIR)" python3 -m unittest -v test_export_markdown
 
 html-test: create_rst_examples Makefile
 	@$(SPHINXBUILD) -W --keep-going -w docbuild-log.txt -n -b $@ "$(SOURCEDIR)" "$(BUILDDIR)" $(SPHINXOPTS) $(O)

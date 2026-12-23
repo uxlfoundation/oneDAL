@@ -14,104 +14,100 @@
 # limitations under the License.
 
 import os
-import re
-import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from bs4 import BeautifulSoup
-
-from export_markdown import export_site
-
-
-def write_html(path, content):
-    path.write_text(
-        f"<html><head></head><body><article class='bd-article'>{content}</article></body></html>",
-        encoding="utf-8",
-    )
+from markdown_it import MarkdownIt
 
 
+@unittest.skipUnless(os.environ.get("DOCS_HTML_DIR"), "requires a built documentation site")
 class MarkdownExportTest(unittest.TestCase):
-    def test_keeps_content_and_adds_discovery(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "api").mkdir()
-            page = root / "api" / "reference.html"
-            write_html(root / "index.html", '<h1>oneDAL</h1><a href="api/reference.html#cpp-api">API</a>')
-            write_html(
-                page,
-                r"""
-                <section id="cpp-api"><h1>API</h1>
-                <div role="tablist">
-                  <button role="tab" aria-controls="cpu">CPU</button>
-                  <button role="tab" aria-controls="gpu">GPU</button>
-                </div>
-                <div role="tabpanel" id="cpu"><p>CPU example</p></div>
-                <div role="tabpanel" id="gpu" hidden><p>GPU example</p></div>
-                <div class="highlight-cpp"><pre>dal::train(desc, input);</pre></div>
-                <table><tr><th>Metric</th><th>Value</th></tr>
-                       <tr><td colspan="2"><span class="math">\(x_i\)</span></td></tr></table>
-                <figure><img src="../diagram.png" alt="Rows contain observations">
-                  <figcaption>Input table layout</figcaption>
-                </figure></section>
-                """,
-            )
-            index = root / "source.txt"
-            index.write_text("# oneDAL\n\n## API\n\n- [Reference](api/reference.md)\n", encoding="utf-8")
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(os.environ["DOCS_HTML_DIR"]).resolve()
+        cls.renderer = MarkdownIt().enable("table")
 
-            export_site(root, index)
-            export_site(root, index)
-
-            start = (root / "index.md").read_text(encoding="utf-8")
-            self.assertIn("[API](api/reference.md#cpp-api)", start)
-            markdown = page.with_suffix(".md").read_text(encoding="utf-8")
-            for content in (
-                'id="cpp-api"', "**CPU**", "**GPU**", "CPU example", "GPU example", "``` cpp",
-                "dal::train(desc, input);", "Metric", "Value", r"x_i", 'colspan="2"',
-                "Rows contain observations", "../diagram.png", "Input table layout",
-            ):
-                with self.subTest(content=content):
-                    self.assertIn(content, markdown)
-            html = BeautifulSoup(page.read_text(encoding="utf-8"), "html.parser")
-            alternate = html.select('link[rel="alternate"][type="text/markdown"]')
-            self.assertEqual([link["href"] for link in alternate], ["reference.md"])
-            describedby = html.select('link[rel="describedby"]')
-            self.assertEqual([link["href"] for link in describedby], ["../llms.txt"])
-            self.assertEqual((root / "llms.txt").read_bytes(), index.read_bytes())
-
-    def test_rejects_missing_index_target(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            page = root / "index.html"
-            write_html(page, "<h1>oneDAL</h1>")
-            index = root / "source.txt"
-            index.write_text("# oneDAL\n\n## API\n\n- [FAQ](faq.md)\n", encoding="utf-8")
-
-            with self.assertRaisesRegex(ValueError, r"no Markdown page for faq\.md"):
-                export_site(root, index)
-            self.assertFalse((root / "llms.txt").exists())
-            self.assertNotIn("describedby", page.read_text(encoding="utf-8"))
-
-    @unittest.skipUnless(os.environ.get("DOCS_HTML_DIR"), "requires a built documentation site")
     def test_published_site(self):
-        root = Path(os.environ["DOCS_HTML_DIR"]).resolve()
-        markdown_paths = set(root.rglob("*.md"))
-        self.assertIn(root / "index.md", markdown_paths)
+        root = self.root
+        index = root / "llms.txt"
+        self.assertTrue(index.is_file())
         for page in root.rglob("*.html"):
             if any(part.startswith((".", "_")) for part in page.relative_to(root).parts[:-1]):
                 continue
             with self.subTest(page=page.relative_to(root)):
-                self.assertIn(page.with_suffix(".md"), markdown_paths)
-                soup = BeautifulSoup(page.read_text(encoding="utf-8").split("</head>", 1)[0], "html.parser")
-                alternate = soup.select_one('link[rel="alternate"][type="text/markdown"]')
-                self.assertIsNotNone(alternate)
-                self.assertEqual(alternate["href"], page.with_suffix(".md").name)
-                index_link = soup.select_one('link[rel="describedby"]')
-                self.assertIsNotNone(index_link)
-                self.assertEqual((page.parent / index_link["href"]).resolve(), root / "llms.txt")
+                head = BeautifulSoup(page.read_text(encoding="utf-8").split("</head>", 1)[0], "html.parser")
+                alternates = head.select('link[rel="alternate"][type="text/markdown"]')
+                indexes = head.select('link[rel="describedby"]')
+                if page in (root / "genindex.html", root / "search.html"):
+                    self.assertFalse(alternates)
+                    self.assertFalse(indexes)
+                    continue
 
-        index = (root / "llms.txt").read_text(encoding="utf-8")
-        targets = re.findall(r"^\s*- \[[^\]]+\]\(([^)]+)\)", index, re.MULTILINE)
-        self.assertTrue(targets)
+                self.assertEqual(len(alternates), 1)
+                companion = page.parent / unquote(alternates[0]["href"])
+                self.assertIn(companion, (page.with_suffix(".md"), page.with_suffix(".html.md")))
+                self.assertTrue(companion.is_file())
+                self.assertTrue(companion.read_text(encoding="utf-8").strip())
+
+                self.assertEqual(len(indexes), 1)
+                index_target = (page.parent / indexes[0]["href"]).resolve()
+                self.assertEqual(index_target.name, "llms.txt")
+                self.assertTrue(index_target.is_relative_to(root))
+                self.assertTrue(index_target.is_file())
+
+        text = index.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# oneDAL\n\n> "))
+        sitemap = BeautifulSoup(self.renderer.render(text), "html.parser")
+        targets = [node["href"] for node in sitemap.select("li a[href]")]
+        for index_page in ("index", "api/index"):
+            self.assertTrue({f"{index_page}.md", f"{index_page}.html.md"}.intersection(targets))
         for target in targets:
-            self.assertIn(root / target, markdown_paths)
+            with self.subTest(target=target):
+                self.assertFalse(urlsplit(target).scheme)
+                self.assertTrue((root / unquote(target)).is_file())
+
+    def test_markdown_links_and_assets(self):
+        documents = {}
+        for page in self.root.rglob("*.md"):
+            html = BeautifulSoup(self.renderer.render(page.read_text(encoding="utf-8")), "lxml")
+            documents[page] = (
+                {node["id"] for node in html.select("[id]")},
+                [node.get("href") or node.get("src") for node in html.select("a[href], img[src]")],
+            )
+
+        for page, (_, urls) in documents.items():
+            for link in filter(None, urls):
+                url = urlsplit(link)
+                if url.scheme or url.netloc or url.path.startswith("/"):
+                    continue
+                with self.subTest(page=page.relative_to(self.root), link=link):
+                    target = (page.parent / unquote(url.path)).resolve() if url.path else page
+                    self.assertTrue(target.is_file())
+                    if url.fragment and target in documents:
+                        self.assertIn(unquote(url.fragment), documents[target][0])
+
+    def test_markdown_content(self):
+        cases = {
+            "api/algorithms/clustering/kmeans": ('id="_CPPv4', 'colspan="3"', "Programming Interface"),
+            "examples/cpp/kmeans_lloyd_dense_batch": ("```cpp", "dal::train(kmeans_desc"),
+            "daal/algorithms/kmeans/computation-distributed": (
+                r"$n_i \times p$", "Each local node applies the current centroids",
+                "K-Means Computation: Distributed Processing, Step 1 - on Local Nodes",
+            ),
+        }
+        for path, snippets in cases.items():
+            contents = self.read_markdown(path)
+            for snippet in snippets:
+                with self.subTest(path=path, snippet=snippet):
+                    self.assertIn(snippet, contents)
+
+        requirements = self.read_markdown("system-requirements")
+        self.assertRegex(requirements, r"(?s)\*\*GPU\*\*.*Iris.*\*\*CPU\*\*.*Intel Atom")
+
+    def read_markdown(self, docname):
+        page = self.root / f"{docname}.md"
+        if not page.is_file():
+            page = self.root / f"{docname}.html.md"
+        return page.read_text(encoding="utf-8")

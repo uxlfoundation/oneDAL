@@ -45,7 +45,7 @@ jobs:
         python-version: "3.14"
 
     - name: Install System Dependencies
-      run: sudo apt-get update && sudo apt-get install -y clang-format pandoc python3-setuptools doxygen
+      run: sudo apt-get update && sudo apt-get install -y clang-format python3-setuptools doxygen
 
     - name: Extract Tag Version
       run: |
