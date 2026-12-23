@@ -15,8 +15,6 @@
 *******************************************************************************/
 
 #include <limits>
-#include <string>
-#include <vector>
 
 #include "oneapi/dal/algo/linear_regression/finalize_train.hpp"
 #include "oneapi/dal/algo/linear_regression/infer.hpp"
@@ -31,16 +29,15 @@ namespace tb = oneapi::dal::test::bench;
 // A fixed count: Google Benchmark otherwise repeats a case, with its data setup, to fill 0.5 s.
 constexpr std::int64_t iteration_count = 10;
 
-/// Sets the CPU hyperparameters from the arguments of `state` from the index `first` on.
+/// Sets the CPU hyperparameters from the arguments of `state`.
 /// They do not affect the performance of batch ridge regression, which ignores them.
 [[maybe_unused]] static void set_cpu_hyperparameters(
     detail::train_parameters<task::regression>& params,
-    const benchmark::State& state,
-    std::int64_t first) {
-    const bool is_blocked(state.range(first + 1));
+    const benchmark::State& state) {
+    const bool is_blocked(tb::get_arg(state, "is_blocked_path"));
     // The rows are split into blocks when the number of columns is below both limits.
     const std::int64_t max_cols = is_blocked ? std::numeric_limits<std::int64_t>::max() : 1;
-    params.set_cpu_macro_block(state.range(first));
+    params.set_cpu_macro_block(tb::get_arg(state, "cpu_block_size"));
     params.set_cpu_max_cols_batched(max_cols);
     params.set_cpu_small_rows_max_cols_batched(max_cols);
 }
@@ -76,18 +73,18 @@ static void linear_regression_train(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const std::int64_t responses = state.range(2);
-    const bool is_ridge(state.range(3));
-    const bool is_column_major(state.range(4));
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const std::int64_t responses = tb::get_arg(state, "responses");
+    const bool is_ridge(tb::get_arg(state, "is_ridge"));
+    const bool is_column_major(tb::get_arg(state, "is_column_major"));
 
     const auto x = tb::make_uniform_table<Float>(rows, cols, 777, get_layout(is_column_major));
     const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto desc = make_descriptor<Float>(is_ridge);
     detail::train_parameters<task::regression> params;
     if constexpr (use_hyperparameters) {
-        set_cpu_hyperparameters(params, state, 5);
+        set_cpu_hyperparameters(params, state);
     }
     const auto run = [&] {
         if constexpr (use_hyperparameters) {
@@ -109,36 +106,18 @@ static void linear_regression_train(benchmark::State& state) {
     state.SetBytesProcessed(state.iterations() * rows * (cols + responses) * sizeof(Float));
 }
 
-// Tall-thin to wide, as in the onedal-benchmarks linear regression cases.
 template <bool use_hyperparameters>
 static void train_shapes(benchmark::internal::Benchmark* b) {
-    std::vector<std::string> names{ "rows", "cols", "responses", "is_ridge", "is_column_major" };
-    std::vector<std::vector<std::int64_t>> args{
-        { 10000, 100000, 1000000 }, // rows
-        { 20, 100 }, // cols
-        { 1, 10 }, // responses
-        { false, true }, // is_ridge
-        { false, true } // is_column_major
-    };
-    if constexpr (use_hyperparameters) {
-        names.insert(names.end(), { "cpu_block_size", "is_blocked_path" });
-        args.push_back({ 128, 256, 512, 1024, 8192 }); // cpu_block_size
-        args.push_back({ true }); // is_blocked_path
-    }
-    b->ArgNames(names);
-    b->ArgsProduct(args);
+    tb::args_from_config(b,
+                         use_hyperparameters ? "linear_regression_train_cpu_hyperparameters"
+                                             : "linear_regression_train");
     b->Unit(benchmark::kMillisecond);
     b->UseRealTime();
     b->Iterations(iteration_count);
 }
 
 static void infer_shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols", "responses" });
-    b->ArgsProduct({
-        { 10000, 100000, 1000000 }, // rows
-        { 20, 100 }, // cols
-        { 1, 10 } // responses
-    });
+    tb::args_from_config(b, "linear_regression_infer");
     b->Unit(benchmark::kMillisecond);
     b->UseRealTime();
     b->Iterations(iteration_count);
@@ -149,9 +128,9 @@ static void linear_regression_infer(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const std::int64_t responses = state.range(2);
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const std::int64_t responses = tb::get_arg(state, "responses");
     const auto x = tb::make_uniform_table<Float>(rows, cols);
     const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true };
@@ -172,12 +151,12 @@ static void linear_regression_online(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
     }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const std::int64_t responses = state.range(2);
-    const std::int64_t blocks = state.range(3);
-    const bool is_ridge(state.range(4));
-    const bool is_column_major(state.range(5));
+    const std::int64_t rows = tb::get_arg(state, "rows");
+    const std::int64_t cols = tb::get_arg(state, "cols");
+    const std::int64_t responses = tb::get_arg(state, "responses");
+    const std::int64_t blocks = tb::get_arg(state, "blocks");
+    const bool is_ridge(tb::get_arg(state, "is_ridge"));
+    const bool is_column_major(tb::get_arg(state, "is_column_major"));
     const auto x = tb::make_uniform_table<Float>(rows, cols, 777, get_layout(is_column_major));
     const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto xs = tb::split_table_by_rows<Float>(x, blocks);
@@ -185,7 +164,7 @@ static void linear_regression_online(benchmark::State& state) {
     const auto desc = make_descriptor<Float>(is_ridge);
     detail::train_parameters<task::regression> params;
     if constexpr (use_hyperparameters) {
-        set_cpu_hyperparameters(params, state, 6);
+        set_cpu_hyperparameters(params, state);
     }
     // finalize_train does not use the hyperparameters.
     const auto run = [&] {
@@ -213,40 +192,9 @@ static void linear_regression_online(benchmark::State& state) {
 
 template <bool use_hyperparameters>
 static void online_shapes(benchmark::internal::Benchmark* b) {
-    if constexpr (use_hyperparameters) {
-        b->ArgNames({ "rows",
-                      "cols",
-                      "responses",
-                      "blocks",
-                      "is_ridge",
-                      "is_column_major",
-                      "cpu_block_size",
-                      "is_blocked_path" });
-        for (bool is_column_major : { false, true }) {
-            b->Args({ 1000000, 20, 1, 10, true, is_column_major, 256, false });
-            b->Args({ 100000, 100, 1, 10, true, is_column_major, 256, false });
-            b->Args({ 1000000, 20, 10, 10, true, is_column_major, 256, false });
-            b->Args({ 100000, 100, 10, 10, true, is_column_major, 256, false });
-            b->Args({ 1000000, 20, 1, 10, false, is_column_major, 256, false });
-            b->Args({ 100000, 100, 1, 10, false, is_column_major, 256, false });
-            b->Args({ 1000000, 20, 10, 10, false, is_column_major, 256, false });
-            b->Args({ 100000, 100, 10, 10, false, is_column_major, 256, false });
-            b->Args({ 100000, 100, 10, 10, false, is_column_major, 1024, true });
-        }
-    }
-    else {
-        b->ArgNames({ "rows", "cols", "responses", "blocks", "is_ridge", "is_column_major" });
-        for (bool is_column_major : { false, true }) {
-            b->Args({ 1000000, 20, 1, 10, true, is_column_major });
-            b->Args({ 100000, 100, 1, 10, true, is_column_major });
-            b->Args({ 1000000, 20, 10, 10, true, is_column_major });
-            b->Args({ 100000, 100, 10, 10, true, is_column_major });
-            b->Args({ 1000000, 20, 1, 10, false, is_column_major });
-            b->Args({ 100000, 100, 1, 10, false, is_column_major });
-            b->Args({ 1000000, 20, 10, 10, false, is_column_major });
-            b->Args({ 100000, 100, 10, 10, false, is_column_major });
-        }
-    }
+    tb::args_from_config(b,
+                         use_hyperparameters ? "linear_regression_online_cpu_hyperparameters"
+                                             : "linear_regression_online");
     b->Unit(benchmark::kMillisecond);
     b->UseRealTime();
     b->Iterations(iteration_count);

@@ -706,6 +706,18 @@ case error with the path. Synthetic cases keep their generated inputs.
 Other benchmarks can use `test::bench::external_dataset(state)` to check the
 path before calling their own reader.
 
+### Benchmark arguments in a file
+
+A benchmark that calls `test::bench::args_from_config` takes its arguments from the JSON file of
+`--bench_config`. For linear regression it is `bench/regular.json`, passed by `args` in `BUILD`.
+`"base": "<entry>"` adds the arguments of another entry. Editing the file does not rebuild the
+benchmark. Use an absolute path to run with another file:
+
+```sh
+bazel run --config=host //cpp/oneapi/dal/algo/linear_regression:bench_train_host -- \
+  --bench_config="$PWD/my_arguments.json"
+```
+
 ### CPU variant ISA flags
 `isa_flags_*_test` in `dev/bazel/tests/analysis.bzl` check the compile actions of each CPU variant
 (sse2, avx2, avx512) against Make's `-march` and CPU define, with the table's source lines cited.

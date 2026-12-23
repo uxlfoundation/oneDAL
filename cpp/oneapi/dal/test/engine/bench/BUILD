@@ -26,10 +26,12 @@ dal_test_module(
     name = "main",
     hdrs = [
         "bench.hpp",
+        "config.hpp",
         "data_generation.hpp",
     ],
     srcs = [
         "main.cpp",
+        "config.cpp",
         "data_generation.cpp",
     ],
     dal_deps = [
@@ -41,5 +43,6 @@ dal_test_module(
     ],
     extra_deps = [
         "@google_benchmark//:benchmark",
+        "@nlohmann_json//:json",
     ],
 )

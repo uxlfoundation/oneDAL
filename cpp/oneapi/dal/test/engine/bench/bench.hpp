@@ -26,6 +26,7 @@
 #include <benchmark/benchmark.h>
 
 #include "oneapi/dal/exceptions.hpp"
+#include "oneapi/dal/test/engine/bench/config.hpp"
 #include "oneapi/dal/test/engine/bench/data_generation.hpp"
 #include "oneapi/dal/test/engine/policy.hpp"
 

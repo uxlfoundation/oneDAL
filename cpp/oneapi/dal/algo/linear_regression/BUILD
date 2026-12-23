@@ -96,6 +96,8 @@ dal_test_suite(
 dal_benchmark_suite(
     name = "benchmarks",
     srcs = glob(["bench/*.cpp"]),
+    data = ["bench/regular.json"],
+    args = ["--bench_config=$(rootpath bench/regular.json)"],
     dal_deps = [
         ":linear_regression",
     ],
