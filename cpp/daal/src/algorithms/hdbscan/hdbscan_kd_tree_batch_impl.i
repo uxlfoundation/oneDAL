@@ -468,7 +468,7 @@ static services::Status computeCoreDistAndMst(const algorithmFPType * data, size
     DAAL_CHECK_MALLOC(compBestMrd && compBestFrom && compBestTo);
 
     PRAGMA_OMP_SIMD
-    for (size_t i = 0; i < nRows; i++)
+    for (DAAL_INT i = 0; i < nRows; i++)
     {
         ufParent[i]     = static_cast<DAAL_INT>(i);
         componentOf[i]  = static_cast<DAAL_INT>(i);
