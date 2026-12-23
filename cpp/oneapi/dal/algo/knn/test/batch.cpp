@@ -14,6 +14,8 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <random>
+
 #include "oneapi/dal/algo/knn/test/fixture.hpp"
 
 namespace oneapi::dal::knn::test {
@@ -255,6 +257,70 @@ KNN_CLS_SYNTHETIC_TEST("knn brute force distances with a large k over many query
                 FAIL("k-NN distance differs from the exact one");
             }
         }
+    }
+}
+
+// Most rows share one value in the first column, so the kd-tree cuts it at this value repeatedly.
+KNN_CLS_SYNTHETIC_TEST("knn kd-tree distances with repeated values in a column") {
+    SKIP_IF(!this->is_kd_tree);
+    SKIP_IF(this->not_available_on_device());
+    SKIP_IF(this->not_float64_friendly());
+
+    using float_t = std::tuple_element_t<0, TestType>;
+
+    constexpr std::int64_t train_row_count = 300;
+    constexpr std::int64_t infer_row_count = 100;
+    constexpr std::int64_t column_count = 2;
+    constexpr std::int64_t high_row_count = 30;
+    constexpr std::int64_t k = 5;
+
+    // With no low rows the repeated value is the smallest one in the column.
+    const std::int64_t low_row_count = GENERATE(0, 30);
+
+    CAPTURE(train_row_count, infer_row_count, column_count, high_row_count, low_row_count, k);
+
+    std::mt19937 rng(7777);
+    std::uniform_real_distribution<float_t> uniform(-1, 1);
+
+    std::vector<float_t> train(train_row_count * column_count);
+    for (std::int64_t i = 0; i < train_row_count; ++i) {
+        const bool is_high = i < high_row_count;
+        const bool is_low = !is_high && i < high_row_count + low_row_count;
+        train[i * column_count] = is_high ? 3 : (is_low ? -3 : 0);
+        train[i * column_count + 1] = uniform(rng);
+    }
+
+    // Half of the queries are at the high value, the others beside the repeated one.
+    std::vector<float_t> infer(infer_row_count * column_count);
+    for (std::int64_t i = 0; i < infer_row_count; ++i) {
+        infer[i * column_count] = i % 2 == 0 ? 3 : 1;
+        infer[i * column_count + 1] = uniform(rng);
+    }
+
+    const auto x_train_table = homogen_table::wrap(train.data(), train_row_count, column_count);
+    const auto x_infer_table = homogen_table::wrap(infer.data(), infer_row_count, column_count);
+    const auto y_train_table = this->arange(train_row_count);
+
+    const auto knn_desc = this->get_descriptor(train_row_count, k);
+
+    auto train_result = this->train(knn_desc, x_train_table, y_train_table);
+    auto infer_result = this->infer(knn_desc, x_infer_table, train_result.get_model());
+
+    const auto distances = row_accessor<const float_t>(infer_result.get_distances()).pull();
+
+    // A missed neighbor is replaced by a farther row, so the largest of the k distances is enough.
+    std::vector<float_t> reference(train_row_count);
+    for (std::int64_t j = 0; j < infer_row_count; ++j) {
+        for (std::int64_t i = 0; i < train_row_count; ++i) {
+            reference[i] = std::hypot(infer[j * column_count] - train[i * column_count],
+                                      infer[j * column_count + 1] - train[i * column_count + 1]);
+        }
+        std::nth_element(reference.begin(), reference.begin() + k - 1, reference.end());
+        const float_t expected = reference[k - 1];
+        const float_t* const row = distances.get_data() + j * k;
+        const float_t actual = *std::max_element(row, row + k);
+        CAPTURE(j, expected, actual);
+        REQUIRE(std::abs(actual - expected) < 1e-4);
     }
 }
 
