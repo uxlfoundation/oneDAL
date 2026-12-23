@@ -33,9 +33,8 @@ static void knn_brute_force_infer(benchmark::State& state) {
     const std::int64_t cols = state.range(2);
     const std::int64_t k = state.range(3);
     constexpr std::int64_t class_count = 2;
-    const auto x_host = tb::uniform_values<Float>(train_rows, cols);
-    const auto x = tb::to_table(x_host, train_rows, cols);
-    const auto y = tb::make_labels(x_host, cols, class_count);
+    const auto x = tb::make_uniform_table<Float>(train_rows, cols);
+    const auto y = tb::make_labels<Float>(x, class_count);
     const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42);
     const auto desc = descriptor<Float, method::brute_force>{ class_count, k };
     const auto model = tb::train(desc, x, y).get_model();
@@ -58,9 +57,8 @@ static void knn_kd_tree_infer(benchmark::State& state) {
     const std::int64_t query_rows = state.range(1);
     const std::int64_t cols = state.range(2);
     const std::int64_t k = state.range(3);
-    const auto x_host = tb::uniform_values<Float>(train_rows, cols);
-    const auto x = tb::to_table(x_host, train_rows, cols);
-    const auto y = tb::make_labels(x_host, cols, 2);
+    const auto x = tb::make_uniform_table<Float>(train_rows, cols);
+    const auto y = tb::make_labels<Float>(x, 2);
     const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42);
     const auto desc = descriptor<Float, method::kd_tree>{ 2, k };
     model<task::classification> m;
@@ -83,9 +81,8 @@ static void knn_brute_force_regression(benchmark::State& state) {
     const std::int64_t query_rows = state.range(1);
     const std::int64_t cols = state.range(2);
     const std::int64_t k = state.range(3);
-    const auto x_host = tb::uniform_values<Float>(train_rows, cols);
-    const auto x = tb::to_table(x_host, train_rows, cols);
-    const auto y = tb::make_responses(x_host, cols);
+    const auto x = tb::make_uniform_table<Float>(train_rows, cols);
+    const auto y = tb::make_responses<Float>(x);
     const auto q = tb::make_uniform_table<Float>(query_rows, cols, 42);
     const auto desc = descriptor<Float, method::brute_force, task::regression>{ k };
     model<task::regression> m;

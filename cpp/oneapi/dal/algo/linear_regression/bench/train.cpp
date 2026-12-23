@@ -24,6 +24,9 @@ namespace oneapi::dal::linear_regression::bench {
 
 namespace tb = oneapi::dal::test::bench;
 
+// A fixed count: Google Benchmark otherwise repeats a case, with its data setup, to fill 0.5 s.
+constexpr std::int64_t iteration_count = 10;
+
 template <typename Float>
 static void linear_regression_train(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
@@ -31,43 +34,14 @@ static void linear_regression_train(benchmark::State& state) {
     }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
+    const bool is_ridge(state.range(2));
+
     const auto x = tb::make_uniform_table<Float>(rows, cols);
     const auto y = tb::make_uniform_table<Float>(rows, 1, 42);
     // With an intercept; the constructor, as set_compute_intercept() does not compile (const, no such base member).
-    const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true };
-    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
-    tb::train(desc, x, y);
-    for (auto _ : state) {
-        auto result = tb::train(desc, x, y);
-        benchmark::DoNotOptimize(result);
-    }
-    state.SetItemsProcessed(state.iterations() * rows);
-    state.SetBytesProcessed(state.iterations() * rows * (cols + 1) * sizeof(Float));
-}
-
-// Tall-thin to wide, as in the onedal-benchmarks linear regression cases.
-static void shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols" });
-    b->Args({ 1000000, 20 });
-    b->Args({ 100000, 100 });
-    b->Args({ 10000, 1000 });
-    b->Unit(benchmark::kMillisecond);
-    b->UseRealTime();
-    // The first DPC++ call JIT-compiles the kernels; keep it out of the timing.
-    b->MinWarmUpTime(0.1);
-}
-
-// Ridge: the same train with an L2 penalty (alpha = 1).
-template <typename Float>
-static void ridge_regression_train(benchmark::State& state) {
-    if (!tb::precision_supported<Float>(state)) {
-        return;
-    }
-    const std::int64_t rows = state.range(0);
-    const std::int64_t cols = state.range(1);
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
-    const auto y = tb::make_uniform_table<Float>(rows, 1, 42);
-    const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true, 1.0 };
+    const auto desc = is_ridge ? descriptor<Float, method::norm_eq, task::regression>{ true, 1.0 }
+                               : descriptor<Float, method::norm_eq, task::regression>{ true };
+    // One untimed call: the first one JIT-compiles the kernels on a GPU.
     if (!tb::supported(state, [&] {
             tb::train(desc, x, y);
         })) {
@@ -81,6 +55,30 @@ static void ridge_regression_train(benchmark::State& state) {
     state.SetBytesProcessed(state.iterations() * rows * (cols + 1) * sizeof(Float));
 }
 
+// Tall-thin to wide, as in the onedal-benchmarks linear regression cases.
+static void train_shapes(benchmark::internal::Benchmark* b) {
+    b->ArgNames({ "rows", "cols", "is_ridge" });
+    b->ArgsProduct({
+        { 10000, 100000, 1000000 }, // rows
+        { 20, 100 }, // cols
+        { false, true } // is_ridge
+    });
+    b->Unit(benchmark::kMillisecond);
+    b->UseRealTime();
+    b->Iterations(iteration_count);
+}
+
+static void infer_shapes(benchmark::internal::Benchmark* b) {
+    b->ArgNames({ "rows", "cols" });
+    b->ArgsProduct({
+        { 10000, 100000, 1000000 }, // rows
+        { 20, 100 } // cols
+    });
+    b->Unit(benchmark::kMillisecond);
+    b->UseRealTime();
+    b->Iterations(iteration_count);
+}
+
 template <typename Float>
 static void linear_regression_infer(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
@@ -92,7 +90,7 @@ static void linear_regression_infer(benchmark::State& state) {
     const auto y = tb::make_uniform_table<Float>(rows, 1, 42);
     const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true };
     const auto m = tb::train(desc, x, y).get_model();
-    // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
+    // One untimed call: the first one JIT-compiles the kernels on a GPU.
     tb::infer(desc, x, m);
     for (auto _ : state) {
         auto result = tb::infer(desc, x, m);
@@ -111,8 +109,10 @@ static void linear_regression_online(benchmark::State& state) {
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const std::int64_t blocks = state.range(2);
-    const auto xs = tb::to_row_blocks(tb::uniform_values<Float>(rows, cols), cols, blocks);
-    const auto ys = tb::to_row_blocks(tb::uniform_values<Float>(rows, 1, 42), 1, blocks);
+    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const auto y = tb::make_uniform_table<Float>(rows, 1, 42);
+    const auto xs = tb::split_table_by_rows<Float>(x, blocks);
+    const auto ys = tb::split_table_by_rows<Float>(y, blocks);
     const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true };
     const auto run = [&] {
         partial_train_result<task::regression> partial;
@@ -138,15 +138,13 @@ static void online_shapes(benchmark::internal::Benchmark* b) {
     b->Args({ 100000, 100, 10 });
     b->Unit(benchmark::kMillisecond);
     b->UseRealTime();
-    b->MinWarmUpTime(0.1);
+    b->Iterations(iteration_count);
 }
 
-BENCHMARK(linear_regression_train<float>)->Apply(shapes);
-BENCHMARK(linear_regression_train<double>)->Apply(shapes);
-BENCHMARK(ridge_regression_train<float>)->Apply(shapes);
-BENCHMARK(ridge_regression_train<double>)->Apply(shapes);
-BENCHMARK(linear_regression_infer<float>)->Apply(shapes);
-BENCHMARK(linear_regression_infer<double>)->Apply(shapes);
+BENCHMARK(linear_regression_train<float>)->Apply(train_shapes);
+BENCHMARK(linear_regression_train<double>)->Apply(train_shapes);
+BENCHMARK(linear_regression_infer<float>)->Apply(infer_shapes);
+BENCHMARK(linear_regression_infer<double>)->Apply(infer_shapes);
 BENCHMARK(linear_regression_online<float>)->Apply(online_shapes);
 BENCHMARK(linear_regression_online<double>)->Apply(online_shapes);
 

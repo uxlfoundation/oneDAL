@@ -26,13 +26,18 @@ dal_test_module(
     name = "main",
     hdrs = [
         "bench.hpp",
+        "data_generation.hpp",
     ],
     srcs = [
         "main.cpp",
+        "data_generation.cpp",
     ],
     dal_deps = [
         "@onedal//cpp/oneapi/dal:common",
         "@onedal//cpp/oneapi/dal:table",
+    ],
+    dal_test_deps = [
+        "@onedal//cpp/oneapi/dal/test/engine:common",
     ],
     extra_deps = [
         "@google_benchmark//:benchmark",

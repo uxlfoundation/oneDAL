@@ -40,12 +40,12 @@ static auto make_descriptor(std::int64_t class_count) {
 }
 
 template <typename Float, typename Task>
-static auto make_target(const std::vector<Float>& x, std::int64_t cols, std::int64_t class_count) {
+static auto make_target(const table& x, std::int64_t class_count) {
     if constexpr (std::is_same_v<Task, task::classification>) {
-        return tb::make_labels(x, cols, class_count);
+        return tb::make_labels<Float>(x, class_count);
     }
     else {
-        return tb::make_responses(x, cols);
+        return tb::make_responses<Float>(x);
     }
 }
 
@@ -57,9 +57,8 @@ static void decision_forest_train(benchmark::State& state) {
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const std::int64_t class_count = state.range(2);
-    const auto x_host = tb::uniform_values<Float>(rows, cols);
-    const auto x = tb::to_table(x_host, rows, cols);
-    const auto y = make_target<Float, Task>(x_host, cols, class_count);
+    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const auto y = make_target<Float, Task>(x, class_count);
     const auto desc = make_descriptor<Float, Task>(class_count);
     // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.
     tb::train(desc, x, y);
@@ -75,9 +74,8 @@ static void decision_forest_infer(benchmark::State& state) {
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const std::int64_t class_count = state.range(2);
-    const auto x_host = tb::uniform_values<Float>(rows, cols);
-    const auto x = tb::to_table(x_host, rows, cols);
-    const auto y = make_target<Float, Task>(x_host, cols, class_count);
+    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const auto y = make_target<Float, Task>(x, class_count);
     const auto desc = make_descriptor<Float, Task>(class_count);
     const auto model = tb::train(desc, x, y).get_model();
     // One untimed call: MinWarmUpTime alone does not cover the first JIT compile on a GPU.

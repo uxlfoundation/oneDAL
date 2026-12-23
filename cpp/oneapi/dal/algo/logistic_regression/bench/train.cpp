@@ -43,9 +43,8 @@ static void logistic_regression_train(benchmark::State& state) {
     }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
-    const auto x_host = tb::uniform_values<Float>(rows, cols);
-    const auto x = tb::to_table(x_host, rows, cols);
-    const auto y = tb::make_labels(x_host, cols, 2);
+    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const auto y = tb::make_labels<Float>(x, 2);
     // Intercept on, C = 1, the default Newton-CG optimizer.
     const auto desc = descriptor<Float, method::dense_batch>{ true, 1.0 };
     if (!trains(state, desc, x, y)) {
@@ -66,9 +65,8 @@ static void logistic_regression_infer(benchmark::State& state) {
     }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
-    const auto x_host = tb::uniform_values<Float>(rows, cols);
-    const auto x = tb::to_table(x_host, rows, cols);
-    const auto y = tb::make_labels(x_host, cols, 2);
+    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const auto y = tb::make_labels<Float>(x, 2);
     const auto desc = descriptor<Float, method::dense_batch>{ true, 1.0 };
     if (!trains(state, desc, x, y)) {
         return;

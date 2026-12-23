@@ -32,7 +32,8 @@ static void covariance_online(benchmark::State& state) {
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
     const std::int64_t blocks = state.range(2);
-    const auto xs = tb::to_row_blocks(tb::uniform_values<Float>(rows, cols), cols, blocks);
+    const auto xs =
+        tb::split_table_by_rows<Float>(tb::make_uniform_table<Float>(rows, cols), blocks);
     const auto desc = descriptor<Float, method::dense>{};
     const auto run = [&] {
         partial_compute_result<> partial;

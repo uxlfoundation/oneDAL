@@ -34,12 +34,12 @@ static auto make_descriptor(std::int64_t cols) {
 }
 
 template <typename Float, typename Task>
-static table make_target(const std::vector<Float>& x, std::int64_t cols) {
+static table make_target(const table& x) {
     if constexpr (std::is_same_v<Task, task::classification>) {
-        return tb::make_labels(x, cols, 2);
+        return tb::make_labels<Float>(x, 2);
     }
     else {
-        return tb::make_responses(x, cols);
+        return tb::make_responses<Float>(x);
     }
 }
 
@@ -50,9 +50,8 @@ static void svm_train(benchmark::State& state) {
     }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
-    const auto x_host = tb::uniform_values<Float>(rows, cols);
-    const auto x = tb::to_table(x_host, rows, cols);
-    const auto y = make_target<Float, Task>(x_host, cols);
+    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const auto y = make_target<Float, Task>(x);
     const auto desc = make_descriptor<Float, Method, Task>(cols);
     if (!tb::supported(state, [&] {
             tb::train(desc, x, y);
@@ -70,9 +69,8 @@ template <typename Float, typename Task>
 static void svm_infer(benchmark::State& state) {
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
-    const auto x_host = tb::uniform_values<Float>(rows, cols);
-    const auto x = tb::to_table(x_host, rows, cols);
-    const auto y = make_target<Float, Task>(x_host, cols);
+    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const auto y = make_target<Float, Task>(x);
     const auto desc = make_descriptor<Float, method::thunder, Task>(cols);
     model<Task> m;
     if (!tb::supported(state, [&] {
