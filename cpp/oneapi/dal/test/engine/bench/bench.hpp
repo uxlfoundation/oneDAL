@@ -16,12 +16,16 @@
 
 #pragma once
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <benchmark/benchmark.h>
 
@@ -104,6 +108,49 @@ inline bool supported(benchmark::State& state, F&& f) {
         state.SkipWithError(e.what());
         return false;
     }
+}
+
+/// Reports the statistics of the iteration times as counters, in milliseconds.
+/// `stddev_ms` is the sample standard deviation, `stderr_ms` the standard error of the mean.
+inline void report_times(benchmark::State& state, std::vector<double> times_ms) {
+    if (times_ms.empty()) {
+        return;
+    }
+    std::sort(times_ms.begin(), times_ms.end());
+    const std::size_t count = times_ms.size();
+    const double median = (times_ms[(count - 1) / 2] + times_ms[count / 2]) / 2;
+    double mean = 0;
+    for (const double time : times_ms) {
+        mean += time / count;
+    }
+    double squares = 0;
+    for (const double time : times_ms) {
+        squares += (time - mean) * (time - mean);
+    }
+    const double stddev = count > 1 ? std::sqrt(squares / (count - 1)) : 0;
+    state.counters["min_ms"] = times_ms.front();
+    state.counters["median_ms"] = median;
+    state.counters["max_ms"] = times_ms.back();
+    state.counters["stddev_ms"] = stddev;
+    state.counters["stderr_ms"] = stddev / std::sqrt(count);
+}
+
+/// The timed loop: calls `f` in each iteration and reports the statistics of its times.
+template <typename F>
+inline void measure(benchmark::State& state, F&& f) {
+    using clock = std::chrono::steady_clock;
+    std::vector<double> times_ms;
+    times_ms.reserve(state.max_iterations);
+    for (auto _ : state) {
+        const auto start = clock::now();
+        {
+            // Destroyed before the clock stops, as Google Benchmark's own time includes it.
+            auto result = f();
+            benchmark::DoNotOptimize(result);
+        }
+        times_ms.push_back(std::chrono::duration<double, std::milli>(clock::now() - start).count());
+    }
+    report_times(state, std::move(times_ms));
 }
 
 } // namespace oneapi::dal::test::bench

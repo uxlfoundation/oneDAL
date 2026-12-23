@@ -98,10 +98,7 @@ static void linear_regression_train(benchmark::State& state) {
     if (!tb::supported(state, run)) {
         return;
     }
-    for (auto _ : state) {
-        auto result = run();
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, run);
     set_train_flops(state, rows, cols, responses);
     state.SetBytesProcessed(state.iterations() * rows * (cols + responses) * sizeof(Float));
 }
@@ -135,12 +132,12 @@ static void linear_regression_infer(benchmark::State& state) {
     const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true };
     const auto m = tb::train(desc, x, y).get_model();
+    const auto run = [&] {
+        return tb::infer(desc, x, m);
+    };
     // One untimed call: the first one JIT-compiles the kernels on a GPU.
-    tb::infer(desc, x, m);
-    for (auto _ : state) {
-        auto result = tb::infer(desc, x, m);
-        benchmark::DoNotOptimize(result);
-    }
+    run();
+    tb::measure(state, run);
     state.SetItemsProcessed(state.iterations() * rows);
     state.SetBytesProcessed(state.iterations() * rows * cols * sizeof(Float));
 }
@@ -182,10 +179,7 @@ static void linear_regression_online(benchmark::State& state) {
     if (!tb::supported(state, run)) {
         return;
     }
-    for (auto _ : state) {
-        auto result = run();
-        benchmark::DoNotOptimize(result);
-    }
+    tb::measure(state, run);
     set_train_flops(state, rows, cols, responses);
     state.SetBytesProcessed(state.iterations() * rows * (cols + responses) * sizeof(Float));
 }
