@@ -52,6 +52,20 @@ static auto make_descriptor(bool is_ridge) {
     return is_ridge ? descriptor_t{ true, 1.0 } : descriptor_t{ true };
 }
 
+/// Reports the FLOPS of the normal equations method, additions and multiplications counted separately:
+/// X^T * X and X^T * Y, then the Cholesky decomposition and the triangular solves.
+static void set_train_flops(benchmark::State& state,
+                            std::int64_t rows,
+                            std::int64_t cols,
+                            std::int64_t responses) {
+    const double n = rows;
+    const double p = cols + 1; // with the intercept
+    const double r = responses;
+    const double flops = n * p * p + 2 * n * p * r + p * p * p / 3 + 2 * p * p * r;
+    state.counters["FLOPS"] =
+        benchmark::Counter(flops, benchmark::Counter::kIsIterationInvariantRate);
+}
+
 // Without `use_hyperparameters` the library chooses the hyperparameters.
 template <typename Float, bool use_hyperparameters>
 static void linear_regression_train(benchmark::State& state) {
@@ -86,7 +100,7 @@ static void linear_regression_train(benchmark::State& state) {
         auto result = run();
         benchmark::DoNotOptimize(result);
     }
-    state.SetItemsProcessed(state.iterations() * rows);
+    set_train_flops(state, rows, cols, responses);
     state.SetBytesProcessed(state.iterations() * rows * (cols + responses) * sizeof(Float));
 }
 
@@ -186,7 +200,7 @@ static void linear_regression_online(benchmark::State& state) {
         auto result = run();
         benchmark::DoNotOptimize(result);
     }
-    state.SetItemsProcessed(state.iterations() * rows);
+    set_train_flops(state, rows, cols, responses);
     state.SetBytesProcessed(state.iterations() * rows * (cols + responses) * sizeof(Float));
 }
 
