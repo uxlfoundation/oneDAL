@@ -138,7 +138,14 @@ static void fillFullDistMatrix(const FPType * data, size_t nRows, size_t nCols, 
             if constexpr (useBlockDist)
             {
                 distFunc.template blockDist<cpu>(row_i, row_i, nullptr, static_cast<DAAL_INT>(nRows - i), nCols, nCols, dist_row + i);
-                for (size_t j = i + 1; j < nRows; j++) outDist[j * nRows + i] = dist_row[j];
+                // Mirror the row into column i, below the diagonal.
+                const DAAL_INT nBelow = static_cast<DAAL_INT>(nRows - i - 1);
+                const DAAL_INT incRow = 1;
+                const DAAL_INT incCol = static_cast<DAAL_INT>(nRows);
+                if (nBelow > 0)
+                {
+                    daal::internal::BlasInst<FPType, cpu>::xxcopy(&nBelow, dist_row + i + 1, &incRow, outDist + (i + 1) * nRows + i, &incCol);
+                }
             }
             else
             {
