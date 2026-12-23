@@ -88,3 +88,13 @@ mkl_repo(name = "mkl")
 onedal_repo = use_repo_rule("@onedal//dev/bazel/deps:onedal.bzl", "onedal_repo")
 
 onedal_repo(name = "onedal_release")
+
+# MSan-instrumented libc++ for MemorySanitizer builds. Fetched only when a target uses it.
+msan_libcxx_repo = use_repo_rule("@onedal//dev/bazel/deps:msan_libcxx.bzl", "msan_libcxx_repo")
+
+msan_libcxx_repo(
+    name = "msan_libcxx",
+    sha256 = "0b58557a6d32ceee97c8d533a59b9212d87e0fc4d2833924eb6c611247db2f2a",
+    strip_prefix = "llvm-project-18.1.8.src",
+    url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/llvm-project-18.1.8.src.tar.xz",
+)
