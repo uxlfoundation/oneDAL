@@ -63,7 +63,8 @@ reviews:
           OR if it discloses how AI was used (including harness and model when
           applicable) and the PR does not touch any `ai:red` path defined in
           `.github/labeler.yml` (`.github/CODEOWNERS`, `.github/labeler.yml`,
-          `.github/.mergify.yml`, `SECURITY.md`, `MAINTAINERS.md`). FAIL if the
+          `.github/.mergify.yml`, `SECURITY.md`, `MAINTAINERS.md`, and any
+          `third-party*` or `third_party*` files or directories). FAIL if the
           disclosure is missing, discloses AI use without explaining how it was
           used, or uses AI on any `ai:red` path.
 

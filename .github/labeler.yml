@@ -25,6 +25,8 @@ ai:red:
           - '.github/.mergify.yml'
           - 'SECURITY.md'
           - 'MAINTAINERS.md'
+          - '**/third[_-]party*'
+          - '**/third[_-]party*/**'
 
 ai:yellow:
   - all:
@@ -35,6 +37,8 @@ ai:yellow:
               - '!.github/.mergify.yml'
               - '!SECURITY.md'
               - '!MAINTAINERS.md'
+              - '!**/third[_-]party*'
+              - '!**/third[_-]party*/**'
     any:
       - changed-files:
           - any-glob-to-any-file:
@@ -46,7 +50,6 @@ ai:yellow:
               - '!dev/agent_evals/**'
               - '!samples/**'
               - '!examples/**'
-              - '!third-party*'
               - '!*.md'
 
 ai:green:
@@ -55,9 +58,10 @@ ai:green:
           - any-glob-to-any-file:
               - 'samples/**'
               - 'examples/**'
-              - 'third-party*'
           - all-globs-to-all-files:
-              - '{samples/**,examples/**,third-party*,docs/**,dev/agent_evals/**,*.md}'
+              - '{samples/**,examples/**,docs/**,dev/agent_evals/**,*.md}'
+              - '!**/third[_-]party*'
+              - '!**/third[_-]party*/**'
               - '!SECURITY.md'
               - '!MAINTAINERS.md'
               - '!CONTRIBUTING.md'
@@ -68,7 +72,8 @@ ai:blue:
       - changed-files:
           - all-globs-to-all-files:
               - '{docs/**,dev/agent_evals/**,*.md}'
-              - '!third-party*'
+              - '!**/third[_-]party*'
+              - '!**/third[_-]party*/**'
               - '!SECURITY.md'
               - '!MAINTAINERS.md'
               - '!CONTRIBUTING.md'

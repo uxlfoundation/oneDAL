@@ -69,6 +69,7 @@ merge_protections:
           - files = .github/.mergify.yml
           - files = SECURITY.md
           - files = MAINTAINERS.md
+          - 'files ~= (^|/)third[_-]party'
     success_conditions:
       - approved-reviews-by = @uxlfoundation/oneDAL-maintain
       - 'body ~= (?im)^##[ \t]+AI[ \t]+Disclosure:?[ \t]*\r?\n(?:(?![ \t]*(?:---|#{1,6}[ \t]|<details\b))[^\r\n]*\r?\n)*[ \t]*(?:[-*][ \t]+)?["''*_`]*No[ \t]+AI[ \t]+was[ \t]+used[.!?"''*_` \t]*(?:\r?\n|$)'
