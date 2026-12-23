@@ -297,10 +297,12 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         DAAL_CHECK_MALLOC(compBestFrom);
         DAAL_CHECK_MALLOC(compBestTo);
 
-        for (size_t i = 0; i < nRows; i++)
+        PRAGMA_OMP_SIMD
+        for (DAAL_INT i = 0; i < nRows; i++)
         {
-            ufParent[i]    = static_cast<DAAL_INT>(i);
-            componentOf[i] = static_cast<DAAL_INT>(i);
+            ufParent[i]     = i;
+            componentOf[i]  = i;
+            pointBestIdx[i] = -1;
         }
         services::internal::service_memset_seq<DAAL_INT, cpu>(ufRank, 0, nRows);
 
@@ -315,6 +317,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         const algorithmFPType inf      = daal::services::internal::MaxVal<algorithmFPType>::get();
         if (alpha != 1.0)
         {
+            PRAGMA_OMP_SIMD
             for (size_t i = 0; i < nRows; i++) coreDistances[i] *= invAlpha;
         }
 
@@ -322,7 +325,9 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         {
             // Nearest neighbor of each point outside its component, under MRD.
             daal::threader_for(nRows, 1, [&](size_t i) {
-                const DAAL_INT myComp          = componentOf[i];
+                const DAAL_INT myComp = componentOf[i];
+                // The outside of a component only shrinks, so a best point still outside it stays the first nearest one.
+                if (pointBestIdx[i] >= 0 && componentOf[pointBestIdx[i]] != myComp) return;
                 const algorithmFPType * mrdRow = distMatrix + i * nRows;
                 const algorithmFPType coreI    = coreDistances[i];
                 algorithmFPType bestMrd        = inf;

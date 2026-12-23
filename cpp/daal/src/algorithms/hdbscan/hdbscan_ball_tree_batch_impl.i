@@ -569,10 +569,12 @@ static services::Status computeCoreDistAndMstBallTree(const algorithmFPType * da
     DAAL_INT * compBestTo         = compBestToVec.get();
     DAAL_CHECK_MALLOC(compBestMrd && compBestFrom && compBestTo);
 
-    for (size_t i = 0; i < nRows; i++)
+    PRAGMA_OMP_SIMD
+    for (DAAL_INT i = 0; i < nRows; i++)
     {
-        ufParent[i]    = static_cast<DAAL_INT>(i);
-        componentOf[i] = static_cast<DAAL_INT>(i);
+        ufParent[i]     = i;
+        componentOf[i]  = i;
+        pointBestIdx[i] = -1;
     }
     services::internal::service_memset_seq<DAAL_INT, cpu>(ufRank, 0, nRows);
 
@@ -586,7 +588,9 @@ static services::Status computeCoreDistAndMstBallTree(const algorithmFPType * da
     while (numComponents > 1)
     {
         daal::threader_for(nRows, 1, [&](size_t i) {
-            const DAAL_INT comp              = componentOf[i];
+            const DAAL_INT comp = componentOf[i];
+            // The outside of a component only shrinks, so a best point still outside it stays the one the query finds.
+            if (pointBestIdx[i] >= 0 && componentOf[pointBestIdx[i]] != comp) return;
             const algorithmFPType * queryPt  = data + i * nCols;
             const algorithmFPType queryCoreD = coreDistances[i];
             algorithmFPType bestMrd          = daal::services::internal::MaxVal<algorithmFPType>::get();
@@ -740,6 +744,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     TArray<DAAL_INT, cpu> pointIndicesVec(nRows);
     DAAL_INT * pointIndices = pointIndicesVec.get();
     DAAL_CHECK_MALLOC(pointIndices);
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < nRows; i++) pointIndices[i] = static_cast<DAAL_INT>(i);
 
     TArray<algorithmFPType, cpu> coreDistsVec(nRows);
