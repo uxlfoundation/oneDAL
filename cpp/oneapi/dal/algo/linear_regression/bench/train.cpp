@@ -14,6 +14,10 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <limits>
+#include <string>
+#include <vector>
+
 #include "oneapi/dal/algo/linear_regression/finalize_train.hpp"
 #include "oneapi/dal/algo/linear_regression/infer.hpp"
 #include "oneapi/dal/algo/linear_regression/partial_train.hpp"
@@ -27,7 +31,29 @@ namespace tb = oneapi::dal::test::bench;
 // A fixed count: Google Benchmark otherwise repeats a case, with its data setup, to fill 0.5 s.
 constexpr std::int64_t iteration_count = 10;
 
+/// Sets the CPU hyperparameters from the arguments of `state` from the index `first` on.
+/// They do not affect the performance of batch ridge regression, which ignores them.
+[[maybe_unused]] static void set_cpu_hyperparameters(
+    detail::train_parameters<task::regression>& params,
+    const benchmark::State& state,
+    std::int64_t first) {
+    const bool is_blocked(state.range(first + 1));
+    // The rows are split into blocks when the number of columns is below both limits.
+    const std::int64_t max_cols = is_blocked ? std::numeric_limits<std::int64_t>::max() : 1;
+    params.set_cpu_macro_block(state.range(first));
+    params.set_cpu_max_cols_batched(max_cols);
+    params.set_cpu_small_rows_max_cols_batched(max_cols);
+}
+
+// With an intercept; the constructor, as set_compute_intercept() does not compile (const, no such base member).
 template <typename Float>
+static auto make_descriptor(bool is_ridge) {
+    using descriptor_t = descriptor<Float, method::norm_eq, task::regression>;
+    return is_ridge ? descriptor_t{ true, 1.0 } : descriptor_t{ true };
+}
+
+// Without `use_hyperparameters` the library chooses the hyperparameters.
+template <typename Float, bool use_hyperparameters>
 static void linear_regression_train(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
@@ -39,17 +65,25 @@ static void linear_regression_train(benchmark::State& state) {
 
     const auto x = tb::make_uniform_table<Float>(rows, cols);
     const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
-    // With an intercept; the constructor, as set_compute_intercept() does not compile (const, no such base member).
-    const auto desc = is_ridge ? descriptor<Float, method::norm_eq, task::regression>{ true, 1.0 }
-                               : descriptor<Float, method::norm_eq, task::regression>{ true };
+    const auto desc = make_descriptor<Float>(is_ridge);
+    detail::train_parameters<task::regression> params;
+    if constexpr (use_hyperparameters) {
+        set_cpu_hyperparameters(params, state, 4);
+    }
+    const auto run = [&] {
+        if constexpr (use_hyperparameters) {
+            return tb::train(desc, params, x, y);
+        }
+        else {
+            return tb::train(desc, x, y);
+        }
+    };
     // One untimed call: the first one JIT-compiles the kernels on a GPU.
-    if (!tb::supported(state, [&] {
-            tb::train(desc, x, y);
-        })) {
+    if (!tb::supported(state, run)) {
         return;
     }
     for (auto _ : state) {
-        auto result = tb::train(desc, x, y);
+        auto result = run();
         benchmark::DoNotOptimize(result);
     }
     state.SetItemsProcessed(state.iterations() * rows);
@@ -57,14 +91,22 @@ static void linear_regression_train(benchmark::State& state) {
 }
 
 // Tall-thin to wide, as in the onedal-benchmarks linear regression cases.
+template <bool use_hyperparameters>
 static void train_shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols", "responses", "is_ridge" });
-    b->ArgsProduct({
+    std::vector<std::string> names{ "rows", "cols", "responses", "is_ridge" };
+    std::vector<std::vector<std::int64_t>> args{
         { 10000, 100000, 1000000 }, // rows
         { 20, 100 }, // cols
         { 1, 10 }, // responses
         { false, true } // is_ridge
-    });
+    };
+    if constexpr (use_hyperparameters) {
+        names.insert(names.end(), { "cpu_block_size", "is_blocked_path" });
+        args.push_back({ 128, 256, 512, 1024, 8192 }); // cpu_block_size
+        args.push_back({ true }); // is_blocked_path
+    }
+    b->ArgNames(names);
+    b->ArgsProduct(args);
     b->Unit(benchmark::kMillisecond);
     b->UseRealTime();
     b->Iterations(iteration_count);
@@ -105,7 +147,7 @@ static void linear_regression_infer(benchmark::State& state) {
 }
 
 // Online: `blocks` partial_train calls over row blocks, then finalize_train.
-template <typename Float>
+template <typename Float, bool use_hyperparameters>
 static void linear_regression_online(benchmark::State& state) {
     if (!tb::precision_supported<Float>(state)) {
         return;
@@ -114,15 +156,26 @@ static void linear_regression_online(benchmark::State& state) {
     const std::int64_t cols = state.range(1);
     const std::int64_t responses = state.range(2);
     const std::int64_t blocks = state.range(3);
+    const bool is_ridge(state.range(4));
     const auto x = tb::make_uniform_table<Float>(rows, cols);
     const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto xs = tb::split_table_by_rows<Float>(x, blocks);
     const auto ys = tb::split_table_by_rows<Float>(y, blocks);
-    const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true };
+    const auto desc = make_descriptor<Float>(is_ridge);
+    detail::train_parameters<task::regression> params;
+    if constexpr (use_hyperparameters) {
+        set_cpu_hyperparameters(params, state, 5);
+    }
+    // finalize_train does not use the hyperparameters.
     const auto run = [&] {
         partial_train_result<task::regression> partial;
         for (std::int64_t i = 0; i < blocks; ++i) {
-            partial = tb::partial_train(desc, partial, xs[i], ys[i]);
+            if constexpr (use_hyperparameters) {
+                partial = tb::partial_train(desc, params, partial, xs[i], ys[i]);
+            }
+            else {
+                partial = tb::partial_train(desc, partial, xs[i], ys[i]);
+            }
         }
         return tb::finalize_train(desc, partial);
     };
@@ -137,22 +190,55 @@ static void linear_regression_online(benchmark::State& state) {
     state.SetBytesProcessed(state.iterations() * rows * (cols + responses) * sizeof(Float));
 }
 
+template <bool use_hyperparameters>
 static void online_shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols", "responses", "blocks" });
-    b->Args({ 1000000, 20, 1, 10 });
-    b->Args({ 1000000, 20, 10, 10 });
-    b->Args({ 100000, 100, 1, 10 });
-    b->Args({ 100000, 100, 10, 10 });
+    if constexpr (use_hyperparameters) {
+        b->ArgNames({ "rows",
+                      "cols",
+                      "responses",
+                      "blocks",
+                      "is_ridge",
+                      "cpu_block_size",
+                      "is_blocked_path" });
+        b->Args({ 1000000, 20, 1, 10, true, 256, false });
+        b->Args({ 100000, 100, 1, 10, true, 256, false });
+        b->Args({ 1000000, 20, 10, 10, true, 256, false });
+        b->Args({ 100000, 100, 10, 10, true, 256, false });
+        b->Args({ 1000000, 20, 1, 10, false, 256, false });
+        b->Args({ 100000, 100, 1, 10, false, 256, false });
+        b->Args({ 1000000, 20, 10, 10, false, 256, false });
+        b->Args({ 100000, 100, 10, 10, false, 256, false });
+        b->Args({ 100000, 100, 10, 10, false, 1024, true });
+    }
+    else {
+        b->ArgNames({ "rows", "cols", "responses", "blocks", "is_ridge" });
+        b->Args({ 1000000, 20, 1, 10, true });
+        b->Args({ 100000, 100, 1, 10, true });
+        b->Args({ 1000000, 20, 10, 10, true });
+        b->Args({ 100000, 100, 10, 10, true });
+        b->Args({ 1000000, 20, 1, 10, false });
+        b->Args({ 100000, 100, 1, 10, false });
+        b->Args({ 1000000, 20, 10, 10, false });
+        b->Args({ 100000, 100, 10, 10, false });
+    }
     b->Unit(benchmark::kMillisecond);
     b->UseRealTime();
     b->Iterations(iteration_count);
 }
 
-BENCHMARK(linear_regression_train<float>)->Apply(train_shapes);
-BENCHMARK(linear_regression_train<double>)->Apply(train_shapes);
+BENCHMARK(linear_regression_train<float, false>)->Apply(train_shapes<false>);
+BENCHMARK(linear_regression_train<double, false>)->Apply(train_shapes<false>);
+BENCHMARK(linear_regression_online<float, false>)->Apply(online_shapes<false>);
+BENCHMARK(linear_regression_online<double, false>)->Apply(online_shapes<false>);
 BENCHMARK(linear_regression_infer<float>)->Apply(infer_shapes);
 BENCHMARK(linear_regression_infer<double>)->Apply(infer_shapes);
-BENCHMARK(linear_regression_online<float>)->Apply(online_shapes);
-BENCHMARK(linear_regression_online<double>)->Apply(online_shapes);
+
+// DPC++ builds have no such cases: these are the hyperparameters of the CPU algorithm.
+#ifndef ONEDAL_DATA_PARALLEL
+BENCHMARK(linear_regression_train<float, true>)->Apply(train_shapes<true>);
+BENCHMARK(linear_regression_train<double, true>)->Apply(train_shapes<true>);
+BENCHMARK(linear_regression_online<float, true>)->Apply(online_shapes<true>);
+BENCHMARK(linear_regression_online<double, true>)->Apply(online_shapes<true>);
+#endif
 
 } // namespace oneapi::dal::linear_regression::bench
