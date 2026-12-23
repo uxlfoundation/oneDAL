@@ -298,7 +298,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         DAAL_CHECK_MALLOC(compBestTo);
 
         PRAGMA_OMP_SIMD
-        for (size_t i = 0; i < nRows; i++)
+        for (DAAL_INT i = 0; i < nRows; i++)
         {
             ufParent[i]     = static_cast<DAAL_INT>(i);
             componentOf[i]  = static_cast<DAAL_INT>(i);
