@@ -52,6 +52,10 @@ static auto make_descriptor(bool is_ridge) {
     return is_ridge ? descriptor_t{ true, 1.0 } : descriptor_t{ true };
 }
 
+static data_layout get_layout(bool is_column_major) {
+    return is_column_major ? data_layout::column_major : data_layout::row_major;
+}
+
 /// Reports the FLOPS of the normal equations method, additions and multiplications counted separately:
 /// X^T * X and X^T * Y, then the Cholesky decomposition and the triangular solves.
 static void set_train_flops(benchmark::State& state,
@@ -76,13 +80,14 @@ static void linear_regression_train(benchmark::State& state) {
     const std::int64_t cols = state.range(1);
     const std::int64_t responses = state.range(2);
     const bool is_ridge(state.range(3));
+    const bool is_column_major(state.range(4));
 
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, get_layout(is_column_major));
     const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto desc = make_descriptor<Float>(is_ridge);
     detail::train_parameters<task::regression> params;
     if constexpr (use_hyperparameters) {
-        set_cpu_hyperparameters(params, state, 4);
+        set_cpu_hyperparameters(params, state, 5);
     }
     const auto run = [&] {
         if constexpr (use_hyperparameters) {
@@ -107,12 +112,13 @@ static void linear_regression_train(benchmark::State& state) {
 // Tall-thin to wide, as in the onedal-benchmarks linear regression cases.
 template <bool use_hyperparameters>
 static void train_shapes(benchmark::internal::Benchmark* b) {
-    std::vector<std::string> names{ "rows", "cols", "responses", "is_ridge" };
+    std::vector<std::string> names{ "rows", "cols", "responses", "is_ridge", "is_column_major" };
     std::vector<std::vector<std::int64_t>> args{
         { 10000, 100000, 1000000 }, // rows
         { 20, 100 }, // cols
         { 1, 10 }, // responses
-        { false, true } // is_ridge
+        { false, true }, // is_ridge
+        { false, true } // is_column_major
     };
     if constexpr (use_hyperparameters) {
         names.insert(names.end(), { "cpu_block_size", "is_blocked_path" });
@@ -171,14 +177,15 @@ static void linear_regression_online(benchmark::State& state) {
     const std::int64_t responses = state.range(2);
     const std::int64_t blocks = state.range(3);
     const bool is_ridge(state.range(4));
-    const auto x = tb::make_uniform_table<Float>(rows, cols);
+    const bool is_column_major(state.range(5));
+    const auto x = tb::make_uniform_table<Float>(rows, cols, 777, get_layout(is_column_major));
     const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto xs = tb::split_table_by_rows<Float>(x, blocks);
     const auto ys = tb::split_table_by_rows<Float>(y, blocks);
     const auto desc = make_descriptor<Float>(is_ridge);
     detail::train_parameters<task::regression> params;
     if constexpr (use_hyperparameters) {
-        set_cpu_hyperparameters(params, state, 5);
+        set_cpu_hyperparameters(params, state, 6);
     }
     // finalize_train does not use the hyperparameters.
     const auto run = [&] {
@@ -212,28 +219,33 @@ static void online_shapes(benchmark::internal::Benchmark* b) {
                       "responses",
                       "blocks",
                       "is_ridge",
+                      "is_column_major",
                       "cpu_block_size",
                       "is_blocked_path" });
-        b->Args({ 1000000, 20, 1, 10, true, 256, false });
-        b->Args({ 100000, 100, 1, 10, true, 256, false });
-        b->Args({ 1000000, 20, 10, 10, true, 256, false });
-        b->Args({ 100000, 100, 10, 10, true, 256, false });
-        b->Args({ 1000000, 20, 1, 10, false, 256, false });
-        b->Args({ 100000, 100, 1, 10, false, 256, false });
-        b->Args({ 1000000, 20, 10, 10, false, 256, false });
-        b->Args({ 100000, 100, 10, 10, false, 256, false });
-        b->Args({ 100000, 100, 10, 10, false, 1024, true });
+        for (bool is_column_major : { false, true }) {
+            b->Args({ 1000000, 20, 1, 10, true, is_column_major, 256, false });
+            b->Args({ 100000, 100, 1, 10, true, is_column_major, 256, false });
+            b->Args({ 1000000, 20, 10, 10, true, is_column_major, 256, false });
+            b->Args({ 100000, 100, 10, 10, true, is_column_major, 256, false });
+            b->Args({ 1000000, 20, 1, 10, false, is_column_major, 256, false });
+            b->Args({ 100000, 100, 1, 10, false, is_column_major, 256, false });
+            b->Args({ 1000000, 20, 10, 10, false, is_column_major, 256, false });
+            b->Args({ 100000, 100, 10, 10, false, is_column_major, 256, false });
+            b->Args({ 100000, 100, 10, 10, false, is_column_major, 1024, true });
+        }
     }
     else {
-        b->ArgNames({ "rows", "cols", "responses", "blocks", "is_ridge" });
-        b->Args({ 1000000, 20, 1, 10, true });
-        b->Args({ 100000, 100, 1, 10, true });
-        b->Args({ 1000000, 20, 10, 10, true });
-        b->Args({ 100000, 100, 10, 10, true });
-        b->Args({ 1000000, 20, 1, 10, false });
-        b->Args({ 100000, 100, 1, 10, false });
-        b->Args({ 1000000, 20, 10, 10, false });
-        b->Args({ 100000, 100, 10, 10, false });
+        b->ArgNames({ "rows", "cols", "responses", "blocks", "is_ridge", "is_column_major" });
+        for (bool is_column_major : { false, true }) {
+            b->Args({ 1000000, 20, 1, 10, true, is_column_major });
+            b->Args({ 100000, 100, 1, 10, true, is_column_major });
+            b->Args({ 1000000, 20, 10, 10, true, is_column_major });
+            b->Args({ 100000, 100, 10, 10, true, is_column_major });
+            b->Args({ 1000000, 20, 1, 10, false, is_column_major });
+            b->Args({ 100000, 100, 1, 10, false, is_column_major });
+            b->Args({ 1000000, 20, 10, 10, false, is_column_major });
+            b->Args({ 100000, 100, 10, 10, false, is_column_major });
+        }
     }
     b->Unit(benchmark::kMillisecond);
     b->UseRealTime();

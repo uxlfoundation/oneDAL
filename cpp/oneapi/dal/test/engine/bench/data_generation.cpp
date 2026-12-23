@@ -20,6 +20,7 @@
 #include <numeric>
 
 // Catch2, included by the test engine, and Google Benchmark both define BENCHMARK: keep bench.hpp out.
+#include "oneapi/dal/table/column_accessor.hpp"
 #include "oneapi/dal/table/row_accessor.hpp"
 #include "oneapi/dal/test/engine/csr_table_builder.hpp"
 #include "oneapi/dal/test/engine/dataframe.hpp"
@@ -40,9 +41,18 @@ static table to_table(const te::dataframe& data) {
 }
 
 template <typename Float>
-table make_uniform_table(std::int64_t rows, std::int64_t cols, std::int64_t seed) {
-    return to_table<Float>(
-        te::dataframe_builder{ rows, cols }.fill_uniform(-1.0, 1.0, seed).build());
+table make_uniform_table(std::int64_t rows,
+                         std::int64_t cols,
+                         std::int64_t seed,
+                         data_layout layout) {
+    const auto t =
+        to_table<Float>(te::dataframe_builder{ rows, cols }.fill_uniform(-1.0, 1.0, seed).build());
+    if (layout == data_layout::row_major) {
+        return t;
+    }
+    // The values are independent and uniform, so the same memory is as good in the other layout.
+    const auto data = te::get_table_block<Float>(get_policy(), t, { 0, -1 });
+    return homogen_table::wrap(data, rows, cols, layout);
 }
 
 /// A `rows` x 1 table of `target(row)`, where `row` points to the values of a row of `x`.
@@ -90,13 +100,51 @@ table make_random_csr(std::int64_t rows,
         .get_data(get_policy());
 }
 
+/// The rows `rows` of `t` as a column-major table.
+template <typename Float>
+static table get_column_major_block(const table& t, const range& rows) {
+    const std::int64_t row_count = rows.end_idx - rows.start_idx;
+    const std::int64_t cols = t.get_column_count();
+    const column_accessor<const Float> accessor{ t };
+#ifdef ONEDAL_DATA_PARALLEL
+    auto& q = get_policy().get_queue();
+    constexpr auto alloc = sycl::usm::alloc::device;
+    auto block = array<Float>::empty(q, row_count * cols, alloc);
+    for (std::int64_t j = 0; j < cols; ++j) {
+        const auto column = accessor.pull(q, j, rows, alloc);
+        q.copy(column.get_data(), block.get_mutable_data() + j * row_count, row_count)
+            .wait_and_throw();
+    }
+#else
+    auto block = array<Float>::empty(row_count * cols);
+    for (std::int64_t j = 0; j < cols; ++j) {
+        const auto column = accessor.pull(j, rows);
+        std::copy_n(column.get_data(), row_count, block.get_mutable_data() + j * row_count);
+    }
+#endif
+    return homogen_table::wrap(block, row_count, cols, data_layout::column_major);
+}
+
 template <typename Float>
 std::vector<table> split_table_by_rows(const table& t, std::int64_t block_count) {
-    return te::split_table_by_rows<Float>(get_policy(), t, block_count);
+    // The test engine returns row-major blocks for any layout of `t`.
+    if (t.get_data_layout() != data_layout::column_major) {
+        return te::split_table_by_rows<Float>(get_policy(), t, block_count);
+    }
+    const std::int64_t rows = t.get_row_count();
+    std::vector<table> blocks;
+    for (std::int64_t i = 0; i < block_count; ++i) {
+        const range block_rows{ i * rows / block_count, (i + 1) * rows / block_count };
+        blocks.push_back(get_column_major_block<Float>(t, block_rows));
+    }
+    return blocks;
 }
 
 #define INSTANTIATE(Float)                                                                         \
-    template table make_uniform_table<Float>(std::int64_t, std::int64_t, std::int64_t);            \
+    template table make_uniform_table<Float>(std::int64_t,                                         \
+                                             std::int64_t,                                         \
+                                             std::int64_t,                                         \
+                                             data_layout);                                         \
     template table make_labels<Float>(const table&, std::int64_t);                                 \
     template table make_responses<Float>(const table&);                                            \
     template table make_random_csr<Float>(std::int64_t, std::int64_t, std::int64_t, std::int64_t); \

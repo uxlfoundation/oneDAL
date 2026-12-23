@@ -34,10 +34,13 @@ inline auto& get_policy() {
     return policy;
 }
 
-/// A row-major `rows` x `cols` table of uniform [-1, 1) values from the test engine, which
+/// A `rows` x `cols` table of uniform [-1, 1) values from the test engine, which
 /// caches the data by shape and seed. In a DPC++ build the table is in device USM.
 template <typename Float>
-table make_uniform_table(std::int64_t rows, std::int64_t cols, std::int64_t seed = 777);
+table make_uniform_table(std::int64_t rows,
+                         std::int64_t cols,
+                         std::int64_t seed = 777,
+                         data_layout layout = data_layout::row_major);
 
 /// A `rows` x 1 table of class labels 0 .. `class_count` - 1 that depend on the data:
 /// the first feature of `x`, uniform in [-1, 1), split into `class_count` equal bins.
@@ -56,7 +59,7 @@ table make_random_csr(std::int64_t rows,
                       std::int64_t nnz_per_row,
                       std::int64_t seed = 777);
 
-/// `t` split by rows into `block_count` tables, for the online (partial + finalize) benchmarks.
+/// `t` split by rows into `block_count` tables of the same layout, for the online (partial + finalize) benchmarks.
 template <typename Float>
 std::vector<table> split_table_by_rows(const table& t, std::int64_t block_count);
 
