@@ -4,52 +4,54 @@
 # overridden path has to be repeated in the override.
 
 # Documentation owners and reviewers
-/docs/         @Vika-F @maria-Petrova @david-cortes-intel #blue
-*.md           @Vika-F @maria-Petrova @david-cortes-intel @syakov-intel #blue
+/docs/         @Vika-F @maria-Petrova @david-cortes-intel
+*.md           @Vika-F @maria-Petrova @david-cortes-intel @syakov-intel
 
 # TTP files
-third-party*   @maria-Petrova @syakov-intel #green
+third-party*   @maria-Petrova @syakov-intel
 
 # Samples & examples
-samples/       @maria-Petrova @Alexandr-Solovev @Vika-F @ethanglaser @icfaust @david-cortes-intel #green
-examples/      @maria-Petrova @Alexandr-Solovev @Vika-F @ethanglaser @icfaust @david-cortes-intel #green
+samples/       @maria-Petrova @Alexandr-Solovev @Vika-F @ethanglaser @icfaust @david-cortes-intel
+examples/      @maria-Petrova @Alexandr-Solovev @Vika-F @ethanglaser @icfaust @david-cortes-intel
 
 # Infrastructure and tools
-.ci/           @napetrov @homksei @ethanglaser @icfaust #yellow
-.github/       @napetrov @homksei @ethanglaser @icfaust #yellow
-.bazelversion  @napetrov @homksei @ethanglaser @icfaust #yellow
+.ci/           @napetrov @homksei @ethanglaser @icfaust
+.github/       @napetrov @homksei @ethanglaser @icfaust
+.bazelversion  @napetrov @homksei @ethanglaser @icfaust
 
 # Build & dev infrastructure
-make*          @Alexandr-Solovev #yellow
-cmake/         @Alexandr-Solovev #yellow
-deploy/        @homksei @ethanglaser #yellow
-dev/           @homksei @ethanglaser #yellow
-dev/bazel/     @Alexandr-Solovev #yellow
-dev/agent_evals/ @napetrov @homksei @ethanglaser #blue
-MODULE.bazel*  @Alexandr-Solovev @napetrov @homksei @ethanglaser @icfaust #yellow
+make*          @Alexandr-Solovev
+cmake/         @Alexandr-Solovev
+deploy/        @homksei @ethanglaser
+dev/           @homksei @ethanglaser
+dev/bazel/     @Alexandr-Solovev
+dev/agent_evals/ @napetrov @homksei @ethanglaser
+MODULE.bazel*  @Alexandr-Solovev @napetrov @homksei @ethanglaser @icfaust
 
 # C++ code
-cpp/           @Alexandr-Solovev @avolkov-intel @icfaust @ethanglaser @david-cortes-intel #yellow
+cpp/           @Alexandr-Solovev @avolkov-intel @icfaust @ethanglaser @david-cortes-intel
 
 # Tree based methods
-dtrees         @avolkov-intel @icfaust @david-cortes-intel #yellow
+dtrees         @avolkov-intel @icfaust @david-cortes-intel
 
 # Platform-specific code and build scripts.
 # Keep this block last so it is not shadowed by the broader rules above.
-cpp/**/*arm*                              @uxlfoundation/onedal-cpu-aarch64 #yellow
-cpp/**/*aarch64*                          @uxlfoundation/onedal-cpu-aarch64 #yellow
-cpp/**/*riscv64*                          @uxlfoundation/onedal-cpu-risc-v #yellow
-dev/make/function_definitions/arm*        @uxlfoundation/onedal-cpu-aarch64 #yellow
-dev/make/function_definitions/lnxarm*     @uxlfoundation/onedal-cpu-aarch64 #yellow
-dev/make/function_definitions/riscv64*    @uxlfoundation/onedal-cpu-risc-v #yellow
-dev/make/function_definitions/lnxriscv64* @uxlfoundation/onedal-cpu-risc-v #yellow
-.ci/env/*arm*                             @uxlfoundation/onedal-cpu-aarch64 #yellow
-.ci/env/*riscv*                           @uxlfoundation/onedal-cpu-risc-v #yellow
-.github/workflows/ci-aarch64.yml          @uxlfoundation/onedal-cpu-aarch64 #yellow
+cpp/**/*arm*                              @uxlfoundation/onedal-cpu-aarch64
+cpp/**/*aarch64*                          @uxlfoundation/onedal-cpu-aarch64
+cpp/**/*riscv64*                          @uxlfoundation/onedal-cpu-risc-v
+dev/make/function_definitions/arm*        @uxlfoundation/onedal-cpu-aarch64
+dev/make/function_definitions/lnxarm*     @uxlfoundation/onedal-cpu-aarch64
+dev/make/function_definitions/riscv64*    @uxlfoundation/onedal-cpu-risc-v
+dev/make/function_definitions/lnxriscv64* @uxlfoundation/onedal-cpu-risc-v
+.ci/env/*arm*                             @uxlfoundation/onedal-cpu-aarch64
+.ci/env/*riscv*                           @uxlfoundation/onedal-cpu-risc-v
+.github/workflows/ci-aarch64.yml          @uxlfoundation/onedal-cpu-aarch64
 
 # Governance and process
-/.github/CODEOWNERS @uxlfoundation/oneDAL-maintain #red
-/SECURITY.md @uxlfoundation/oneDAL-maintain #red
-/MAINTAINERS.md @uxlfoundation/oneDAL-maintain #red
-/CONTRIBUTING.md @uxlfoundation/oneDAL-maintain #yellow
-/CODE_OF_CONDUCT.md @uxlfoundation/oneDAL-maintain #yellow
+/.github/CODEOWNERS @uxlfoundation/oneDAL-maintain
+/.github/labeler.yml @uxlfoundation/oneDAL-maintain
+/.github/.mergify.yml @uxlfoundation/oneDAL-maintain
+/SECURITY.md @uxlfoundation/oneDAL-maintain
+/MAINTAINERS.md @uxlfoundation/oneDAL-maintain
+/CONTRIBUTING.md @uxlfoundation/oneDAL-maintain
+/CODE_OF_CONDUCT.md @uxlfoundation/oneDAL-maintain

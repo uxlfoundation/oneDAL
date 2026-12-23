@@ -31,3 +31,44 @@ pull_request_rules:
         users:
           - napetrov
           - Alexsandruss
+
+merge_protections:
+  - name: Reviewer approval required
+    success_conditions:
+      - "#approved-reviews-by >= 1"
+  - name: AI policy label applied
+    success_conditions:
+      - check-success = Label AI policy level
+      - 'label ~= ^ai:(blue|green|yellow|red)$'
+  - name: AI disclosure in PR description
+    if:
+      - author != renovate[bot]
+      - author != dependabot[bot]
+      - author != mergify[bot]
+    success_conditions:
+      # Require non-empty text under "## AI Disclosure" (Mergify strips HTML comments from body).
+      - 'body ~= (?im)^##[ \t]+AI[ \t]+Disclosure:?[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*(?!(?:---|#{1,6}[ \t]|<details\b))\S'
+  - name: Green AI policy - tests required for AI-assisted changes
+    if:
+      - label = ai:green
+      - label != ai:red
+      - author != renovate[bot]
+      - author != dependabot[bot]
+      - author != mergify[bot]
+    success_conditions:
+      - or:
+          - 'body ~= (?im)^##[ \t]+AI[ \t]+Disclosure:?[ \t]*\r?\n(?:(?![ \t]*(?:---|#{1,6}[ \t]|<details\b))[^\r\n]*\r?\n)*[ \t]*(?:[-*][ \t]+)?["''*_`]*No[ \t]+AI[ \t]+was[ \t]+used[.!?"''*_` \t]*(?:\r?\n|$)'
+          - 'files ~= (^|/)tests?(/|$)|_tests?\.|(^|/)test_[^/]+\.py$'
+  - name: Red AI policy - maintainer approval and no AI attestation
+    if:
+      # Match literal red paths too so label removal or renames cannot bypass this rule.
+      - or:
+          - label = ai:red
+          - files = .github/CODEOWNERS
+          - files = .github/labeler.yml
+          - files = .github/.mergify.yml
+          - files = SECURITY.md
+          - files = MAINTAINERS.md
+    success_conditions:
+      - approved-reviews-by = @uxlfoundation/oneDAL-maintain
+      - 'body ~= (?im)^##[ \t]+AI[ \t]+Disclosure:?[ \t]*\r?\n(?:(?![ \t]*(?:---|#{1,6}[ \t]|<details\b))[^\r\n]*\r?\n)*[ \t]*(?:[-*][ \t]+)?["''*_`]*No[ \t]+AI[ \t]+was[ \t]+used[.!?"''*_` \t]*(?:\r?\n|$)'

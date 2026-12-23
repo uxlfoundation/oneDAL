@@ -7,8 +7,8 @@ Also at the top level: `examples/`, `samples/` (MPI/CCL), `docs/`, `data/`, `dep
 
 These come from recurring maintainer review comments. Directory-specific rules are in the nearest `AGENTS.md`.
 
-- Follow the per-path AI usage policy in `.github/CODEOWNERS` (checked by `.ci/scripts/ai_level.py` and `.github/workflows/inform_ai_level.yaml`): rules end with `#blue` (allowed with minimal human oversight), `#green` (allowed with added testing), `#yellow` (allowed with manual verification by the submitter; also the default for unowned paths), or `#red` (AI usage not allowed). Do not use AI to modify `#red` paths; check paths with `python3 .ci/scripts/ai_level.py <path>...` or branch changes with `python3 .ci/scripts/ai_level.py --base origin/main --head HEAD`.
-- Disclose AI use in the PR description (how AI was used, harness, and LLM characteristics when applicable). Comments to human reviewers must be human-generated.
+- Follow the per-path AI usage policy in `.github/labeler.yml` (labeled by `.github/workflows/ai-level-labeler.yml` and enforced by `.github/.mergify.yml`): `ai:blue` (allowed with minimal human oversight), `ai:green` (allowed with added testing; Mergify checks for a changed path matching `test/`, `tests/`, `*_test.*`, `*_tests.*`, or `test_*.py`), `ai:yellow` (allowed with manual verification by the submitter; default for all other paths), and `ai:red` (AI usage not allowed). Do not use AI to modify `ai:red` paths (`.github/CODEOWNERS`, `.github/labeler.yml`, `.github/.mergify.yml`, `SECURITY.md`, `MAINTAINERS.md`); those require a human-only PR attesting `No AI was used.` and `@uxlfoundation/oneDAL-maintain` approval.
+- Disclose AI use under `## AI Disclosure` in the PR description (how AI was used, harness, and model when applicable, or `No AI was used.`). Comments to human reviewers must be human-generated. See `.github/AGENTS.md` for how to update policy paths.
 - Comments describe the code as it will be once merged. Don't reference discarded approaches, narrate the change, or mention "this PR".
 - Keep comments short and plain: explain why in one line when one line is enough, and in two sentences rather than a paragraph. Agent-written comments have historically been bloated and hard to read; don't restate the code, hedge, or add emphasis.
 - Comments are at most two lines (`.ci/scripts/check_comment_blocks.py`): state the constraint or the reason, and end with an issue or PR URL when a reader needs the backstory. A run of three or more `//` or `#` lines fails CI once the PR adds or edits a line in it, so shorten an old block when you touch it. Doxygen (`///`, `/** */`) and license headers are exempt.
@@ -68,7 +68,8 @@ See `INSTALL.md` for other platforms and build variants.
 | aarch64 | GitHub Actions | `.github/workflows/ci-aarch64.yml` |
 | License headers | GitHub Actions | `.github/workflows/skywalking-eyes.yml` |
 | Comment blocks of at most two lines | GitHub Actions | `.github/workflows/comment-blocks.yml` |
-| AI policy level (CODEOWNERS) | GitHub Actions | `.github/workflows/inform_ai_level.yaml` |
+| AI policy labeler | GitHub Actions | `.github/workflows/ai-level-labeler.yml`, `.github/labeler.yml` |
+| AI policy merge gates | Mergify | `.github/.mergify.yml` |
 | Bazel Linux/Windows | GitHub Actions (nightly) | `.github/workflows/nightly-test.yml` |
 
 Style is not gated in GitHub Actions: a green Actions run does not mean formatting passes.
@@ -93,7 +94,7 @@ Read the `AGENTS.md` nearest the files you change. When editing these files, eve
 - [examples/AGENTS.md](examples/AGENTS.md): Example layout, `BUILD` registration and docs coupling
 - [deploy/AGENTS.md](deploy/AGENTS.md): Deployment and distribution context
 - [.ci/AGENTS.md](.ci/AGENTS.md): CI/CD infrastructure context
-- [.github/AGENTS.md](.github/AGENTS.md): Workflow constraints (`nightly-build.yml`)
+- [.github/AGENTS.md](.github/AGENTS.md): Workflow constraints (`nightly-build.yml`) and AI policy labeler rules
 
 ## Further Reading
 - `CONTRIBUTING.md`, `INSTALL.md`
