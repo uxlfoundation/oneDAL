@@ -41,6 +41,7 @@
 #include "src/services/service_arrays.h"
 #include "src/services/service_data_utils.h"
 #include "src/services/service_defines.h"
+#include "src/services/service_profiler.h"
 #include "src/threading/threading.h"
 
 namespace daal
@@ -525,15 +526,19 @@ static services::Status computeCoreDistAndMstBallTree(const algorithmFPType * da
     SafeStatus safeStat;
 
     // Step 2: Core distances via k-NN on ball tree
-    daal::threader_for(nRows, 1, [&](size_t i) {
-        KnnHeap<algorithmFPType, cpu> heap(k);
-        DAAL_CHECK_MALLOC_THR(heap.ok());
+    {
+        DAAL_PROFILER_TASK(hdbscan.compute_core_distances);
+        daal::threader_for(nRows, 1, [&](size_t i) {
+            KnnHeap<algorithmFPType, cpu> heap(k);
+            DAAL_CHECK_MALLOC_THR(heap.ok());
 
-        knnQueryBallTree<algorithmFPType, cpu>(data, nCols, nodes, pointIndices, data + i * nCols, 0, heap, distFunc);
+            knnQueryBallTree<algorithmFPType, cpu>(data, nCols, nodes, pointIndices, data + i * nCols, 0, heap, distFunc);
 
-        coreDistances[i] = heap.maxDist();
-    });
-    DAAL_CHECK_SAFE_STATUS();
+            coreDistances[i] = heap.maxDist();
+        });
+        DAAL_CHECK_SAFE_STATUS();
+    }
+    DAAL_PROFILER_TASK(hdbscan.build_mst);
 
     // Per-node minimum core distances
     TArrayScalable<algorithmFPType, cpu> minCoreDistNodeVec(totalTreeNodes);
@@ -641,9 +646,12 @@ static services::Status runBallTreeCoreDistAndMst(const algorithmFPType * data, 
                                                   double alpha, size_t & edgesAdded)
 {
     DAAL_INT nextNode = 0;
-    const services::Status built =
-        buildBallTree<algorithmFPType, cpu>(data, pointIndices, 0, static_cast<DAAL_INT>(nRows), nCols, nodes, nextNode, maxLeafSize, distFunc);
-    if (!built) return built;
+    {
+        DAAL_PROFILER_TASK(hdbscan.build_ball_tree);
+        const services::Status built =
+            buildBallTree<algorithmFPType, cpu>(data, pointIndices, 0, static_cast<DAAL_INT>(nRows), nCols, nodes, nextNode, maxLeafSize, distFunc);
+        if (!built) return built;
+    }
     const DAAL_INT totalTreeNodes = nextNode;
     return computeCoreDistAndMstBallTree<algorithmFPType, cpu>(data, nRows, nCols, minSamples, nodes, pointIndices, totalTreeNodes, coreDistances,
                                                                mstFrom, mstTo, mstWeights, distFunc, alpha, edgesAdded);
@@ -683,6 +691,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     double minkowskiDegree, int clusterSelection, bool allowSingleCluster, double clusterSelectionEpsilon, size_t maxClusterSize, double alpha,
     size_t leafSize)
 {
+    DAAL_PROFILER_TASK(hdbscan.compute_ball_tree);
     const size_t nRows = ntData->getNumberOfRows();
     const size_t nCols = ntData->getNumberOfColumns();
 
