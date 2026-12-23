@@ -534,8 +534,7 @@ template <typename FPType, daal::internal::CpuType cpu>
 static FPType kthSmallestBounded(const FPType * values, size_t n, size_t k, FPType * heapBuf)
 {
     const auto less = [](FPType a, FPType b) { return a < b; };
-    PRAGMA_OMP_SIMD
-    for (size_t i = 0; i < k; i++) heapBuf[i] = values[i];
+    daal::services::internal::daal_memcpy_s(heapBuf, k * sizeof(FPType), values, k * sizeof(FPType));
     daal::algorithms::internal::makeMaxHeap<cpu>(heapBuf, heapBuf + k, less);
 
     for (size_t i = k; i < n; i++)

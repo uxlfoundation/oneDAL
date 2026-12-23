@@ -661,8 +661,7 @@ static services::Status applyClusterSelectionEpsilon(const CondensedEdge * conde
         picked[target]   = true;
         isTarget[target] = true;
     }
-    PRAGMA_OMP_SIMD
-    for (DAAL_INT c = 0; c < nClusters; c++) isSelected[c] = picked[c];
+    daal::services::internal::daal_memcpy_s(isSelected, nClusters * sizeof(bool), picked, nClusters * sizeof(bool));
     return services::Status();
 }
 
