@@ -17,137 +17,172 @@
 name: Inform AI level
 
 on:
-  workflow_run:
-    workflows: CI
+  pull_request_target: # zizmor: ignore[dangerous-triggers] no checkout; reads default-branch CODEOWNERS and PR file list via API only
     types:
-      - completed
+      - opened
+      - synchronize
+      - reopened
 
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
+
+cache-mode: none
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 
 jobs:
-  assign_level:
+  determine_level:
+    name: Determine AI policy level
     runs-on: ubuntu-24.04
-    name: Assign AI policy
     timeout-minutes: 5
-    if: github.event.workflow_run.event == 'pull_request'
-    env:
-      # Comment posted to the PR; the level is tracked in a hidden marker.
-      AI_LEVEL_MESSAGE: "Disclose AI use in the PR description. If applicable, include information on how AI was used along with harness and LLM characteristics. Comments to reviewers should be human-generated."
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr_number: ${{ steps.level.outputs.pr_number }}
+      level: ${{ steps.level.outputs.level }}
     steps:
-      - name: Checkout oneDAL
+      # Sparse-checkout only the trusted default-branch script and CODEOWNERS; never the PR head.
+      - name: Checkout AI level script and CODEOWNERS
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Get Changed Files from PR
-        id: files
-        uses: actions/github-script@v7
+        with:
+          ref: ${{ github.event.pull_request.base.ref == github.event.repository.default_branch && github.sha || github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            .ci/scripts/ai_level.py
+            .github/CODEOWNERS
+          sparse-checkout-cone-mode: false
+      - name: Match PR files against CODEOWNERS
+        id: level
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const head_sha = context.payload.workflow_run.head_sha;
+            const { spawnSync } = require('child_process');
 
-            const prs = await github.paginate(github.rest.pulls.list, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              state: 'open',
-              per_page: 100,
-            });
-
-            const pr = prs.find(p => p.head.sha === head_sha);
-            if (!pr) {
-              core.setFailed(`No open PR found for head SHA: ${head_sha}`);
+            const prNumber = context.payload.pull_request?.number;
+            if (!Number.isInteger(prNumber) || prNumber <= 0) {
+              core.setFailed('Missing pull request number in event payload.');
               return;
             }
 
-            console.log(`Found PR #${pr.number}`);
-            core.setOutput('pr_number', pr.number);
+            const { data: prData } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+            });
+            if (prData.state !== 'open') {
+              console.log(`PR #${prNumber} is no longer open; skipping.`);
+              return;
+            }
+            console.log(`Evaluating PR #${prNumber} (${prData.changed_files} changed files)`);
 
             const files = await github.paginate(github.rest.pulls.listFiles, {
               owner: context.repo.owner,
               repo: context.repo.repo,
-              pull_number: pr.number,
+              pull_number: prNumber,
               per_page: 100,
             });
 
-            core.setOutput('changed_files', files.map(f => f.filename).join('\n'));
-      - name: Match CODEOWNERS rules
-        id: level
-        env:
-          # Passed through env, not ${{ }} in the script, since file names come from the PR.
-          CHANGED_FILES: ${{ steps.files.outputs.changed_files }}
-        run: |
-          set -euo pipefail
-          if [ -z "$CHANGED_FILES" ]; then
-            echo "No changed files"
-            exit 0
-          fi
+            // Check both current and previous paths so renaming a protected file cannot lower the level.
+            const changedSet = new Set();
+            for (const f of files) {
+              if (f.filename) changedSet.add(f.filename);
+              if (f.previous_filename) changedSet.add(f.previous_filename);
+            }
+            const changedList = Array.from(changedSet);
+            const truncated = files.length < prData.changed_files;
 
-          # Each rule is checked on its own: in a combined ignore file git stops at
-          # the first excluded parent directory, so later CODEOWNERS overrides
-          # (e.g. dev/bazel/ under dev/) would never match.
-          codeowners=.github/CODEOWNERS
-          rule=$(mktemp)
-          declare -A owner_of
-          lineno=0
-          while IFS= read -r line || [ -n "$line" ]; do
-            lineno=$((lineno + 1))
-            read -r pattern owners <<< "$line"
-            case "$pattern" in ''|'#'*) continue ;; esac
-            printf '%s\n' "$pattern" > "$rule"
-            # check-ignore exits 1 when nothing matches; --no-index includes tracked files.
-            status=0
-            matches=$(printf '%s\n' "$CHANGED_FILES" | git -c core.excludesFile="$rule" check-ignore --no-index --stdin) || status=$?
-            if [ "$status" -gt 1 ]; then
-              exit "$status"
-            fi
-            # Last matching rule wins, as in CODEOWNERS.
-            while IFS= read -r file; do
-              if [ -n "$file" ]; then
-                owner_of["$file"]="$codeowners:$lineno $pattern $owners"
-              fi
-            done <<< "$matches"
-          done < "$codeowners"
-          rm -f "$rule"
+            if (changedList.length === 0) {
+              if (prData.changed_files > 0) {
+                core.setFailed(`PR #${prNumber} reports ${prData.changed_files} changed files, but API returned none.`);
+                return;
+              }
+              console.log('No changed files');
+              return;
+            }
 
-          # Each rule ends with a "#<color>" comment; the PR gets the highest color.
-          declare -A rank=([blue]=1 [green]=2 [yellow]=3 [red]=4)
-          level=none
-          while IFS= read -r file; do
-            if [ -z "$file" ]; then
-              continue
-            fi
-            match=${owner_of[$file]:-}
-            printf '%s\t%s\n' "$file" "${match:-(no owner)}"
-            if [ -z "$match" ]; then
-              # Files without an owner are treated as yellow.
-              color=yellow
-            else
-              color=${match##*#}
-            fi
-            if [ "$match" = "$color" ] || [ -z "${rank[$color]:-}" ]; then
-              echo "::warning file=$codeowners::No known color in rule '${match%% *}'"
-              continue
-            fi
-            if [ "$level" = none ] || [ "${rank[$color]}" -gt "${rank[$level]}" ]; then
-              level=$color
-            fi
-          done <<< "$CHANGED_FILES"
+            const res = spawnSync(
+              'python3',
+              ['.ci/scripts/ai_level.py', '--codeowners', '.github/CODEOWNERS', '--stdin-nul', '--json'],
+              {
+                input: Buffer.from(`${changedList.join('\0')}\0`, 'utf8'),
+                env: {
+                  PATH: process.env.PATH || '/usr/bin:/bin',
+                  TMPDIR: process.env.RUNNER_TEMP || process.env.TMPDIR || '/tmp',
+                },
+                maxBuffer: 64 * 1024 * 1024,
+              }
+            );
+            if (res.error) throw res.error;
+            if (res.status !== 0) {
+              core.setFailed(`ai_level.py failed (exit ${res.status}): ${res.stderr.toString('utf8')}`);
+              return;
+            }
 
-          echo "AI level: $level"
-          echo "level=$level" >> "$GITHUB_OUTPUT"
-          echo "AI level: **$level**" >> "$GITHUB_STEP_SUMMARY"
+            const result = JSON.parse(res.stdout.toString('utf8'));
+            for (const w of result.warnings || []) {
+              core.warning(w.message, { file: '.github/CODEOWNERS', startLine: w.lineno });
+            }
+            for (const entry of result.files || []) {
+              const source = entry.rule_lineno ? `.github/CODEOWNERS:${entry.rule_lineno}` : '(no owner)';
+              console.log(`  file=${JSON.stringify(entry.path)} rule=${source} color=${entry.color}`);
+            }
+
+            const level = result.level || 'none';
+            // pulls.listFiles caps at 3000 files; fail closed unless the maximum level is already reached.
+            if (truncated && level !== 'red') {
+              core.setFailed(
+                `PR #${prNumber} has ${prData.changed_files} changed files, but only ${files.length} were returned; refusing to post an incomplete AI level.`
+              );
+              return;
+            }
+
+            console.log(`AI level: ${level}`);
+            core.setOutput('pr_number', String(prNumber));
+            core.setOutput('level', level);
+            await core.summary.addRaw(`AI level: **${level}**\n`).write();
+
+  post_level:
+    name: Post AI policy to PR
+    needs: determine_level
+    if: >-
+      needs.determine_level.outputs.pr_number != '' &&
+      needs.determine_level.outputs.level != '' &&
+      needs.determine_level.outputs.level != 'none'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
       - name: Post AI level to PR
-        if: steps.level.outputs.level != 'none' && steps.level.outputs.level != ''
-        uses: actions/github-script@v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          LEVEL: ${{ steps.level.outputs.level }}
-          PR_NUMBER: ${{ steps.files.outputs.pr_number }}
+          LEVEL: ${{ needs.determine_level.outputs.level }}
+          PR_NUMBER: ${{ needs.determine_level.outputs.pr_number }}
+          # Comment posted to the PR; the level is tracked in a hidden marker.
+          AI_LEVEL_MESSAGE: "Disclose AI use in the PR description. If applicable, include information on how AI was used along with harness and LLM characteristics. Comments to human reviewers should be human-generated."
         with:
           script: |
-            const rank = { blue: 1, green: 2, yellow: 3, red: 4 };
-            const level = process.env.LEVEL;
-            const issue_number = Number(process.env.PR_NUMBER);
-            const marker = /<!-- ai-level: (\w+) -->/;
-            const note = { blue: 'allowed with minimal human oversight', green: 'allowed with added testing', yellow: 'allowed with manual verification by the submitter', red: 'not allowed' };
+            const rank = Object.freeze({ blue: 1, green: 2, yellow: 3, red: 4 });
+            const note = Object.freeze({
+              blue: 'allowed with minimal human oversight',
+              green: 'allowed with added testing',
+              yellow: 'allowed with manual verification by the submitter',
+              red: 'not allowed',
+            });
+            const level = process.env.LEVEL || '';
+            if (!Object.hasOwn(rank, level)) {
+              core.setFailed(`Invalid AI level: ${JSON.stringify(level)}`);
+              return;
+            }
+            const rawPrNumber = process.env.PR_NUMBER || '';
+            if (!/^[1-9]\d*$/.test(rawPrNumber)) {
+              core.setFailed(`Invalid PR number: ${JSON.stringify(rawPrNumber)}`);
+              return;
+            }
+            const issue_number = Number(rawPrNumber);
+            const marker = /^<!-- ai-level: (blue|green|yellow|red) -->\r?\n/;
             const body = `<!-- ai-level: ${level} -->\n> [!NOTE]\n> level ${level}: AI usage ${note[level]}.\n\n${process.env.AI_LEVEL_MESSAGE}`;
 
             const comments = await github.paginate(github.rest.issues.listComments, {
@@ -156,10 +191,14 @@ jobs:
               issue_number,
               per_page: 100,
             });
-            const existing = comments.find(
-              c => c.user.type === 'Bot' && marker.test(c.body || ''));
+            const existingComments = comments.filter(
+              c =>
+                c.user?.type === 'Bot' &&
+                c.user?.login === 'github-actions[bot]' &&
+                marker.test(c.body || '')
+            );
 
-            if (!existing) {
+            if (existingComments.length === 0) {
               await github.rest.issues.createComment({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -169,14 +208,22 @@ jobs:
               return;
             }
 
-            const previous = existing.body.match(marker)[1];
-            if ((rank[level] || 0) <= (rank[previous] || 0)) {
-              console.log(`Level ${level} does not exceed previous ${previous}`);
+            let highestRank = 0;
+            let highestLevel = '';
+            for (const comment of existingComments) {
+              const prev = comment.body.match(marker)[1];
+              if (rank[prev] > highestRank) {
+                highestRank = rank[prev];
+                highestLevel = prev;
+              }
+            }
+            if (rank[level] <= highestRank) {
+              console.log(`Level ${level} does not exceed previous ${highestLevel}`);
               return;
             }
             await github.rest.issues.updateComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              comment_id: existing.id,
+              comment_id: existingComments[0].id,
               body,
             });

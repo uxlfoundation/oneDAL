@@ -7,6 +7,8 @@ Also at the top level: `examples/`, `samples/` (MPI/CCL), `docs/`, `data/`, `dep
 
 These come from recurring maintainer review comments. Directory-specific rules are in the nearest `AGENTS.md`.
 
+- Follow the per-path AI usage policy in `.github/CODEOWNERS` (checked by `.ci/scripts/ai_level.py` and `.github/workflows/inform_ai_level.yaml`): rules end with `#blue` (allowed with minimal human oversight), `#green` (allowed with added testing), `#yellow` (allowed with manual verification by the submitter; also the default for unowned paths), or `#red` (AI usage not allowed). Do not use AI to modify `#red` paths; check paths with `python3 .ci/scripts/ai_level.py <path>...` or branch changes with `python3 .ci/scripts/ai_level.py --base origin/main --head HEAD`.
+- Disclose AI use in the PR description (how AI was used, harness, and LLM characteristics when applicable). Comments to human reviewers must be human-generated.
 - Comments describe the code as it will be once merged. Don't reference discarded approaches, narrate the change, or mention "this PR".
 - Keep comments short and plain: explain why in one line when one line is enough, and in two sentences rather than a paragraph. Agent-written comments have historically been bloated and hard to read; don't restate the code, hedge, or add emphasis.
 - Comments are at most two lines (`.ci/scripts/check_comment_blocks.py`): state the constraint or the reason, and end with an issue or PR URL when a reader needs the backstory. A run of three or more `//` or `#` lines fails CI once the PR adds or edits a line in it, so shorten an old block when you touch it. Doxygen (`///`, `/** */`) and license headers are exempt.
@@ -66,6 +68,7 @@ See `INSTALL.md` for other platforms and build variants.
 | aarch64 | GitHub Actions | `.github/workflows/ci-aarch64.yml` |
 | License headers | GitHub Actions | `.github/workflows/skywalking-eyes.yml` |
 | Comment blocks of at most two lines | GitHub Actions | `.github/workflows/comment-blocks.yml` |
+| AI policy level (CODEOWNERS) | GitHub Actions | `.github/workflows/inform_ai_level.yaml` |
 | Bazel Linux/Windows | GitHub Actions (nightly) | `.github/workflows/nightly-test.yml` |
 
 Style is not gated in GitHub Actions: a green Actions run does not mean formatting passes.

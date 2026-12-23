@@ -55,6 +55,19 @@ reviews:
       mode: "off"
     title:
       mode: "off"
+    custom_checks:
+      - name: "AI disclosure"
+        mode: "warning"
+        uses_linked_issues: false
+        instructions: >-
+          Verify that the PR description explicitly discloses whether AI was
+          used. PASS if the description states that no AI was used, OR if it
+          discloses AI use including how AI was used (and harness/LLM
+          characteristics when applicable) and does not report AI changes to
+          any `#red` path in `.github/CODEOWNERS`. FAIL if the PR description
+          omits any AI-use disclosure, discloses AI use without explaining how
+          it was used, or discloses AI edits to a `#red` path in
+          `.github/CODEOWNERS`.
 
   tools:
     # ruff covers these for the few Python scripts here
