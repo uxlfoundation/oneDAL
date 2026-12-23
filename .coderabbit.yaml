@@ -15,8 +15,7 @@
 #===============================================================================
 
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
-# Only non-default settings, plus a few defaults the review workflow relies on.
-# Reference: https://docs.coderabbit.ai/reference/configuration
+# Non-default settings plus review defaults; see https://docs.coderabbit.ai/reference/configuration
 
 inheritance: false
 
@@ -55,6 +54,19 @@ reviews:
       mode: "off"
     title:
       mode: "off"
+    custom_checks:
+      - name: "AI disclosure"
+        mode: "warning"
+        instructions: >-
+          Verify that the PR description explicitly discloses whether AI was
+          used under `## AI Disclosure`. PASS if it states that no AI was used,
+          OR if it discloses how AI was used (including harness and model when
+          applicable) and the PR does not touch any `ai:red` path defined in
+          `.github/labeler.yml` (`.github/CODEOWNERS`, `.github/labeler.yml`,
+          `.github/.mergify.yml`, `SECURITY.md`, `MAINTAINERS.md`, and any
+          `third-party*` or `third_party*` files or directories). FAIL if the
+          disclosure is missing, discloses AI use without explaining how it was
+          used, or uses AI on any `ai:red` path.
 
   tools:
     # ruff covers these for the few Python scripts here

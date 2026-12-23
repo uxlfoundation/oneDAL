@@ -8,6 +8,12 @@ List associated issue number(s) if exist(s)
 List associated documentation and benchmarks PR(s) if needed
 -->
 
+## AI Disclosure
+
+<!--
+State how AI was used (tool/harness and model), or write "No AI was used."
+-->
+
 ---
 
 <!--

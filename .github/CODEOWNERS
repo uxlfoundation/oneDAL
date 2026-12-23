@@ -49,6 +49,8 @@ dev/make/function_definitions/lnxriscv64* @uxlfoundation/onedal-cpu-risc-v
 
 # Governance and process
 /.github/CODEOWNERS @uxlfoundation/oneDAL-maintain
+/.github/labeler.yml @uxlfoundation/oneDAL-maintain
+/.github/.mergify.yml @uxlfoundation/oneDAL-maintain
 /SECURITY.md @uxlfoundation/oneDAL-maintain
 /MAINTAINERS.md @uxlfoundation/oneDAL-maintain
 /CONTRIBUTING.md @uxlfoundation/oneDAL-maintain
