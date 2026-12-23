@@ -250,8 +250,8 @@ template <typename FPType, CpuType cpu>
 class EuclideanDistances : public PairwiseDistances<FPType, cpu>
 {
 public:
-    EuclideanDistances(const NumericTable & a, const NumericTable & b, bool squared = true, bool isSqrtNorm = false)
-        : _a(a), _b(b), _squared(squared), _isSqrtNorm(isSqrtNorm)
+    EuclideanDistances(const NumericTable & a, const NumericTable & b, bool squared = true, bool isSqrtNorm = false, FPType cancellationTolerance = 0)
+        : _a(a), _b(b), _squared(squared), _isSqrtNorm(isSqrtNorm), _cancellationTolerance(cancellationTolerance)
     {}
 
     ~EuclideanDistances() override {}
@@ -298,6 +298,22 @@ public:
             for (size_t j = 0; j < nColsC; j++)
             {
                 res[i * nColsC + j] = aa[i] + bb[j] - 2 * res[i * nColsC + j];
+            }
+        }
+
+        // Large common offsets can hide distinct points in the subtraction of squared norms.
+        if (_cancellationTolerance > 0)
+        {
+            for (size_t i = 0; i < nRowsC; ++i)
+            {
+                for (size_t j = 0; j < nColsC; ++j)
+                {
+                    FPType & d = res[i * nColsC + j];
+                    if (d <= _cancellationTolerance * (aa[i] + bb[j]))
+                    {
+                        d = distancePow2<FPType, cpu>(a + i * nColsA, b + j * nColsA, nColsA);
+                    }
+                }
             }
         }
 
@@ -452,6 +468,7 @@ protected:
     const NumericTable & _b;
     const bool _squared;
     const bool _isSqrtNorm;
+    const FPType _cancellationTolerance;
 
     TArray<FPType, cpu> normBufferA;
     TArray<FPType, cpu> normBufferB;
