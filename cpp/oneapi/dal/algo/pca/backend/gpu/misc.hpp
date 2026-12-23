@@ -325,7 +325,10 @@ auto compute_explained_variances(sycl::queue& queue,
     auto reduce_event = queue.submit([&](sycl::handler& h) {
         h.depends_on(deps);
 
-        auto red = sycl::reduction(sum_ptr, sycl::plus<Float>());
+        // `sum_buf` is uninitialized, and a reduction adds into the value already there.
+        auto red = sycl::reduction(sum_ptr,
+                                   sycl::plus<Float>(),
+                                   sycl::property::reduction::initialize_to_identity());
 
         h.parallel_for(sycl::range<1>(column_count), red, [=](sycl::id<1> i, auto& acc) {
             acc += vars_ptr[i];

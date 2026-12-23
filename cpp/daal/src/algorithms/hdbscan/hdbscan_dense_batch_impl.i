@@ -39,6 +39,7 @@
 #include "src/services/service_arrays.h"
 #include "src/services/service_data_utils.h"
 #include "src/services/service_defines.h"
+#include "src/services/service_profiler.h"
 #include "src/threading/threading.h"
 
 namespace daal
@@ -56,6 +57,52 @@ using daal::internal::WriteOnlyRows;
 using daal::services::internal::TArray;
 using daal::services::internal::TArrayScalable;
 
+/// Recompute from coordinate differences the squared Euclidean distances that the norm expansion
+/// `|a|^2 + |b|^2 - 2ab` does not resolve: its rounding error grows with the norms, not the distance.
+///
+/// @tparam algorithmFPType Floating-point type
+/// @tparam cpu             CPU dispatch tag
+///
+/// @param[in]     data       Row-major input buffer of size `nRows x nCols`
+/// @param[in]     nRows      Number of rows
+/// @param[in]     nCols      Number of features per row
+/// @param[in,out] distMatrix Expanded squared distances, `nRows x nRows`; the recomputed entries
+///                           are written on both sides of the diagonal
+///
+/// @return Status of the scratch allocation
+template <typename algorithmFPType, CpuType cpu>
+static services::Status recomputeCancelledDistances(const algorithmFPType * data, size_t nRows, size_t nCols, algorithmFPType * distMatrix)
+{
+    // A squared distance above this share of the two squared norms loses at most log2(16) = 4
+    // bits to the cancellation, so only the smaller ones are recomputed.
+    const algorithmFPType resolvedShare = algorithmFPType(1) / algorithmFPType(16);
+
+    TArrayScalable<algorithmFPType, cpu> boundsVec(nRows);
+    algorithmFPType * bounds = boundsVec.get();
+    DAAL_CHECK_MALLOC(bounds);
+
+    // Every row costs the same, so each thread takes one contiguous share of them.
+    daal::static_threader_for(
+        nRows, [&](size_t i, size_t /*tid*/) { bounds[i] = resolvedShare * rowNormSquared<algorithmFPType, cpu>(data + i * nCols, nCols); });
+
+    // Row i scans the nRows - i - 1 entries to its right, so the rows are handed out one by one.
+    daal::threader_for(nRows, 1, [&](size_t i) {
+        const algorithmFPType * rowI = data + i * nCols;
+        algorithmFPType * distRow    = distMatrix + i * nRows;
+        const algorithmFPType boundI = bounds[i];
+        for (size_t j = i + 1; j < nRows; j++)
+        {
+            if (distRow[j] < boundI + bounds[j])
+            {
+                const algorithmFPType d   = EuclideanDist<algorithmFPType>::template squaredPointDist<cpu>(rowI, data + j * nCols, nCols);
+                distRow[j]                = d;
+                distMatrix[j * nRows + i] = d;
+            }
+        }
+    });
+    return services::Status();
+}
+
 template <typename algorithmFPType, Method method, CpuType cpu>
 services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     const NumericTable * ntData, NumericTable * ntAssignments, NumericTable * ntNClusters, NumericTable * ntProbabilities,
@@ -63,6 +110,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     double minkowskiDegree, int clusterSelection, bool allowSingleCluster, double clusterSelectionEpsilon, size_t maxClusterSize, double alpha,
     size_t leafSize)
 {
+    DAAL_PROFILER_TASK(hdbscan.compute_brute_force);
     const size_t nRows = ntData->getNumberOfRows();
     const size_t nCols = ntData->getNumberOfColumns();
 
@@ -118,16 +166,20 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     // functors in hdbscan_distance_utils.h.
     if (pairwiseDistance == PairwiseDistanceType::euclidean)
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_distance_matrix);
         // MRD, alpha and clusterSelectionEpsilon all need real L2. finalize() clamps the squared
         // values at 0 before the root, which squared=false does not, so round-off cannot give NaN.
         EuclideanDistances<algorithmFPType, cpu> dist(*ntData, *ntData, /*squared=*/true);
         DAAL_CHECK_STATUS_VAR(dist.init());
         DAAL_CHECK_STATUS_VAR(dist.computeFull(distMatrix));
+        const services::Status recomputeStatus = recomputeCancelledDistances<algorithmFPType, cpu>(data, nRows, nCols, distMatrix);
+        DAAL_CHECK_STATUS_VAR(recomputeStatus);
         DAAL_CHECK_STATUS_VAR(dist.finalize(nRows * nRows, distMatrix));
         for (size_t i = 0; i < nRows; i++) distMatrix[i * nRows + i] = algorithmFPType(0);
     }
     else if (pairwiseDistance == PairwiseDistanceType::cosine)
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_distance_matrix);
         CosineDistances<algorithmFPType, cpu> dist(*ntData, *ntData);
         DAAL_CHECK_STATUS_VAR(dist.init());
         DAAL_CHECK_STATUS_VAR(dist.computeFull(distMatrix));
@@ -152,16 +204,19 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     }
     else if (pairwiseDistance == PairwiseDistanceType::manhattan)
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_distance_matrix);
         ManhattanDist<algorithmFPType> mh;
         fillFullDistMatrix<algorithmFPType, cpu>(data, nRows, nCols, mh, distMatrix);
     }
     else if (pairwiseDistance == PairwiseDistanceType::chebyshev)
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_distance_matrix);
         ChebyshevDist<algorithmFPType> ch;
         fillFullDistMatrix<algorithmFPType, cpu>(data, nRows, nCols, ch, distMatrix);
     }
     else if (pairwiseDistance == PairwiseDistanceType::minkowski)
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_distance_matrix);
         MinkowskiDist<algorithmFPType> mk(minkowskiDegree);
         fillFullDistMatrix<algorithmFPType, cpu>(data, nRows, nCols, mk, distMatrix);
     }
@@ -184,6 +239,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     const size_t t      = (target >= nRows) ? nRows - 1 : target;
 
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_core_distances);
         const size_t heapSize = t + 1;
         daal::TlsMem<algorithmFPType, cpu> tlsHeap(heapSize);
         SafeStatus safeStat;
@@ -213,6 +269,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     DAAL_CHECK_MALLOC(mstWeights);
 
     {
+        DAAL_PROFILER_TASK(hdbscan.build_mst);
         TArray<DAAL_INT, cpu> ufParentVec(nRows);
         TArray<DAAL_INT, cpu> ufRankVec(nRows);
         TArray<DAAL_INT, cpu> componentOfVec(nRows);

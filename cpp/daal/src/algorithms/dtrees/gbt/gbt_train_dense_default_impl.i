@@ -383,8 +383,8 @@ services::Status computeTypeDisp(const NumericTable * x, const NumericTable * y,
     DAAL_CHECK_MALLOC(md.reserve(par.maxIterations * nTrees));
 
     TVector<gbt::internal::GbtDecisionTree *, cpu> aTables;
-    TVector<services::SharedPtr<HomogenNumericTable<double> >, cpu> impTables;
-    TVector<services::SharedPtr<HomogenNumericTable<int> >, cpu> nodeSampleCountTables;
+    daal::services::internal::TArray<services::SharedPtr<HomogenNumericTable<double> >, cpu> impTables;
+    daal::services::internal::TArray<services::SharedPtr<HomogenNumericTable<int> >, cpu> nodeSampleCountTables;
 
     typename gbt::internal::GbtDecisionTree * pTbl = nullptr;
     services::SharedPtr<HomogenNumericTable<double> > pTblImp;
@@ -402,13 +402,6 @@ services::Status computeTypeDisp(const NumericTable * x, const NumericTable * y,
 
         DAAL_CHECK_MALLOC(impTables.get());
         DAAL_CHECK_MALLOC(nodeSampleCountTables.get());
-
-        for (size_t i = 0; i < nTrees; ++i)
-        {
-            impTables[i]             = services::SharedPtr<HomogenNumericTable<double> >();
-            nodeSampleCountTables[i] = services::SharedPtr<HomogenNumericTable<int> >();
-        }
-
         DAAL_CHECK_MALLOC(aTables.get());
 
         aTbl        = aTables.get();

@@ -15,8 +15,11 @@
 *******************************************************************************/
 
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <numeric>
 #include <random>
+#include <vector>
 
 #include "oneapi/dal/algo/kmeans/test/fixture.hpp"
 #include "oneapi/dal/table/csr_accessor.hpp"
@@ -158,6 +161,43 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
     SKIP_IF(this->not_float64_friendly());
     SKIP_IF(this->is_sparse_method());
     this->partial_centroids_stress_test();
+}
+
+TEMPLATE_LIST_TEST_M(kmeans_batch_test,
+                     "kmeans dense inference is stable across repeated calls",
+                     "[kmeans][batch]",
+                     kmeans_types) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->is_sparse_method());
+    SKIP_IF(this->get_policy().is_gpu());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    // Large enough that a thread waiting in MKL gemm inside the assignment step picks up another block.
+    constexpr std::int64_t row_count = 10000;
+    constexpr std::int64_t column_count = 200;
+    constexpr std::int64_t cluster_count = 512;
+
+    const auto id = this->get_homogen_table_id();
+    const table x = te::dataframe_builder{ row_count, column_count }
+                        .fill_normal(0, 1, 7777)
+                        .build()
+                        .get_table(this->get_policy(), id);
+    const table centroids = te::dataframe_builder{ cluster_count, column_count }
+                                .fill_normal(0, 1, 8888)
+                                .build()
+                                .get_table(this->get_policy(), id);
+    const auto model = kmeans::model<>{}.set_centroids(centroids);
+    const auto desc = this->get_descriptor(cluster_count);
+
+    const auto pull = [](const table& t) {
+        const auto ary = row_accessor<const Float>(t).pull();
+        return std::vector<Float>(ary.get_data(), ary.get_data() + ary.get_count());
+    };
+    const auto reference = pull(this->infer(desc, model, x).get_responses());
+    for (int r = 0; r < 5; ++r) {
+        CAPTURE(r);
+        REQUIRE(pull(this->infer(desc, model, x).get_responses()) == reference);
+    }
 }
 
 TEMPLATE_LIST_TEST_M(kmeans_batch_test,
@@ -314,6 +354,45 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
 }
 
 TEMPLATE_LIST_TEST_M(kmeans_batch_test,
+                     "kmeans objective function is exact on close points",
+                     "[kmeans][batch]",
+                     kmeans_types) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->is_sparse_method());
+    this->check_exact_objective_on_close_points();
+}
+
+TEMPLATE_LIST_TEST_M(kmeans_batch_test,
+                     "kmeans exact objective function with a NaN row",
+                     "[kmeans][batch]",
+                     kmeans_types) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->is_sparse_method());
+    this->check_exact_objective_with_nan_row();
+}
+
+#ifdef ONEDAL_DATA_PARALLEL
+TEMPLATE_LIST_TEST_M(kmeans_batch_test,
+                     "kmeans gives the same result on the host and the device",
+                     "[kmeans][batch]",
+                     kmeans_types) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->is_sparse_method());
+    this->check_host_and_device_agree(0);
+}
+
+TEMPLATE_LIST_TEST_M(
+    kmeans_batch_test,
+    "kmeans gives the same objective on the host and the device far from the origin",
+    "[kmeans][batch]",
+    kmeans_types) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->is_sparse_method());
+    this->check_host_and_device_agree(1e4);
+}
+#endif
+
+TEMPLATE_LIST_TEST_M(kmeans_batch_test,
                      "KMmeans sparse default cases",
                      "[kmeans][batch][external-dataset]",
                      kmeans_types_csr) {
@@ -394,7 +473,6 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
                      kmeans_types_csr) {
     SKIP_IF(!this->is_sparse_method());
     SKIP_IF(this->not_float64_friendly());
-    SKIP_IF(this->get_policy().is_gpu());
     using Float = std::tuple_element_t<0, TestType>;
 
     // Guards against uninitialized reads in the centroid-shift path:
@@ -436,6 +514,216 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
         for (std::int64_t i = 0; i < baseline_centroids.get_count(); ++i) {
             REQUIRE(trial_centroids[i] == baseline_centroids[i]);
         }
+    }
+}
+
+// Enough rows per cluster that several GPU work-groups add into the same centroid.
+TEMPLATE_LIST_TEST_M(kmeans_batch_test,
+                     "KMeans sparse repeated runs on many rows are deterministic",
+                     "[kmeans][batch]",
+                     kmeans_types_csr) {
+    SKIP_IF(!this->is_sparse_method());
+    SKIP_IF(this->not_float64_friendly());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    constexpr std::int64_t cluster_count = 8;
+    constexpr std::int64_t row_count = 20000;
+    constexpr std::int64_t column_count = 32;
+    constexpr float nnz_fraction = 0.2;
+    constexpr int trials = 5;
+
+    auto input = oneapi::dal::test::engine::csr_make_blobs<Float>(cluster_count,
+                                                                  row_count,
+                                                                  column_count,
+                                                                  nnz_fraction,
+                                                                  sparse_indexing::one_based);
+    const auto data = input.get_data(this->get_policy());
+    const auto initial_centroids = input.get_initial_centroids();
+    const auto desc = this->get_descriptor(cluster_count, 20, 0.0);
+
+    const auto baseline = this->train(desc, data, initial_centroids);
+    const auto baseline_centroids =
+        row_accessor<const Float>(baseline.get_model().get_centroids()).pull({ 0, -1 });
+
+    for (int t = 1; t < trials; ++t) {
+        const auto trial = this->train(desc, data, initial_centroids);
+        REQUIRE(trial.get_iteration_count() == baseline.get_iteration_count());
+        REQUIRE(trial.get_objective_function_value() == baseline.get_objective_function_value());
+        const auto trial_centroids =
+            row_accessor<const Float>(trial.get_model().get_centroids()).pull({ 0, -1 });
+        for (std::int64_t i = 0; i < baseline_centroids.get_count(); ++i) {
+            REQUIRE(trial_centroids[i] == baseline_centroids[i]);
+        }
+    }
+}
+
+// The GPU sums the centroids in local memory, which holds fewer columns than this.
+TEMPLATE_LIST_TEST_M(kmeans_batch_test,
+                     "KMeans sparse trains on data wider than the GPU local memory",
+                     "[kmeans][batch]",
+                     kmeans_types_csr) {
+    SKIP_IF(!this->is_sparse_method());
+    SKIP_IF(this->not_float64_friendly());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    constexpr std::int64_t cluster_count = 4;
+    constexpr std::int64_t row_count = 256;
+    constexpr std::int64_t column_count = 40009;
+    constexpr float nnz_fraction = 0.002;
+
+    auto input = oneapi::dal::test::engine::csr_make_blobs<Float>(cluster_count,
+                                                                  row_count,
+                                                                  column_count,
+                                                                  nnz_fraction,
+                                                                  sparse_indexing::one_based);
+    const auto data = input.get_data(this->get_policy());
+    const auto initial_centroids = input.get_initial_centroids();
+    const auto desc = this->get_descriptor(cluster_count, 5, 0.0);
+
+    const auto first = this->train(desc, data, initial_centroids);
+    const auto second = this->train(desc, data, initial_centroids);
+    const auto first_centroids =
+        row_accessor<const Float>(first.get_model().get_centroids()).pull({ 0, -1 });
+    const auto second_centroids =
+        row_accessor<const Float>(second.get_model().get_centroids()).pull({ 0, -1 });
+    REQUIRE(first_centroids.get_count() == cluster_count * column_count);
+    for (std::int64_t i = 0; i < first_centroids.get_count(); ++i) {
+        REQUIRE(std::isfinite(first_centroids[i]));
+        REQUIRE(first_centroids[i] == second_centroids[i]);
+    }
+}
+
+// Partial sums of this many centroids would exceed the GPU scratch cap, so they are summed directly.
+TEMPLATE_LIST_TEST_M(
+    kmeans_batch_test,
+    "KMeans sparse centroids are the means of their rows when the GPU scratch is capped",
+    "[kmeans][batch]",
+    kmeans_types_csr) {
+    SKIP_IF(!this->is_sparse_method());
+    SKIP_IF(this->not_float64_friendly());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    constexpr std::int64_t cluster_count = 512;
+    constexpr std::int64_t row_count = 2048;
+    constexpr std::int64_t column_count = 40009;
+    constexpr float nnz_fraction = 0.002;
+
+    auto input = oneapi::dal::test::engine::csr_make_blobs<Float>(cluster_count,
+                                                                  row_count,
+                                                                  column_count,
+                                                                  nnz_fraction,
+                                                                  sparse_indexing::one_based);
+    const auto data = input.get_data(this->get_policy());
+    const auto initial_centroids = input.get_initial_centroids();
+
+    // No iteration: the responses are the assignment to the initial centroids.
+    const auto assigned =
+        this->train(this->get_descriptor(cluster_count, 0, 0.0), data, initial_centroids);
+    const auto updated =
+        this->train(this->get_descriptor(cluster_count, 1, 0.0), data, initial_centroids);
+
+    const auto responses =
+        row_accessor<const std::int32_t>(assigned.get_responses()).pull({ 0, -1 });
+    const auto centroids =
+        row_accessor<const Float>(updated.get_model().get_centroids()).pull({ 0, -1 });
+
+    // Summed from the one-based CSR arrays: the dense data would not fit into a test.
+    const auto values = input.data_.get_data();
+    const auto column_indices = input.column_indices_.get_data();
+    const auto row_offsets = input.row_offsets_.get_data();
+    std::vector<std::int64_t> counts(cluster_count, 0);
+    std::map<std::int64_t, double> sums;
+    for (std::int64_t i = 0; i < row_count; ++i) {
+        const std::int64_t c = responses[i];
+        ++counts[c];
+        for (std::int64_t k = row_offsets[i] - 1; k < row_offsets[i + 1] - 1; ++k) {
+            sums[c * column_count + column_indices[k] - 1] += values[k];
+        }
+    }
+    // Empty clusters are relocated to far points, which is not under test here.
+    std::int64_t checked = 0;
+    std::int64_t mismatches = 0;
+    for (std::int64_t c = 0; c < cluster_count; ++c) {
+        if (counts[c] == 0) {
+            continue;
+        }
+        ++checked;
+        for (std::int64_t j = 0; j < column_count; ++j) {
+            const auto sum = sums.find(c * column_count + j);
+            const double expected = sum == sums.end() ? 0.0 : sum->second / counts[c];
+            const double error = std::abs(centroids[c * column_count + j] - expected);
+            mismatches += !(error <= 1e-5 * std::max(1.0, std::abs(expected)));
+        }
+    }
+    REQUIRE(checked > 0);
+    REQUIRE(mismatches == 0);
+}
+
+// Enough blocks for every thread, so a result that depends on the thread schedule would show.
+TEMPLATE_LIST_TEST_M(kmeans_batch_test,
+                     "KMeans CSR responses are the nearest centroids in every run",
+                     "[kmeans][batch]",
+                     kmeans_types_csr) {
+    SKIP_IF(this->not_float64_friendly());
+    SKIP_IF(this->get_policy().is_gpu());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    constexpr std::int64_t row_count = 5000;
+    constexpr std::int64_t column_count = 4;
+    constexpr std::int64_t cluster_count = 5;
+    constexpr float nnz_fraction = 0.5;
+    constexpr int run_count = 2;
+
+    const auto input =
+        oneapi::dal::test::engine::csr_make_blobs<Float>(cluster_count,
+                                                         row_count,
+                                                         column_count,
+                                                         nnz_fraction,
+                                                         sparse_indexing::zero_based);
+    const auto data = input.get_data(this->get_policy());
+    const auto initial_centroids = input.get_initial_centroids();
+    const auto desc = this->get_descriptor(cluster_count, 5, Float(0));
+
+    const auto pull = [](const table& t) {
+        const auto ary = row_accessor<const Float>(t).pull();
+        return std::vector<Float>(ary.get_data(), ary.get_data() + ary.get_count());
+    };
+    const auto dense = pull(input.get_dense_data(this->get_policy()));
+    // Near-ties may go either way, so a response only has to be as close as the nearest centroid.
+    const double tie_tol = std::is_same_v<Float, double> ? 1e-10 : 1e-4;
+    const auto count_not_nearest = [&](const std::vector<Float>& centroids,
+                                       const std::vector<Float>& responses) {
+        std::int64_t count = 0;
+        for (std::int64_t i = 0; i < row_count; ++i) {
+            std::vector<double> dist(cluster_count, 0.0);
+            for (std::int64_t c = 0; c < cluster_count; ++c) {
+                for (std::int64_t j = 0; j < column_count; ++j) {
+                    const double d = double(dense[i * column_count + j]) -
+                                     double(centroids[c * column_count + j]);
+                    dist[c] += d * d;
+                }
+            }
+            const double nearest = *std::min_element(dist.begin(), dist.end());
+            const auto response = std::int64_t(responses[i]);
+            count += dist[response] > nearest + tie_tol * std::max(1.0, nearest);
+        }
+        return count;
+    };
+
+    const auto first = this->train(desc, data, initial_centroids);
+    const auto first_centroids = pull(first.get_model().get_centroids());
+    const auto first_responses = pull(first.get_responses());
+    REQUIRE(count_not_nearest(first_centroids, first_responses) == 0);
+    for (int run = 1; run < run_count; ++run) {
+        CAPTURE(run);
+        const auto result = this->train(desc, data, initial_centroids);
+        const auto centroids = pull(result.get_model().get_centroids());
+        const auto responses = pull(result.get_responses());
+        REQUIRE(count_not_nearest(centroids, responses) == 0);
+        REQUIRE(result.get_iteration_count() == first.get_iteration_count());
+        REQUIRE(result.get_objective_function_value() == first.get_objective_function_value());
+        REQUIRE(centroids == first_centroids);
+        REQUIRE(responses == first_responses);
     }
 }
 
