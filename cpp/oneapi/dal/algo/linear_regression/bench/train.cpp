@@ -34,10 +34,11 @@ static void linear_regression_train(benchmark::State& state) {
     }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
-    const bool is_ridge(state.range(2));
+    const std::int64_t responses = state.range(2);
+    const bool is_ridge(state.range(3));
 
     const auto x = tb::make_uniform_table<Float>(rows, cols);
-    const auto y = tb::make_uniform_table<Float>(rows, 1, 42);
+    const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     // With an intercept; the constructor, as set_compute_intercept() does not compile (const, no such base member).
     const auto desc = is_ridge ? descriptor<Float, method::norm_eq, task::regression>{ true, 1.0 }
                                : descriptor<Float, method::norm_eq, task::regression>{ true };
@@ -52,15 +53,16 @@ static void linear_regression_train(benchmark::State& state) {
         benchmark::DoNotOptimize(result);
     }
     state.SetItemsProcessed(state.iterations() * rows);
-    state.SetBytesProcessed(state.iterations() * rows * (cols + 1) * sizeof(Float));
+    state.SetBytesProcessed(state.iterations() * rows * (cols + responses) * sizeof(Float));
 }
 
 // Tall-thin to wide, as in the onedal-benchmarks linear regression cases.
 static void train_shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols", "is_ridge" });
+    b->ArgNames({ "rows", "cols", "responses", "is_ridge" });
     b->ArgsProduct({
         { 10000, 100000, 1000000 }, // rows
         { 20, 100 }, // cols
+        { 1, 10 }, // responses
         { false, true } // is_ridge
     });
     b->Unit(benchmark::kMillisecond);
@@ -69,10 +71,11 @@ static void train_shapes(benchmark::internal::Benchmark* b) {
 }
 
 static void infer_shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols" });
+    b->ArgNames({ "rows", "cols", "responses" });
     b->ArgsProduct({
         { 10000, 100000, 1000000 }, // rows
-        { 20, 100 } // cols
+        { 20, 100 }, // cols
+        { 1, 10 } // responses
     });
     b->Unit(benchmark::kMillisecond);
     b->UseRealTime();
@@ -86,8 +89,9 @@ static void linear_regression_infer(benchmark::State& state) {
     }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
+    const std::int64_t responses = state.range(2);
     const auto x = tb::make_uniform_table<Float>(rows, cols);
-    const auto y = tb::make_uniform_table<Float>(rows, 1, 42);
+    const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true };
     const auto m = tb::train(desc, x, y).get_model();
     // One untimed call: the first one JIT-compiles the kernels on a GPU.
@@ -108,9 +112,10 @@ static void linear_regression_online(benchmark::State& state) {
     }
     const std::int64_t rows = state.range(0);
     const std::int64_t cols = state.range(1);
-    const std::int64_t blocks = state.range(2);
+    const std::int64_t responses = state.range(2);
+    const std::int64_t blocks = state.range(3);
     const auto x = tb::make_uniform_table<Float>(rows, cols);
-    const auto y = tb::make_uniform_table<Float>(rows, 1, 42);
+    const auto y = tb::make_uniform_table<Float>(rows, responses, 42);
     const auto xs = tb::split_table_by_rows<Float>(x, blocks);
     const auto ys = tb::split_table_by_rows<Float>(y, blocks);
     const auto desc = descriptor<Float, method::norm_eq, task::regression>{ true };
@@ -129,13 +134,15 @@ static void linear_regression_online(benchmark::State& state) {
         benchmark::DoNotOptimize(result);
     }
     state.SetItemsProcessed(state.iterations() * rows);
-    state.SetBytesProcessed(state.iterations() * rows * (cols + 1) * sizeof(Float));
+    state.SetBytesProcessed(state.iterations() * rows * (cols + responses) * sizeof(Float));
 }
 
 static void online_shapes(benchmark::internal::Benchmark* b) {
-    b->ArgNames({ "rows", "cols", "blocks" });
-    b->Args({ 1000000, 20, 10 });
-    b->Args({ 100000, 100, 10 });
+    b->ArgNames({ "rows", "cols", "responses", "blocks" });
+    b->Args({ 1000000, 20, 1, 10 });
+    b->Args({ 1000000, 20, 10, 10 });
+    b->Args({ 100000, 100, 1, 10 });
+    b->Args({ 100000, 100, 10, 10 });
     b->Unit(benchmark::kMillisecond);
     b->UseRealTime();
     b->Iterations(iteration_count);
