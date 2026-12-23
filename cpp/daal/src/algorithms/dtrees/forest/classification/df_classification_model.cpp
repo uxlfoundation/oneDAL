@@ -219,6 +219,7 @@ services::Status ModelImpl::serializeImpl(data_management::InputDataArchive * ar
 
 services::Status ModelImpl::deserializeImpl(const data_management::OutputDataArchive * arch)
 {
+    predictionCache.reset();
     auto s = daal::algorithms::classifier::Model::serialImpl<const data_management::OutputDataArchive, true>(arch);
     s.add(ImplType::serialImpl<const data_management::OutputDataArchive, true>(arch));
     arch->set(daal::algorithms::classifier::internal::ModelInternal::_nFeatures);
@@ -228,6 +229,7 @@ services::Status ModelImpl::deserializeImpl(const data_management::OutputDataArc
 
 void ModelImpl::copyModelCls(const ModelImpl & other, size_t idx, size_t global_count)
 {
+    predictionCache.reset();
     if (idx == 0)
     {
         resize(global_count); // sets _nTree = 0

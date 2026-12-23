@@ -50,6 +50,7 @@ services::Status ModelBuilder::initialize(const size_t nClasses, const size_t nT
     _model.reset(modelImpl);
     decision_forest::classification::internal::ModelImpl & modelImplRef =
         daal::algorithms::dtrees::internal::getModelRef<decision_forest::classification::internal::ModelImpl, ModelPtr>(_model);
+    modelImplRef.predictionCache.reset();
 
     modelImplRef.resize(nTrees);
     modelImplRef._impurityTables.reset();
@@ -62,6 +63,7 @@ services::Status ModelBuilder::createTreeInternal(const size_t nNodes, TreeId & 
 {
     decision_forest::classification::internal::ModelImpl & modelImplRef =
         daal::algorithms::dtrees::internal::getModelRef<decision_forest::classification::internal::ModelImpl, ModelPtr>(_model);
+    modelImplRef.predictionCache.reset();
     services::Status status = daal::algorithms::dtrees::internal::createTreeInternal(modelImplRef._serializationData, nNodes, resId);
     if (status.ok())
     {
@@ -76,6 +78,7 @@ services::Status ModelBuilder::addLeafNodeInternal(const TreeId treeId, const No
 {
     decision_forest::classification::internal::ModelImpl & modelImplRef =
         daal::algorithms::dtrees::internal::getModelRef<decision_forest::classification::internal::ModelImpl, ModelPtr>(_model);
+    modelImplRef.predictionCache.reset();
     if (classLabel > _nClasses)
     {
         return services::Status(services::ErrorID::ErrorIncorrectParameter);
@@ -108,6 +111,7 @@ services::Status ModelBuilder::addLeafNodeByProbaInternal(const TreeId treeId, c
 {
     decision_forest::classification::internal::ModelImpl & modelImplRef =
         daal::algorithms::dtrees::internal::getModelRef<decision_forest::classification::internal::ModelImpl, ModelPtr>(_model);
+    modelImplRef.predictionCache.reset();
     if (!checkProba(proba, _nClasses))
     {
         return services::Status(services::ErrorID::ErrorIncorrectParameter);
@@ -121,6 +125,7 @@ services::Status ModelBuilder::addSplitNodeInternal(const TreeId treeId, const N
 {
     decision_forest::classification::internal::ModelImpl & modelImplRef =
         daal::algorithms::dtrees::internal::getModelRef<decision_forest::classification::internal::ModelImpl, ModelPtr>(_model);
+    modelImplRef.predictionCache.reset();
     return daal::algorithms::dtrees::internal::addSplitNodeInternal(modelImplRef._serializationData, treeId, parentId, position, featureIndex,
                                                                     featureValue, defaultLeft, cover, res);
 }

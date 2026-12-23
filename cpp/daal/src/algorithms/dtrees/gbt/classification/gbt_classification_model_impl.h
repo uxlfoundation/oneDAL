@@ -72,6 +72,13 @@ public:
 private:
     /* global bias applied to predictions*/
     double _predictionBias;
+    enum class BuilderOrder
+    {
+        unset,
+        contiguous,
+        interleaved
+    };
+    BuilderOrder _builderOrder = BuilderOrder::unset;
 };
 
 } // namespace internal

@@ -29,6 +29,7 @@
 #include "algorithms/tree_utils/tree_utils_regression.h"
 #include "src/algorithms/dtrees/dtrees_model_impl_common.h"
 #include "src/services/service_arrays.h"
+#include <atomic>
 
 using namespace daal::data_management;
 
@@ -49,6 +50,36 @@ typedef services::Collection<size_t> NodeIdxArray;
 // Nodes on deeper levels (if they exist) will be stored in sparse format
 // TODO: add an option to control this parameter
 constexpr size_t defaultNumDenseLayers = 10;
+
+struct TreeLayout
+{
+    size_t depth                            = 0;
+    size_t nodes                            = 0;
+    size_t level[defaultNumDenseLayers + 1] = {};
+
+    void visit(size_t d)
+    {
+        depth = std::max(depth, d);
+        ++nodes;
+        if (d <= defaultNumDenseLayers) ++level[d];
+    }
+
+    // Below half occupancy, store explicit children instead of duplicating the leaves.
+    size_t denseLayers() const
+    {
+        constexpr size_t minDenseLayers = 6;
+        size_t d                        = std::min(depth, defaultNumDenseLayers);
+        while (d > minDenseLayers && level[d] < (size_t(1) << (d - 1))) --d;
+        return d;
+    }
+
+    size_t storage(size_t dense) const
+    {
+        size_t count = nodes;
+        for (size_t d = 0; d <= dense; ++d) count += (size_t(1) << d) - level[d];
+        return count;
+    }
+};
 
 template <typename T>
 void swap(T & t1, T & t2)
@@ -139,8 +170,6 @@ public:
         SplitType * sons    = sonsArr.data();
         SplitType * parents = parentsArr.data();
 
-        int result = 0;
-
         ModelFPType * const splitPoints           = tree->getSplitPoints();
         FeatureIndexType * const featureIndexes   = tree->getFeatureIndexesForSplit();
         FeatureIndexType * const leftChildIndexes = tree->getLeftChildIndexes();
@@ -203,19 +232,17 @@ public:
                     }
                 }
                 DAAL_ASSERT(featureIndexes[idxInTable] >= 0);
-                nNodeSamplesVals[idxInTable] = (int)p->count;
-                impVals[idxInTable]          = p->impurity;
-                splitPoints[idxInTable]      = p->featureValue;
+                nNodeSamplesVals[idxInTable]               = (int)p->count;
+                impVals[idxInTable]                        = p->impurity;
+                splitPoints[idxInTable]                    = p->featureValue;
+                tree->getDefaultLeftForSplit()[idxInTable] = 0;
                 idxInTable++;
             }
 
-            const size_t size = nSons * sizeof(SplitType);
-            result |= daal::services::internal::daal_memcpy_s(parents, size, sons, size);
-
+            swap(parents, sons);
             nParents = nSons;
         }
-
-        return (!result) ? services::Status() : services::Status(services::ErrorMemoryCopyFailedInternal);
+        return services::Status();
     }
 
 protected:
@@ -281,12 +308,12 @@ public:
     services::Status convertGbtTreeToTable(GbtDecisionTree ** pTbl, services::SharedPtr<HomogenNumericTable<double> > & pTblImp,
                                            services::SharedPtr<HomogenNumericTable<int> > & pTblSmplCnt, size_t nFeature) const
     {
-        size_t nLvls        = 0;
-        size_t nNodes       = 0;
-        size_t nDenseLayers = defaultNumDenseLayers;
+        TreeLayout layout;
+        describe(*super::top(), layout, 0);
+        const size_t nLvls        = layout.depth;
+        const size_t nDenseLayers = layout.denseLayers();
+        const size_t nNodes       = layout.storage(nDenseLayers);
         services::Status status;
-        getMaxLvLAndNumNodes(*super::top(), nLvls, nNodes, nDenseLayers, 0);
-        nNodes += (static_cast<size_t>(1) << (std::min(nLvls, nDenseLayers) + 1)) - 1;
         *pTbl       = new GbtDecisionTree(nNodes, nLvls, nDenseLayers);
         pTblImp     = HomogenNumericTable<double>::create(1, nNodes, NumericTable::doAllocate);
         pTblSmplCnt = HomogenNumericTable<int>::create(1, nNodes, NumericTable::doAllocate);
@@ -306,22 +333,14 @@ public:
     }
 
 protected:
-    void getMaxLvLAndNumNodes(const typename TNodeType::Base & node, size_t & maxLvl, size_t & numNodes, const size_t numDenseLayers,
-                              size_t curLvl = 0) const
+    void describe(const typename TNodeType::Base & node, TreeLayout & layout, size_t depth) const
     {
-        if (curLvl > numDenseLayers)
-        {
-            numNodes++;
-        }
+        layout.visit(depth);
         const auto p = TNodeType::castSplit(&node);
         if (p->isSplit())
         {
-            getMaxLvLAndNumNodes(*static_cast<const typename NodeType::Split *>(p->left()), maxLvl, numNodes, numDenseLayers, curLvl + 1);
-            getMaxLvLAndNumNodes(*static_cast<const typename NodeType::Split *>(p->right()), maxLvl, numNodes, numDenseLayers, curLvl + 1);
-        }
-        else
-        {
-            if (maxLvl < curLvl) maxLvl = curLvl;
+            describe(*p->left(), layout, depth + 1);
+            describe(*p->right(), layout, depth + 1);
         }
     }
 };
@@ -355,8 +374,57 @@ public:
 typedef services::SharedPtr<DecisionTreeTable> DecisionTreeTablePtr;
 typedef services::SharedPtr<const DecisionTreeTable> DecisionTreeTableConstPtr;
 
+struct CompactTreePlan
+{
+    using Node = dtrees::internal::CompactNode;
+    // Packing writes each reachable node. Default-initialize to avoid zeroing capacity on the calling thread.
+    struct NodeConstruction : services::internal::DoConstruct<Node, DAAL_BASE_CPU>
+    {
+        static void construct(Node * first, Node * last)
+        {
+            for (; first != last; ++first) ::new (static_cast<void *>(first)) Node;
+        }
+    };
+    services::internal::TArray<Node, DAAL_BASE_CPU, NodeConstruction> nodes;
+    services::internal::TArray<uint32_t, DAAL_BASE_CPU> roots;
+    size_t count   = 0;
+    size_t columns = 0;
+    size_t used    = 0;
+    size_t work    = 0;
+
+    // Estimate traversal cost independently of the number of duplicated leaves.
+    static size_t treeWork(const GbtDecisionTree & tree)
+    {
+        const size_t depth = std::min<size_t>(tree.getMaxLvl(), defaultNumDenseLayers);
+        return std::max(tree.getNumberOfNodes(), (size_t(1) << (depth + 1)) - 1);
+    }
+    bool pack(const GbtDecisionTree & tree, size_t idx, size_t depth, size_t dst, size_t limit, size_t & cursor);
+};
+
 class ModelImpl : protected dtrees::internal::ModelImpl
 {
+public:
+    const CompactTreePlan * compactPlan(size_t columns) const;
+
+    bool useCompactBatch(size_t count) const
+    {
+        if (count < 64 || count > INT32_MAX) return false;
+        constexpr size_t minWork = (size_t(1) << 9) - 1;
+        const auto plan          = _compact.peek();
+        if (plan && plan->count == count) return plan->work / count >= minWork;
+        size_t work = 0;
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto tree = at(i);
+            if (!tree) return false;
+            work += CompactTreePlan::treeWork(*tree);
+        }
+        return work / count >= minWork;
+    }
+
+private:
+    mutable dtrees::internal::PredictionCache<CompactTreePlan> _compact;
+
 public:
     using ImplType = dtrees::internal::ModelImpl;
     using TreeType = gbt::internal::TreeImpRegression<>;
@@ -399,24 +467,17 @@ public:
     static bool nodeIsLeaf(FeatureIndexType idx, const GbtDecisionTree & gbtTree);
 
 protected:
-    // This function returns the maximum depth and the number of nodes that will be stored in sparse format
-    static void getMaxLvLAndNumNodes(const dtrees::internal::DecisionTreeNode * const arr, const size_t idx, size_t & maxLvl, size_t & numNodes,
-                                     const size_t numDenseLayers, size_t curLvl = 0);
+    static void describe(const dtrees::internal::DecisionTreeNode * arr, size_t idx, TreeLayout & layout, size_t depth);
 
     static GbtDecisionTree * allocateGbtTree(const DecisionTreeTable & tree)
     {
         const dtrees::internal::DecisionTreeNode * const arr = (const dtrees::internal::DecisionTreeNode *)tree.getArray();
 
-        size_t nLvls  = 0;
-        size_t nNodes = 0;
-
-        size_t nDenseLayers = defaultNumDenseLayers;
-
-        getMaxLvLAndNumNodes(arr, 0, nLvls, nNodes, nDenseLayers, 0);
-
-        // nNodes correspond to the number of nodes stored in sparse format
-        // To get the required number of nodes we need to add the number of nodes stored in dense format
-        nNodes += (static_cast<size_t>(1) << (std::min(nLvls, nDenseLayers) + 1)) - 1;
+        TreeLayout layout;
+        describe(arr, 0, layout, 0);
+        const size_t nLvls        = layout.depth;
+        const size_t nDenseLayers = layout.denseLayers();
+        const size_t nNodes       = layout.storage(nDenseLayers);
 
         // Check that number of nodes is not too big, so that we can store leftChildIdx in uint32_t format
         DAAL_ASSERT(nNodes + 1 < UINT32_MAX);
@@ -484,7 +545,11 @@ protected:
             convertDecisionTreesToGbtTrees(_serializationData);
         }
 
-        if (onDeserialize) _nTree.set(_serializationData->size());
+        if (onDeserialize)
+        {
+            _compact.reset();
+            _nTree.set(_serializationData->size());
+        }
 
         return services::Status();
     }
