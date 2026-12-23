@@ -300,8 +300,8 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         PRAGMA_OMP_SIMD
         for (DAAL_INT i = 0; i < nRows; i++)
         {
-            ufParent[i]     = static_cast<DAAL_INT>(i);
-            componentOf[i]  = static_cast<DAAL_INT>(i);
+            ufParent[i]     = i;
+            componentOf[i]  = i;
             pointBestIdx[i] = -1;
         }
         services::internal::service_memset_seq<DAAL_INT, cpu>(ufRank, 0, nRows);
