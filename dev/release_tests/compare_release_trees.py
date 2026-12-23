@@ -676,11 +676,14 @@ SIZE_GATED_LIBRARY = re.compile(r"\.(a|lib|dll)$|\.so(\.\d+)*$", re.IGNORECASE)
 
 
 def size_ratio_argument(text):
+    # float() also takes `1_5` and non-ASCII digits, which would read as 15.
+    if "_" in text or not text.isascii():
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}")
     try:
         value = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"not a number: {text!r}")
-    # Below 1 the two bounds invert and every library fails; infinity disables the gate.
+    # Below 1 the two bounds invert and every library fails; infinity is rejected, so omit the flag to disable the gate.
     if not 1.0 <= value < float("inf"):
         raise argparse.ArgumentTypeError("must be a finite ratio of at least 1")
     return value
