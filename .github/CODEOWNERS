@@ -25,6 +25,7 @@ cmake/         @Alexandr-Solovev #yellow
 deploy/        @homksei @ethanglaser #yellow
 dev/           @homksei @ethanglaser #yellow
 dev/bazel/     @Alexandr-Solovev #yellow
+dev/agent_evals/ @napetrov @homksei @ethanglaser
 MODULE.bazel*  @Alexandr-Solovev @napetrov @homksei @ethanglaser @icfaust #yellow
 
 # C++ code
