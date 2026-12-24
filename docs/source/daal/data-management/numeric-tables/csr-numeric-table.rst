@@ -26,13 +26,13 @@ uses the Condensed Sparse Row (CSR) format for encoding:
 
 .. figure:: ./images/zero-based-csr.png
   :width: 600
-  :alt:
+  :alt: A sparse matrix is represented by its nonzero values, zero-based column indices, and offsets marking where each row starts.
 
   Condensed Sparse Row (CSR) 0-Based Encoding
 
 .. figure:: ./images/one-based-csr.png
   :width: 600
-  :alt:
+  :alt: A sparse matrix is represented by its nonzero values, one-based column indices, and row offsets starting at one.
 
   Condensed Sparse Row (CSR) 1-Based Encoding
 

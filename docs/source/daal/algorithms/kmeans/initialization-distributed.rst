@@ -113,14 +113,14 @@ Centroid initialization for K-Means clustering follows the general schema descri
     .. tab:: ``plusPlus`` methods
 
         .. figure:: images/kmeans-distributed-init-plusPlus-methods.png
-           :alt:
+           :alt: A local node selects the first centroid. Subsequent rounds aggregate local errors on the master and send sampling instructions back to local nodes.
 
            K-Means Centroid Initialization with ``plusPlus`` methods: Distributed Processing
 
     .. tab:: ``parrallelPlus`` methods
 
         .. figure:: images/kmeans-distributed-init-parallelPlus-methods.png
-           :alt:
+           :alt: The master coordinates parallel rounds of local candidate sampling, then combines candidates and their ratings to choose the final centroids.
 
            K-Means Centroid Initialization with ``parrallelPlus`` methods: Distributed Processing
 
@@ -134,14 +134,14 @@ Step 1 - on Local Nodes (``deterministic``, ``random``, ``plusPlus``, and ``para
     .. tab:: ``plusPlus`` methods
 
         .. figure:: images/kmeans-distributed-init-step-1-plusPlus-methods.png
-           :alt:
+           :alt: Each node processes its local data block using the total row count and its row offset. The node holding the selected row returns the first centroid.
 
            K-Means Centroid Initialization with ``plusPlus`` methods: Distributed Processing, Step 1 - on Local Nodes
 
     .. tab:: ``parrallelPlus`` methods
 
         .. figure:: images/kmeans-distributed-init-step-1-parallelPlus-methods.png
-           :alt:
+           :alt: Each node processes its own row range to find the first centroid, which becomes the starting point for parallel sampling.
 
            K-Means Centroid Initialization with ``parrallelPlus`` methods: Distributed Processing, Step 1 - on Local Nodes
 
@@ -245,14 +245,14 @@ Step 2 - on Local Nodes (``plusPlus`` and ``parallelPlus`` methods)
     .. tab:: ``plusPlus`` methods
 
         .. figure:: images/kmeans-distributed-init-step-2-plusPlus-methods.png
-           :alt:
+           :alt: Each local node updates distances using the latest centroid and sends its accumulated error to the master.
 
            K-Means Centroid Initialization with ``plusPlus`` methods: Distributed Processing, Step 2 - on Local Nodes
 
     .. tab:: ``parrallelPlus`` methods
 
         .. figure:: images/kmeans-distributed-init-step-2-parallelPlus-methods.png
-           :alt:
+           :alt: Each local node updates distances to the candidate centroids, sends its accumulated error to the master, and can also return candidate ratings.
 
            K-Means Centroid Initialization with ``parrallelPlus`` methods: Distributed Processing, Step 2 - on Local Nodes
 
@@ -342,14 +342,14 @@ Step 3 - on Master Node (``plusPlus`` and ``parallelPlus`` methods)
     .. tab:: ``plusPlus`` methods
 
         .. figure:: images/kmeans-distributed-init-step-3-plusPlus-methods.png
-           :alt:
+           :alt: The master converts local error totals into a collection of sampling inputs keyed by destination node.
 
            K-Means Centroid Initialization with ``plusPlus`` methods: Distributed Processing, Step 3 - on Master Node
 
     .. tab:: ``parrallelPlus`` methods
 
         .. figure:: images/kmeans-distributed-init-step-3-parallelPlus-methods.png
-           :alt:
+           :alt: The master uses the local error totals to prepare sampling inputs for step 4 and saves service data for step 5.
 
            K-Means Centroid Initialization with ``parrallelPlus`` methods: Distributed Processing, Step 3 - on Master Node
 
@@ -409,14 +409,14 @@ Step 4 - on Local Nodes (``plusPlus`` and ``parallelPlus`` methods)
     .. tab:: ``plusPlus`` methods
 
         .. figure:: images/kmeans-distributed-init-step-4-plusPlus-methods.png
-           :alt:
+           :alt: Each local node uses its sampling input from the master and its cached distances to select the next centroid when assigned.
 
            K-Means Centroid Initialization with ``plusPlus`` methods: Distributed Processing, Step 4 - on Local Nodes
 
     .. tab:: ``parrallelPlus`` methods
 
         .. figure:: images/kmeans-distributed-init-step-4-parallelPlus-methods.png
-           :alt:
+           :alt: Each local node uses its sampling input from the master to select candidate centroids from its own block.
 
            K-Means Centroid Initialization with ``parrallelPlus`` methods: Distributed Processing, Step 4 - on Local Nodes
 
@@ -493,7 +493,7 @@ Step 5 - on Master Node (``parallelPlus`` methods)
 
 .. figure:: images/kmeans-distributed-init-step-5-parallelPlus-methods.png
     :width: 1000
-    :alt:
+    :alt: The master combines intermediate centroids, their ratings, and saved service data to select the final centroids.
 
     K-Means Centroid Initialization with ``parrallelPlus`` methods: Distributed Processing, Step 5 - on Master Node
 

@@ -61,7 +61,7 @@ steps:
     set -euo pipefail
     cd docs
     source venv/bin/activate
-    make html
+    make html-publish
   displayName: 'Build documentation'
 
 - script: |

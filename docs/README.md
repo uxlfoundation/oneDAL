@@ -53,8 +53,9 @@ Our documentation is written in restructured text markup and built with [Sphinx]
 
 ## Software requirements
 
-- Python 3.7.0 (may or may not work with older Python*, untested)
+- Python 3.12 or later
 - `pip` package manager
+- Doxygen for the C++ API reference
 
 ## Generate documentation
 
@@ -68,7 +69,7 @@ To build oneDAL documentation locally:
 
 		cd oneDAL/docs
 
-3. Install requried Python packages using `pip`:
+3. Install the required Python packages using `pip`:
 
 		pip install -r requirements.txt
 
@@ -76,9 +77,18 @@ To build oneDAL documentation locally:
 
 		make html
 
-	You can find documentation in `build/html` folder.
+	The HTML starts at `build/index.html`.
 
-	**Note:** By default, the documentation is generated with the Intel-branded library name.
-	To generate the output for GitHub pages, run the following instead:
+	For the release output, run:
 
-		make html-github
+		make html-publish
+
+	[Sphinx-LLM](https://github.com/NVIDIA/sphinx-llm) generates Markdown
+	companions (`.html.md` and `.md`) alongside the HTML. Each page advertises
+	its canonical companion and the closest `llms.txt`. The root index links
+	to `build/llms-full.txt` for bulk reading. The build validates the links.
+	Edit `source/llms-index.rst` to update the curated links.
+	Use a clean output directory when changing publication formats so obsolete
+	files stay out of the release artifact.
+
+	For HTML with the unbranded library name, run `make html-github`.

@@ -30,7 +30,7 @@ Training Stage
 
 .. figure:: images/training-stage-recommendation-systems.png
     :width: 600
-    :alt:
+    :alt: Training passes the input ratings table to the algorithm and returns a fitted recommendation model.
 
     Recommendation Systems Usage Model: Training Stage
 
@@ -73,11 +73,13 @@ For more details, see :ref:`algorithms`.
 Prediction Stage
 ****************
 
-.. figure:: images/prediction-stage-recommendation-systems.png
-    :width: 600
-    :alt:
+Batch prediction uses the trained model to compute a numeric table of predicted ratings.
 
-    Recommendation Systems Usage Model: Prediction Stage
+.. literalinclude:: ../../../../../examples/daal/cpp/source/implicit_als/impl_als_dense_batch.cpp
+   :language: cpp
+   :start-after: Create an algorithm object to predict recommendations of the implicit ALS model
+   :end-before: printNumericTable(predictedRatings,
+   :dedent: 4
 
 At the prediction stage, recommender algorithms accept the input described below.
 Pass the ``Input ID`` as a parameter to the methods that provide input for your algorithm.
