@@ -18,7 +18,11 @@
 #include <vector>
 
 #include "oneapi/dal/algo/basic_statistics/backend/gpu/block_merge.hpp"
+#ifdef ONEDAL_FORMAL_RECORD_TRACE
+#include <iostream>
+#else
 #include "oneapi/dal/test/engine/catch.hpp"
+#endif
 
 namespace oneapi::dal::basic_statistics::test {
 
@@ -47,11 +51,11 @@ struct merge_event {
 };
 
 struct traced_handler {
-    trace& events;
+    const trace& events;
+    bool depends_on_k1 = false;
 
-    void depends_on(const block_event& dependency) const {
-        REQUIRE(&dependency.events == &events);
-        events.push_back("DependsOnK1");
+    void depends_on(const block_event& dependency) {
+        depends_on_k1 = &dependency.events == &events;
     }
 };
 
@@ -62,16 +66,15 @@ struct traced_queue {
     merge_event submit(Command&& command) const {
         traced_handler handler{ events };
         command(handler);
-        events.push_back("SubmitK2");
+        events.push_back(handler.depends_on_k1 ? "SubmitK2WithK1Dependency"
+                                               : "SubmitK2WithoutK1Dependency");
         return { events };
     }
 };
 
-} // namespace
-
-TEST_CASE("basic_statistics block merge follows the host protocol", "[basic_statistics][formal]") {
+trace record_block_merge_trace() {
     trace events;
-    events.reserve(5);
+    events.reserve(4);
     traced_queue queue{ events };
     backend::run_block_merge(
         traced_buffer{ events },
@@ -83,8 +86,24 @@ TEST_CASE("basic_statistics block merge follows the host protocol", "[basic_stat
             return backend::submit_block_merge(queue, dependency, [](auto&) {});
         });
 
-    const trace expected{ "SubmitK1", "DependsOnK1", "SubmitK2", "Wait", "Free" };
-    REQUIRE(events == expected);
+    return events;
 }
 
+} // namespace
+
+#ifndef ONEDAL_FORMAL_RECORD_TRACE
+TEST_CASE("basic_statistics block merge follows the host protocol", "[basic_statistics][formal]") {
+    const trace expected{ "SubmitK1", "SubmitK2WithK1Dependency", "Wait", "Free" };
+    REQUIRE(record_block_merge_trace() == expected);
+}
+#endif
+
 } // namespace oneapi::dal::basic_statistics::test
+
+#ifdef ONEDAL_FORMAL_RECORD_TRACE
+int main() {
+    for (const auto event : oneapi::dal::basic_statistics::test::record_block_merge_trace()) {
+        std::cout << event << '\n';
+    }
+}
+#endif

@@ -19,11 +19,14 @@ name: Formal model drift
 on:
   pull_request:
     paths:
+      - .github/workflows/formal-model-drift.yml
       - cpp/oneapi/dal/algo/basic_statistics/BUILD
       - cpp/oneapi/dal/algo/basic_statistics/backend/gpu/block_merge.hpp
       - cpp/oneapi/dal/algo/basic_statistics/backend/gpu/compute_kernel_dense_impl.hpp
       - cpp/oneapi/dal/algo/basic_statistics/backend/gpu/compute_kernel_dense_impl_dpc.cpp
+      - cpp/oneapi/dal/algo/basic_statistics/test/block_merge_trace.cpp
       - cpp/oneapi/dal/backend/memory.hpp
+      - dev/formal/tla/**
 
 permissions: {}
 
@@ -35,3 +38,24 @@ jobs:
     steps:
       - name: Remind reviewers to check the mapping
         run: echo '::notice title=Formal model mapping::Review the GPU block-merge mapping in dev/formal/README.md.'
+
+  formal-host-trace:
+    name: Replay GPU block-merge host trace in TLC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Replay host trace
+        shell: bash
+        env:
+          TLA2TOOLS: ${{ runner.temp }}/tla2tools.jar
+        run: |
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar \
+            --output "$TLA2TOOLS"
+          printf '%s  %s\n' '146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89' "$TLA2TOOLS" | sha256sum --check
+          python3 dev/formal/tla/check_host_trace.py

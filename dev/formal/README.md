@@ -21,8 +21,8 @@ a model checker (TLA+) and a proof assistant (Lean 4) find, and what do they
 cost? It covers a single code path, the GPU dense `basic_statistics` compute
 (`cpp/oneapi/dal/algo/basic_statistics/backend/gpu/compute_kernel_dense_impl_dpc.cpp`),
 plus the CPU (DAAL) `low_order_moments` merge that implements the same math.
-The models and experiments run on demand. Bazel tests check the host
-protocol, and a CI notice flags edits to the mapped implementation.
+The Lean proofs and numeric experiments run on demand. Bazel tests check the
+host protocol, and CI checks its recorded trace against the TLA+ model.
 
 ## The idea
 
@@ -57,6 +57,8 @@ correct over the reals and wrong in double. The numeric harness checks that part
 ```text
 dev/formal/
   tla/MergeBlocks.tla      model of compute_by_blocks -> merge_blocks
+  tla/MergeBlocksTrace.tla matches host events to transitions of MergeBlocks
+  tla/check_host_trace.py  records and replays the host trace
   tla/run.sh               writes a TLC config and runs one check
   lean/OnedalStats/Moments.lean  definitions and theorems for count/mean/M2 merge
   lean/OnedalStats.lean    library root
@@ -230,7 +232,8 @@ IEEE rounding. The cost grows faster than the benefit there.
 | One TLA+ protocol model | 1-3 days | update the mapping when the mapped functions change; about 1 hour per such change |
 | One Lean theorem file | 0.5-2 days | Mathlib upgrade breaks tactics about once per pinned bump; the pin avoids forced upgrades |
 | Numeric harness per algorithm | 0.5 day | none unless the API changes |
-| CI, if adopted | one path-filtered job: TLC in seconds, Lean 3-5 min with a cached Mathlib | the cache is about 5 GB |
+| Host trace CI | a path-filtered job, with trace compilation and TLC replay in seconds | downloads the pinned TLC JAR per run |
+| Lean CI, if adopted | 3-5 min with a cached Mathlib | the cache is about 5 GB |
 
 The [Formal model drift workflow](../../.github/workflows/formal-model-drift.yml)
 posts an advisory for changes to the GPU kernel, its host protocol or USM
@@ -248,5 +251,17 @@ The analysis test checks that Bazel compiles the GPU kernel and that the
 target's declared headers include the host protocol and the USM deleter. The
 trace test executes the host orchestration used by the GPU kernel with
 stand-ins for SYCL and the buffers. It checks the dependency on K1, K2
-submission, the wait on K2, and buffer destruction in order. TLC still checks
-the model separately. Device scheduling and barriers require their own checks.
+submission, the wait on K2, and buffer destruction in order.
+
+The workflow compiles the same recorder and asks TLC whether the model can
+follow the recorded host events to completion with `L = B = 4`. It also
+checks that removing the K1 dependency or the K2 wait makes the trace
+incompatible. The recorder observes host operations. Device scheduling and
+barriers require their own checks.
+
+Run the replay from the repository root with a C++17 compiler, Python 3,
+Java, and the TLC JAR:
+
+```sh
+TLA2TOOLS=/path/to/tla2tools.jar python3 dev/formal/tla/check_host_trace.py
+```
