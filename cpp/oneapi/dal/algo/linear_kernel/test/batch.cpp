@@ -14,6 +14,9 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <cstdint>
+#include <type_traits>
+
 #include "oneapi/dal/algo/linear_kernel/compute.hpp"
 
 #include "oneapi/dal/test/engine/fixtures.hpp"
@@ -100,6 +103,36 @@ public:
 };
 
 using linear_kernel_types = COMBINE_TYPES((float, double), (linear_kernel::method::dense));
+
+template <typename Input>
+void check_integral_input() {
+    CAPTURE(std::is_signed_v<Input>, sizeof(Input));
+    constexpr int second_value = std::is_signed_v<Input> ? -1 : 255;
+    const Input x_data[]{ 2, static_cast<Input>(second_value) };
+    const Input y_data[]{ 3, 1, 4, 2 };
+    const auto x = homogen_table::wrap(x_data, 1, 2);
+    const auto y = homogen_table::wrap(y_data, 2, 2, data_layout::column_major);
+    const int expected[]{ 6 + 4 * second_value, 2 + 2 * second_value };
+
+    const auto result_float = dal::compute(linear_kernel::descriptor<float>{}, x, y);
+    const auto result_double = dal::compute(linear_kernel::descriptor<double>{}, x, y);
+    const auto flat_float = row_accessor<const float>{ result_float.get_values() }.pull();
+    const auto flat_double = row_accessor<const double>{ result_double.get_values() }.pull();
+    REQUIRE(flat_float.get_count() == 2);
+    REQUIRE(flat_double.get_count() == 2);
+    CHECK(flat_float[0] == expected[0]);
+    CHECK(flat_float[1] == expected[1]);
+    CHECK(flat_double[0] == expected[0]);
+    CHECK(flat_double[1] == expected[1]);
+}
+
+TEST("linear_kernel accepts signed and unsigned narrow integer tables on CPU",
+     "[linear_kernel][integration][batch]") {
+    check_integral_input<std::int8_t>();
+    check_integral_input<std::uint8_t>();
+    check_integral_input<std::int16_t>();
+    check_integral_input<std::uint16_t>();
+}
 
 TEMPLATE_LIST_TEST_M(linear_kernel_batch_test,
                      "linear_kernel common flow",

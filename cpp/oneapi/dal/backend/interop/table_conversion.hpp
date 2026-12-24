@@ -114,7 +114,7 @@ inline table convert_from_daal_homogen_table(const daal::data_management::Numeri
     const std::int64_t column_count =
         dal::detail::integral_cast<std::int64_t>(nt->getNumberOfColumns());
 
-    nt->getBlockOfRows(0, row_count, daal::data_management::readOnly, block);
+    status_to_exception(nt->getBlockOfRows(0, row_count, daal::data_management::readOnly, block));
     Data* data = block.getBlockPtr();
     array<Data> arr(data, row_count * column_count, [nt, block](Data* p) mutable {
         nt->releaseBlockOfRows(block);
@@ -253,7 +253,7 @@ inline daal::data_management::CSRNumericTablePtr copy_to_daal_csr_table(const cs
 
 template <typename T>
 inline table convert_from_daal_csr_table(const daal::data_management::NumericTablePtr& nt) {
-    auto block_owner = std::make_shared<csr_block_owner<T>>(csr_block_owner<T>{ nt });
+    auto block_owner = std::make_shared<csr_block_owner<T>>(nt);
 
     ONEDAL_ASSERT(sizeof(std::size_t) == sizeof(std::int64_t));
 
