@@ -49,3 +49,7 @@ Optional
 
 - :doc:`Contributing guide <contribution/coding_guide>`: Coding conventions for contributors
 - :doc:`Bibliography <bibliography>`: References for algorithms and methods
+
+.. only:: llms_full
+
+   - `Full documentation in one file <llms-full.txt>`_: Combined Markdown for bulk reading

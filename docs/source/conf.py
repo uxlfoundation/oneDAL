@@ -72,8 +72,9 @@ extensions = ['sphinx_prompt',
               'llm_docs']
 
 llms_txt_enabled = False
-llms_txt_suffix_mode = 'replace'
-llms_txt_nested_enabled = False
+llms_txt_suffix_mode = 'auto'
+llms_txt_nested_enabled = True
+llms_txt_full_build = True
 llms_txt_override_source = 'llms-index'
 # Run after HTML so both builders share Doxygen output and image paths.
 llms_txt_build_parallel = False

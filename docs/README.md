@@ -84,8 +84,9 @@ To build oneDAL documentation locally:
 		make html-publish
 
 	[Sphinx-LLM](https://github.com/NVIDIA/sphinx-llm) generates Markdown
-	companions and `build/llms.txt` alongside the HTML. The build checks that
-	the pages advertise their Markdown companions and the index resolves.
+	companions (`.html.md` and `.md`) alongside the HTML. Each page advertises
+	its canonical companion and the closest `llms.txt`. The root index links
+	to `build/llms-full.txt` for bulk reading. The build validates the links.
 	Edit `source/llms-index.rst` to update the curated links.
 	Use a clean output directory when changing publication formats so obsolete
 	files stay out of the release artifact.

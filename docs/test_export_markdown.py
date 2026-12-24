@@ -46,10 +46,9 @@ class MarkdownExportTest(unittest.TestCase):
                     continue
 
                 self.assertEqual(len(alternates), 1)
-                companion = page.parent / unquote(alternates[0]["href"])
-                self.assertIn(companion, (page.with_suffix(".md"), page.with_suffix(".html.md")))
-                self.assertTrue(companion.is_file())
-                self.assertTrue(companion.read_text(encoding="utf-8").strip())
+                self.assertEqual(page.parent / unquote(alternates[0]["href"]), page.with_suffix(".html.md"))
+                for suffix in (".html.md", ".md"):
+                    self.assertTrue(page.with_suffix(suffix).read_text(encoding="utf-8").strip())
 
                 self.assertEqual(len(indexes), 1)
                 index_target = (page.parent / indexes[0]["href"]).resolve()
@@ -61,8 +60,11 @@ class MarkdownExportTest(unittest.TestCase):
         self.assertTrue(text.startswith("# oneDAL\n\n> "))
         sitemap = BeautifulSoup(self.renderer.render(text), "html.parser")
         targets = [node["href"] for node in sitemap.select("li a[href]")]
-        for index_page in ("index", "api/index"):
-            self.assertTrue({f"{index_page}.md", f"{index_page}.html.md"}.intersection(targets))
+        self.assertIn("index.html.md", targets)
+        self.assertIn("api/index.html.md", targets)
+        self.assertIn("llms-full.txt", targets)
+        self.assertTrue((root / "llms-full.txt").read_text(encoding="utf-8").strip())
+        self.assertTrue((root / "api/llms.txt").is_file())
         for target in targets:
             with self.subTest(target=target):
                 self.assertFalse(urlsplit(target).scheme)

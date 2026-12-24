@@ -138,6 +138,13 @@ class OneDALMarkdownTranslator(SphinxLlmMarkdownTranslator):
             self.ctx.add_entry(node)
 
 
+def set_full_index_tag(app, config):
+    """Expose the bulk download in the curated index when it is published."""
+    if config.llms_txt_enabled and config.llms_txt_full_build:
+        app.tags.add('llms_full')
+
+
 def setup(app):
     app.set_translator(SphinxLlmMarkdownBuilder.name, OneDALMarkdownTranslator)
+    app.connect('config-inited', set_full_index_tag)
     return {'parallel_read_safe': True, 'parallel_write_safe': True}
