@@ -757,6 +757,8 @@ jobs:
     inputs:
       artifact: 'lnx32e Bazel build'
       path: '$(Pipeline.Workspace)/bazel'
+  - script: python3 -m unittest discover -s dev/release_tests -p test_compare_release_trees.py
+    displayName: 'Test release export comparison'
   - script: |
       python3 dev/release_tests/compare_release_trees.py \
         --platform linux \
