@@ -153,7 +153,7 @@ function build_sysroot {
 
 # Miniforge release monitored by Renovate; add the digests for every new version:
 #   curl -L https://github.com/conda-forge/miniforge/releases/download/<version>/Miniforge3-<version>-Linux-<arch>.sh.sha256
-MINIFORGE_VERSION=26.9.4-2
+MINIFORGE_VERSION=26.11.0-0
 
 function conda_retries {
     # conda's own retries for repodata and package downloads (default 3, no backoff).
