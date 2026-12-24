@@ -576,11 +576,12 @@ def read_linux_exports(path):
         symbols = set()
         for line in output.splitlines():
             parts = line.split()
-            if len(parts) >= 3:
+            if len(parts) >= 3 and len(parts[1]) == 1 and re.fullmatch(r"[0-9A-Fa-f]+", parts[0]):
                 symbol = parts[-1].split("@", 1)[0]
-                if not is_ignored_linux_export(symbol, path):
-                    symbols.add(symbol)
-        return symbols
+                symbols.add(symbol)
+        if not symbols:
+            raise RuntimeError(f"nm found no defined exports in {path}")
+        return {s for s in symbols if not is_ignored_linux_export(s, path)}
 
     readelf = shutil.which("readelf")
     if readelf:
@@ -590,9 +591,10 @@ def read_linux_exports(path):
             parts = line.split()
             if len(parts) >= 8 and parts[3] == "FUNC" and parts[6] != "UND":
                 symbol = parts[7].split("@", 1)[0]
-                if not is_ignored_linux_export(symbol, path):
-                    symbols.add(symbol)
-        return symbols
+                symbols.add(symbol)
+        if not symbols:
+            raise RuntimeError(f"readelf found no defined exports in {path}")
+        return {s for s in symbols if not is_ignored_linux_export(s, path)}
 
     raise RuntimeError("neither nm nor readelf is available")
 
@@ -614,9 +616,10 @@ def read_windows_exports(path):
         parts = stripped.split()
         if len(parts) >= 4 and parts[0].isdigit():
             symbol = parts[3].split("=", 1)[0]
-            if not is_ignored_windows_export(symbol):
-                symbols.add(symbol)
-    return symbols
+            symbols.add(symbol)
+    if not symbols:
+        raise RuntimeError(f"dumpbin found no export rows in {path}")
+    return {s for s in symbols if not is_ignored_windows_export(s)}
 
 
 def read_exports(platform, path):
@@ -666,6 +669,9 @@ def compare_shared_library_exports(platform, make_root, bazel_root, files, limit
             for symbol in sorted(only_bazel)[:limit]:
                 print(f"    + {symbol}")
 
+    if not compared:
+        print("No common shared libraries to compare at level 4")
+        return 1
     print(f"Compared shared library exports: {compared}")
     return errors
 
