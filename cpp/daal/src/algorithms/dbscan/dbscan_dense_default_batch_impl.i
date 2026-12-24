@@ -205,7 +205,7 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeNoMemSave(const N
                                                                          NumericTable * ntAssignments, NumericTable * ntNClusters,
                                                                          NumericTable * ntCoreIndices, NumericTable * ntCoreObservations,
                                                                          const Parameter * par, algorithms::internal::PairwiseDistanceType metric,
-                                                                         double degree)
+                                                                         double degree, NeighborhoodSearch search, size_t leafSize)
 {
     Status s;
     const size_t nRows = ntData->getNumberOfRows();
@@ -219,7 +219,30 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeNoMemSave(const N
     TArray<Neighborhood<algorithmFPType, cpu>, cpu> neighs(nRows);
     DAAL_CHECK_MALLOC(neighs.get());
 
-    NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric);
+    NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric, search, leafSize);
+
+    // Count the neighborhoods, then store them in one allocation of their exact size, so a fit the
+    // allocator refuses fails before any neighborhood is stored.
+    for (size_t i = 0; i < nRows; i++) neighs[i].countOnly();
+    DAAL_CHECK_STATUS_VAR(nEngine.queryFull(neighs.get()));
+
+    size_t totalEntries = 0;
+    for (size_t i = 0; i < nRows; i++)
+    {
+        DAAL_OVERFLOW_CHECK_BY_ADDING(size_t, totalEntries, neighs[i].size());
+        totalEntries += neighs[i].size();
+    }
+    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, totalEntries, sizeof(size_t));
+    TArrayScalable<size_t, cpu> neighStorage(totalEntries);
+    DAAL_CHECK_MALLOC(totalEntries == 0 || neighStorage.get());
+
+    size_t offset = 0;
+    for (size_t i = 0; i < nRows; i++)
+    {
+        const size_t count = neighs[i].size();
+        neighs[i].attach(neighStorage.get() + offset, count);
+        offset += count;
+    }
     DAAL_CHECK_STATUS_VAR(nEngine.queryFull(neighs.get()));
 
     WriteRows<int, cpu> assignRows(ntAssignments, 0, nRows);
@@ -287,7 +310,7 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeMemSave(const Num
                                                                        NumericTable * ntAssignments, NumericTable * ntNClusters,
                                                                        NumericTable * ntCoreIndices, NumericTable * ntCoreObservations,
                                                                        const Parameter * par, algorithms::internal::PairwiseDistanceType metric,
-                                                                       double degree)
+                                                                       double degree, NeighborhoodSearch search, size_t leafSize)
 {
     Status s;
 
@@ -297,7 +320,7 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeMemSave(const Num
 
     const size_t nRows = ntData->getNumberOfRows();
 
-    NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric);
+    NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric, search, leafSize);
 
     WriteRows<int, cpu> assignRows(ntAssignments, 0, nRows);
     DAAL_CHECK_BLOCK_STATUS(assignRows);
@@ -325,7 +348,7 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeMemSave(const Num
         if (assignments[i] != undefined) continue;
 
         Neighborhood<algorithmFPType, cpu> curNeigh;
-        nEngine.query(&i, 1, &curNeigh);
+        DAAL_CHECK_STATUS_VAR(nEngine.query(&i, 1, &curNeigh));
 
         if (curNeigh.weight() < minObservations)
         {

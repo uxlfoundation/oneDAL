@@ -32,6 +32,7 @@
 #include "src/algorithms/hdbscan/hdbscan_boruvka_utils.h"
 #include "src/algorithms/hdbscan/hdbscan_cluster_utils.h"
 #include "src/algorithms/hdbscan/hdbscan_distance_utils.h"
+#include "src/algorithms/hdbscan/hdbscan_tree_build.h"
 #include "src/algorithms/service_error_handling.h"
 #include "src/algorithms/service_threading.h"
 #include "src/data_management/service_numeric_table.h"
@@ -56,105 +57,6 @@ using daal::internal::ReadRows;
 using daal::internal::WriteOnlyRows;
 using daal::services::internal::TArray;
 using daal::services::internal::TArrayScalable;
-
-/// k-d tree node.
-///
-/// Internal nodes split a range of `pointIndices` at `splitVal` along `splitDim`; leaves have
-/// `splitDim < 0`. `componentId` is the Boruvka component of all the node's points, or mixed.
-///
-/// @tparam FPType Floating-point type
-template <typename FPType>
-struct KdNode
-{
-    int splitDim;         ///< Splitting dimension (-1 for leaf)
-    FPType splitVal;      ///< Split value along `splitDim` (unused for leaves)
-    DAAL_INT left;        ///< Index of left child node (-1 if leaf)
-    DAAL_INT right;       ///< Index of right child node (-1 if leaf)
-    DAAL_INT pointBegin;  ///< Begin of the node's point-index range
-    DAAL_INT pointEnd;    ///< End (exclusive) of the node's point-index range
-    DAAL_INT componentId; ///< -1 = mixed components, >= 0 = all points in same component
-};
-
-/// Build a k-d tree recursively with per-node axis-aligned bounding boxes.
-///
-/// Splits at the median of the dimension with the largest spread until at most `maxLeafSize`
-/// points remain.
-///
-/// @tparam algorithmFPType Floating-point type
-/// @tparam cpu             CPU dispatch tag
-///
-/// @param[in]     data         Row-major input buffer of size `nRows x nCols`
-/// @param[in,out] pointIndices Permutation of input row ids; reordered in place
-/// @param[in]     begin        First index of the current subtree's range
-/// @param[in]     end          One past the last index of the current range
-/// @param[in]     nCols        Number of features
-/// @param[out]    nodes        Output node array (this call writes node `nextNode`)
-/// @param[in,out] nextNode     Counter of allocated nodes (post-incremented)
-/// @param[in]     maxLeafSize  Max points per leaf
-/// @param[out]    bboxLo       Per-node lower bbox bounds, length `totalNodes x nCols`
-/// @param[out]    bboxHi       Per-node upper bbox bounds, length `totalNodes x nCols`
-///
-/// @return Index of the node created by this call
-template <typename algorithmFPType, CpuType cpu>
-static DAAL_INT buildKdTree(const algorithmFPType * data, DAAL_INT * pointIndices, DAAL_INT begin, DAAL_INT end, size_t nCols,
-                            KdNode<algorithmFPType> * nodes, DAAL_INT & nextNode, DAAL_INT maxLeafSize, algorithmFPType * bboxLo,
-                            algorithmFPType * bboxHi)
-{
-    const DAAL_INT nodeIdx         = nextNode++;
-    KdNode<algorithmFPType> & node = nodes[nodeIdx];
-    node.pointBegin                = begin;
-    node.pointEnd                  = end;
-    node.componentId               = -1;
-
-    // Compute bounding box and find dimension with largest spread
-    algorithmFPType bestSpread = algorithmFPType(-1);
-    int bestDim                = 0;
-    for (size_t d = 0; d < nCols; d++)
-    {
-        algorithmFPType lo = daal::services::internal::MaxVal<algorithmFPType>::get();
-        algorithmFPType hi = -daal::services::internal::MaxVal<algorithmFPType>::get();
-        // Reduction body uses `?:` rather than `if (...) x = ...` per OMP simd conformance.
-        PRAGMA_OMP_SIMD_ARGS(reduction(min : lo) reduction(max : hi))
-        for (DAAL_INT i = begin; i < end; i++)
-        {
-            const algorithmFPType val = data[pointIndices[i] * nCols + d];
-            lo                        = (val < lo) ? val : lo;
-            hi                        = (val > hi) ? val : hi;
-        }
-        bboxLo[nodeIdx * nCols + d]  = lo;
-        bboxHi[nodeIdx * nCols + d]  = hi;
-        const algorithmFPType spread = hi - lo;
-        if (spread > bestSpread)
-        {
-            bestSpread = spread;
-            bestDim    = static_cast<int>(d);
-        }
-    }
-
-    const DAAL_INT count = end - begin;
-    if (count <= maxLeafSize)
-    {
-        node.splitDim = -1;
-        node.splitVal = 0;
-        node.left     = -1;
-        node.right    = -1;
-        return nodeIdx;
-    }
-
-    node.splitDim = bestDim;
-
-    // Median split on the split dimension
-    const DAAL_INT mid = begin + count / 2;
-    std::nth_element(pointIndices + begin, pointIndices + mid, pointIndices + end,
-                     [&](DAAL_INT a, DAAL_INT b) { return data[a * nCols + bestDim] < data[b * nCols + bestDim]; });
-
-    node.splitVal = data[pointIndices[mid] * nCols + bestDim];
-
-    node.left  = buildKdTree<algorithmFPType, cpu>(data, pointIndices, begin, mid, nCols, nodes, nextNode, maxLeafSize, bboxLo, bboxHi);
-    node.right = buildKdTree<algorithmFPType, cpu>(data, pointIndices, mid, end, nCols, nodes, nextNode, maxLeafSize, bboxLo, bboxHi);
-
-    return nodeIdx;
-}
 
 /// k-nearest-neighbor query on the kd-tree, templated on the distance functor.
 ///

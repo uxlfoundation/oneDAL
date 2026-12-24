@@ -15,6 +15,7 @@
 *******************************************************************************/
 
 #include <array>
+#include <type_traits>
 
 #include "oneapi/dal/algo/dbscan/test/fixture.hpp"
 #include "oneapi/dal/test/engine/blobs.hpp"
@@ -24,7 +25,12 @@ namespace oneapi::dal::dbscan::test {
 template <typename TestType>
 class dbscan_batch_test : public dbscan_test<TestType, dbscan_batch_test<TestType>> {};
 
-using dbscan_types = COMBINE_TYPES((float, double), (dbscan::method::brute_force));
+using dbscan_types = COMBINE_TYPES((float, double),
+                                   (dbscan::method::brute_force,
+                                    dbscan::method::kd_tree,
+                                    dbscan::method::ball_tree));
+using dbscan_tree_types = COMBINE_TYPES((float, double),
+                                        (dbscan::method::kd_tree, dbscan::method::ball_tree));
 
 TEMPLATE_LIST_TEST_M(dbscan_batch_test,
                      "dbscan compute mode check",
@@ -233,6 +239,9 @@ TEMPLATE_LIST_TEST_M(dbscan_batch_test,
     const bool weighted = GENERATE(false, true);
     const bool mem_save_mode = GENERATE(false, true);
     CAPTURE(static_cast<int>(c.metric), c.degree, column_count, weighted, mem_save_mode);
+    // The tree methods reject the metrics their bounds do not hold for.
+    constexpr bool is_tree = !std::is_same_v<method_t, dbscan::method::brute_force>;
+    SKIP_IF(is_tree && (c.metric == distance_metric::cosine || c.degree < 1.0));
 
     constexpr std::int64_t row_count = 120;
     constexpr std::int64_t min_observations = 5;
@@ -262,11 +271,193 @@ TEMPLATE_LIST_TEST_M(dbscan_batch_test,
 }
 
 TEMPLATE_LIST_TEST_M(dbscan_batch_test,
+                     "dbscan tree methods give the brute-force result",
+                     "[dbscan][batch]",
+                     dbscan_tree_types) {
+    SKIP_IF(this->not_float64_friendly());
+    using float_t = std::tuple_element_t<0, TestType>;
+    using method_t = std::tuple_element_t<1, TestType>;
+
+    const distance_metric metric = GENERATE(distance_metric::euclidean,
+                                            distance_metric::manhattan,
+                                            distance_metric::minkowski,
+                                            distance_metric::chebyshev);
+    const std::int64_t column_count = GENERATE(2, 7, 30);
+    const std::int64_t leaf_size = GENERATE(1, 30);
+    const bool mem_save_mode = GENERATE(false, true);
+    CAPTURE(static_cast<int>(metric), column_count, leaf_size, mem_save_mode);
+
+    // Integer coordinates put many pairs exactly at epsilon, so a pruned neighbor would show.
+    constexpr std::int64_t row_count = 400;
+    std::vector<float_t> x(row_count * column_count);
+    for (std::size_t k = 0; k < x.size(); k++) {
+        x[k] = float_t((k * 7919 + k / column_count * 104729) % 9);
+    }
+    const auto x_table = homogen_table::wrap(x.data(), row_count, column_count);
+    const double epsilon = metric == distance_metric::chebyshev ? 2.0 : 3.0 * column_count / 2;
+    constexpr std::int64_t min_observations = 4;
+    const auto options = result_options::responses | result_options::core_flags |
+                         result_options::core_observation_indices;
+
+    const auto brute_desc =
+        dbscan::descriptor<float_t, dbscan::method::brute_force>(epsilon, min_observations)
+            .set_mem_save_mode(true)
+            .set_metric(metric)
+            .set_degree(3.0)
+            .set_result_options(options);
+    const auto tree_desc = dbscan::descriptor<float_t, method_t>(epsilon, min_observations)
+                               .set_mem_save_mode(mem_save_mode)
+                               .set_metric(metric)
+                               .set_degree(3.0)
+                               .set_leaf_size(leaf_size)
+                               .set_result_options(options);
+    const auto brute = te::compute(this->get_policy(), brute_desc, x_table, table{});
+    const auto tree = te::compute(this->get_policy(), tree_desc, x_table, table{});
+
+    REQUIRE(tree.get_cluster_count() == brute.get_cluster_count());
+    const auto tree_flags = row_accessor<const std::int32_t>(tree.get_core_flags()).pull();
+    const auto brute_flags = row_accessor<const std::int32_t>(brute.get_core_flags()).pull();
+    const auto tree_labels = row_accessor<const std::int32_t>(tree.get_responses()).pull();
+    const auto brute_labels = row_accessor<const std::int32_t>(brute.get_responses()).pull();
+    for (std::int64_t i = 0; i < row_count; i++) {
+        CAPTURE(i);
+        REQUIRE(tree_flags[i] == brute_flags[i]);
+        REQUIRE(tree_labels[i] == brute_labels[i]);
+    }
+}
+
+TEMPLATE_LIST_TEST_M(dbscan_batch_test,
+                     "dbscan tree methods give the brute-force result where float32 rounds",
+                     "[dbscan][batch]",
+                     dbscan_tree_types) {
+    SKIP_IF(this->not_float64_friendly());
+    using float_t = std::tuple_element_t<0, TestType>;
+    using method_t = std::tuple_element_t<1, TestType>;
+
+    struct rounding_case {
+        std::vector<float_t> x;
+        distance_metric metric;
+        double degree;
+        double epsilon;
+    };
+    // A ball far from the query, whose distance rounds by more than epsilon; and a Minkowski
+    // epsilon whose power underflows.
+    const rounding_case c = GENERATE(
+        rounding_case{ { float_t(-4), float_t(-5), float_t(100000000), float_t(-100000008) },
+                       distance_metric::manhattan,
+                       2.0,
+                       1.0 },
+        rounding_case{ { 0, float_t(0.1) }, distance_metric::minkowski, 100.0, 0.01 });
+    const bool mem_save_mode = GENERATE(false, true);
+    CAPTURE(static_cast<int>(c.metric), mem_save_mode);
+
+    const std::int64_t row_count = std::int64_t(c.x.size());
+    const auto x_table = homogen_table::wrap(c.x.data(), row_count, 1);
+    constexpr std::int64_t min_observations = 2;
+    const auto options = result_options::responses | result_options::core_flags |
+                         result_options::core_observation_indices;
+    const auto brute_desc =
+        dbscan::descriptor<float_t, dbscan::method::brute_force>(c.epsilon, min_observations)
+            .set_mem_save_mode(true)
+            .set_metric(c.metric)
+            .set_degree(c.degree)
+            .set_result_options(options);
+    const auto tree_desc = dbscan::descriptor<float_t, method_t>(c.epsilon, min_observations)
+                               .set_mem_save_mode(mem_save_mode)
+                               .set_metric(c.metric)
+                               .set_degree(c.degree)
+                               .set_leaf_size(2)
+                               .set_result_options(options);
+    const auto brute = te::compute(this->get_policy(), brute_desc, x_table, table{});
+    const auto tree = te::compute(this->get_policy(), tree_desc, x_table, table{});
+
+    REQUIRE(tree.get_cluster_count() == brute.get_cluster_count());
+    const auto tree_flags = row_accessor<const std::int32_t>(tree.get_core_flags()).pull();
+    const auto brute_flags = row_accessor<const std::int32_t>(brute.get_core_flags()).pull();
+    for (std::int64_t i = 0; i < row_count; i++) {
+        CAPTURE(i);
+        REQUIRE(tree_flags[i] == brute_flags[i]);
+    }
+}
+
+TEMPLATE_LIST_TEST_M(dbscan_batch_test,
+                     "dbscan tree methods sum the weights as brute force does",
+                     "[dbscan][batch]",
+                     dbscan_tree_types) {
+    SKIP_IF(this->not_float64_friendly());
+    using float_t = std::tuple_element_t<0, TestType>;
+    using method_t = std::tuple_element_t<1, TestType>;
+
+    // One column, rows 32 down to 0, all within epsilon of each other: the tree visits them
+    // in an order other than the input one, which a rounded weight sum would show.
+    constexpr std::int64_t row_count = 33;
+    std::vector<float_t> x(row_count);
+    for (std::int64_t i = 0; i < row_count; i++) {
+        x[i] = float_t(row_count - 1 - i);
+    }
+    const auto x_table = homogen_table::wrap(x.data(), row_count, 1);
+    constexpr double epsilon = 64.0;
+    constexpr std::int64_t min_observations = 1;
+
+    // Fractional weights that reach exactly 1 only in some orders.
+    std::vector<float_t> fractional(row_count, float_t(0));
+    for (std::int64_t i = 0; i < 4; i++) {
+        fractional[i] = float_t(0.01);
+    }
+    fractional[row_count - 1] = float_t(0.96);
+
+    // Signed weights whose sum is 0 or 1 depending on whether the 1 is added before the big
+    // values cancel: the big value is exact, but adding 1 to it rounds the 1 away.
+    const float_t big = std::is_same_v<float_t, float> ? float_t(1e8) : float_t(1e17);
+    std::vector<float_t> cancelling(row_count, float_t(0));
+    cancelling[0] = float_t(1);
+    cancelling[1] = big;
+    cancelling[2] = -big;
+    std::vector<float_t> cancelling_last(row_count, float_t(0));
+    cancelling_last[row_count - 3] = float_t(1);
+    cancelling_last[row_count - 2] = big;
+    cancelling_last[row_count - 1] = -big;
+
+    const auto weights = GENERATE_COPY(fractional, cancelling, cancelling_last);
+    const std::int64_t leaf_size = GENERATE(1, 2, 4, 30);
+    const bool mem_save_mode = GENERATE(false, true);
+    CAPTURE(weights[0], weights[row_count - 1], leaf_size, mem_save_mode);
+    const auto w_table = homogen_table::wrap(weights.data(), row_count, 1);
+
+    const auto options = result_options::responses | result_options::core_flags;
+    // Without memory saving, brute force sums each neighborhood in input order.
+    const auto brute_desc =
+        dbscan::descriptor<float_t, dbscan::method::brute_force>(epsilon, min_observations)
+            .set_mem_save_mode(false)
+            .set_result_options(options);
+    const auto tree_desc = dbscan::descriptor<float_t, method_t>(epsilon, min_observations)
+                               .set_mem_save_mode(mem_save_mode)
+                               .set_leaf_size(leaf_size)
+                               .set_result_options(options);
+    const auto brute = te::compute(this->get_policy(), brute_desc, x_table, w_table);
+    const auto tree = te::compute(this->get_policy(), tree_desc, x_table, w_table);
+
+    REQUIRE(tree.get_cluster_count() == brute.get_cluster_count());
+    const auto tree_flags = row_accessor<const std::int32_t>(tree.get_core_flags()).pull();
+    const auto brute_flags = row_accessor<const std::int32_t>(brute.get_core_flags()).pull();
+    const auto tree_labels = row_accessor<const std::int32_t>(tree.get_responses()).pull();
+    const auto brute_labels = row_accessor<const std::int32_t>(brute.get_responses()).pull();
+    for (std::int64_t i = 0; i < row_count; i++) {
+        CAPTURE(i);
+        REQUIRE(tree_flags[i] == brute_flags[i]);
+        REQUIRE(tree_labels[i] == brute_labels[i]);
+    }
+}
+
+TEMPLATE_LIST_TEST_M(dbscan_batch_test,
                      "dbscan cosine metric handles zero rows like scikit-learn",
                      "[dbscan][batch]",
                      dbscan_types) {
     SKIP_IF(this->not_float64_friendly());
     using float_t = std::tuple_element_t<0, TestType>;
+    using method_t = std::tuple_element_t<1, TestType>;
+    constexpr bool is_tree = !std::is_same_v<method_t, dbscan::method::brute_force>;
+    SKIP_IF(is_tree);
 
     // Two zero rows, at cosine distance 1 from every other row including each other, then two
     // collinear rows. Reference: sklearn.cluster.DBSCAN(eps, min_samples=m, metric="cosine") on

@@ -215,6 +215,12 @@ MSG(kmeans_init_plus_plus_dense_method_is_not_implemented_for_gpu,
     "K-Means init++ dense method is not implemented for GPU")
 MSG(objective_function_value_lt_zero, "Objective function value is lower than zero")
 
+/* DBSCAN */
+MSG(dbscan_leaf_size_lt_one, "DBSCAN leaf_size must be at least 1")
+MSG(dbscan_metric_not_compatible_with_tree_methods,
+    "DBSCAN kd_tree and ball_tree methods do not support the cosine metric or a Minkowski "
+    "degree below 1")
+
 /* HDBSCAN */
 MSG(hdbscan_metric_not_compatible_with_kd_tree,
     "HDBSCAN cosine metric is not compatible with kd_tree and ball_tree methods")

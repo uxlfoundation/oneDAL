@@ -23,6 +23,8 @@
 
 #include <daal/src/algorithms/dbscan/dbscan_kernel.h>
 
+#include <type_traits>
+
 namespace oneapi::dal::dbscan::backend {
 
 using dal::backend::context_cpu;
@@ -52,6 +54,14 @@ public:
     }
 };
 
+template <typename Method>
+constexpr daal_dbscan::internal::NeighborhoodSearch neighborhood_search_v =
+    std::is_same_v<Method, method::kd_tree>
+        ? daal_dbscan::internal::NeighborhoodSearch::kdTree
+        : (std::is_same_v<Method, method::ball_tree>
+               ? daal_dbscan::internal::NeighborhoodSearch::ballTree
+               : daal_dbscan::internal::NeighborhoodSearch::bruteForce);
+
 static daal::algorithms::internal::PairwiseDistanceType convert_metric(distance_metric metric) {
     using daal::algorithms::internal::PairwiseDistanceType;
     switch (metric) {
@@ -64,7 +74,7 @@ static daal::algorithms::internal::PairwiseDistanceType convert_metric(distance_
     throw invalid_argument(dal::detail::error_messages::unknown_distance_type());
 }
 
-template <typename Float>
+template <typename Float, typename Method>
 static result_t call_daal_kernel(const context_cpu& ctx,
                                  const descriptor_t& desc,
                                  const table& data,
@@ -109,7 +119,9 @@ static result_t call_daal_kernel(const context_cpu& ctx,
         daal_core_observations.get(),
         &par,
         convert_metric(desc.get_metric()),
-        desc.get_degree()));
+        desc.get_degree(),
+        neighborhood_search_v<Method>,
+        dal::detail::integral_cast<std::size_t>(desc.get_leaf_size())));
 
     auto core_observation_indices =
         interop::convert_from_daal_homogen_table<int>(daal_core_observation_indices);
@@ -138,22 +150,20 @@ static result_t call_daal_kernel(const context_cpu& ctx,
     return results;
 }
 
-template <typename Float>
-static result_t compute(const context_cpu& ctx, const descriptor_t& desc, const input_t& input) {
-    auto ret = call_daal_kernel<Float>(ctx, desc, input.get_data(), input.get_weights());
-    return ret;
-}
-
-template <typename Float>
-struct compute_kernel_cpu<Float, method::brute_force, task::clustering> {
+template <typename Float, typename Method>
+struct compute_kernel_cpu<Float, Method, task::clustering> {
     result_t operator()(const context_cpu& ctx,
                         const descriptor_t& desc,
                         const input_t& input) const {
-        return compute<Float>(ctx, desc, input);
+        return call_daal_kernel<Float, Method>(ctx, desc, input.get_data(), input.get_weights());
     }
 };
 
 template struct compute_kernel_cpu<float, method::brute_force, task::clustering>;
 template struct compute_kernel_cpu<double, method::brute_force, task::clustering>;
+template struct compute_kernel_cpu<float, method::kd_tree, task::clustering>;
+template struct compute_kernel_cpu<double, method::kd_tree, task::clustering>;
+template struct compute_kernel_cpu<float, method::ball_tree, task::clustering>;
+template struct compute_kernel_cpu<double, method::ball_tree, task::clustering>;
 
 } // namespace oneapi::dal::dbscan::backend
