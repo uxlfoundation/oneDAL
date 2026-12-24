@@ -10,6 +10,7 @@ load(
     "backend_probe",
     "backend_riscv64_test",
     "backend_x86_64_test",
+    "block_merge_inputs_test",
     "build_date_invalid_test",
     "build_date_required_test",
     "coverage_core_test",
@@ -45,6 +46,11 @@ dpc_lp64_test(
 dpc_ilp64_test(
     name = "dpc_ilp64_test",
     target_under_test = "@onedal//cpp/oneapi/dal/test/engine/mkl:mkl_dpc",
+)
+
+block_merge_inputs_test(
+    name = "block_merge_inputs_test",
+    target_under_test = "@onedal//cpp/oneapi/dal/algo/basic_statistics:basic_statistics_dpc",
 )
 
 # --//dev/bazel/config:algorithms (Make CORE.ALGORITHMS.CUSTOM): the kernels linked into the DAAL
