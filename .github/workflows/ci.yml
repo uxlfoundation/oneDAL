@@ -286,7 +286,7 @@ jobs:
     if: |
       github.repository == 'uxlfoundation/oneDAL' &&
       github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 180
     permissions:
       contents: read
