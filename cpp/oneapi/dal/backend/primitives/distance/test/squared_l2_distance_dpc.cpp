@@ -90,8 +90,7 @@ public:
         auto input2 = ndview<Float, 2>::wrap(input2_arr.get_data(), { r_count2_, c_count_ });
         auto [output, output_event] = this->output();
         distance<Float, squared_l2_metric<Float>> sql2_distance(this->get_queue());
-        auto distance_event = sql2_distance(input1, input2, output, { output_event });
-        distance_event.wait_and_throw();
+        sql2_distance(input1, input2, output, { output_event });
         squared_l2_groundtruth_check(output);
     }
 

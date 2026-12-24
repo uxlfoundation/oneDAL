@@ -154,7 +154,7 @@ sycl::event logloss_hessian_product<Float>::compute_with_fit_intercept(const ndv
             auto x_nd = pr::ndarray<Float, 2>::wrap(x_rows, { length, p_ });
             auto buffer_batch = buffer_.slice(first, length);
             sycl::event event_xv =
-                gemv(q_, x_nd, vec_suf, buffer_batch, Float(1), v0, last_iter_deps);
+                gemv(q_, x_nd, vec_suf, buffer_batch, Float(1), Float(0), last_iter_deps);
             event_xv.wait_and_throw(); // Without this line gemv does not work correctly
 
             auto* const buffer_ptr = buffer_batch.get_mutable_data();
@@ -166,8 +166,10 @@ sycl::event logloss_hessian_product<Float>::compute_with_fit_intercept(const ndv
                 cgh.depends_on({ event_xv, fill_tmp_event });
                 const auto range = make_range_1d(length);
                 auto sum_reduction = sycl::reduction(tmp_ptr, sycl::plus<>());
+                // The intercept is added here, not through gemv's beta on a slice filled with ones:
+                // some GPUs' oneMKL gemv writes past an unaligned slice, into the next block.
                 cgh.parallel_for(range, sum_reduction, [=](sycl::id<1> idx, auto& sum_v0) {
-                    buffer_ptr[idx] = buffer_ptr[idx] * hess_ptr[idx];
+                    buffer_ptr[idx] = (buffer_ptr[idx] + v0) * hess_ptr[idx];
                     sum_v0 += buffer_ptr[idx];
                 });
             });

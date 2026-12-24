@@ -35,6 +35,9 @@ TEMPLATE_LIST_TEST_M(sparse_blas_test, "ones matrix sparse CSR gemm", "[csr][gem
     // Temporary workaround: skip tests on architectures that do not support native float64
     SKIP_IF(!this->get_policy().has_native_float64());
 
+    using float_t = std::tuple_element_t<0, TestType>;
+    SKIP_IF((std::is_same_v<float_t, double> && !this->get_policy().has_float64_sparse_gemm()));
+
     this->generate_dimensions();
     this->test_gemm();
 }

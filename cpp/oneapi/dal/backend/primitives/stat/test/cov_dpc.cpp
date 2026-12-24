@@ -259,9 +259,8 @@ TEMPLATE_LIST_TEST_M(cov_test, "correlation on diagonal data", "[cor]", cov_type
                                     assume_centered,
                                     { gemm_event_corr });
     auto vars_event = pr::variances(this->get_queue(), cov, vars, { cov_event });
-    auto corr_event =
-        correlation(this->get_queue(), data.get_dimension(0), sums, corr, { gemm_event_corr });
-    sycl::event::wait_and_throw({ means_event, vars_event, corr_event });
+    correlation(this->get_queue(), data.get_dimension(0), sums, corr, { gemm_event_corr });
+    sycl::event::wait_and_throw({ means_event, vars_event });
 
     // The upper part of data matrix is diagonal. In diagonal matrix each column
     // contains only one non-zero element (`diag_element`), so mean and
@@ -319,14 +318,13 @@ TEMPLATE_LIST_TEST_M(cov_test, "correlation on one-row table", "[cor]", cov_type
                                     assume_centered,
                                     { sums_event, gemm_event_cov });
     auto var_event = pr::variances(this->get_queue(), cov, vars, { cov_event });
-    auto corr_event = correlation(this->get_queue(),
-                                  data.get_dimension(0),
-                                  sums,
-                                  corr,
-                                  { sums_event, gemm_event_corr });
+    correlation(this->get_queue(),
+                data.get_dimension(0),
+                sums,
+                corr,
+                { sums_event, gemm_event_corr });
 
     INFO("check if there is no NaNs in correlation matrix");
-    corr_event.wait_and_throw();
     this->check_nans(corr);
 
     INFO("check if diagonal elements are ones");
@@ -366,9 +364,8 @@ TEMPLATE_LIST_TEST_M(cov_test, "correlation on gold data", "[cor]", cov_types) {
                                     assume_centered,
                                     { gemm_event_corr });
     auto vars_event = pr::variances(this->get_queue(), cov, vars, { cov_event });
-    auto corr_event =
-        correlation(this->get_queue(), data.get_dimension(0), sums, corr, { gemm_event_corr });
-    sycl::event::wait_and_throw({ means_event, vars_event, corr_event });
+    correlation(this->get_queue(), data.get_dimension(0), sums, corr, { gemm_event_corr });
+    sycl::event::wait_and_throw({ means_event, vars_event });
 
     this->check_gold_results(corr, means, vars);
 }

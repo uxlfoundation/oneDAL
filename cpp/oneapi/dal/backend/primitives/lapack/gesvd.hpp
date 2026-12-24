@@ -27,17 +27,17 @@ namespace oneapi::dal::backend::primitives {
 namespace mkl = oneapi::mkl;
 
 template <mkl::jobsvd jobu, mkl::jobsvd jobvt, typename Float>
-sycl::event gesvd(sycl::queue& queue,
-                  std::int64_t row_count,
-                  std::int64_t column_count,
-                  ndview<Float, 2>& a,
-                  std::int64_t lda,
-                  ndview<Float, 1>& s,
-                  ndview<Float, 2>& u,
-                  std::int64_t ldu,
-                  ndview<Float, 2>& vt,
-                  std::int64_t ldvt,
-                  const event_vector& deps = {});
+void gesvd(sycl::queue& queue,
+           std::int64_t row_count,
+           std::int64_t column_count,
+           ndview<Float, 2>& a,
+           std::int64_t lda,
+           ndview<Float, 1>& s,
+           ndview<Float, 2>& u,
+           std::int64_t ldu,
+           ndview<Float, 2>& vt,
+           std::int64_t ldvt,
+           const event_vector& deps = {});
 
 #endif
 

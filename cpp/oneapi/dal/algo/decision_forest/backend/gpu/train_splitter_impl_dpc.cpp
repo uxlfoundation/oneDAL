@@ -395,6 +395,8 @@ inline void compute_histogram(const local_accessor_rw_t<hist_type_t>& hist,
     const Index local_size = item.get_local_range(1);
     hist_type_t* const local_hist =
         hist.template get_multi_ptr<sycl::access::decorated::yes>().get_raw();
+    Float* const local_weight_ptr =
+        local_weight.template get_multi_ptr<sycl::access::decorated::yes>().get_raw();
     const auto column_count = ctx.column_count_;
     const auto is_weighted = ctx.is_weighted_;
     if constexpr (std::is_same_v<Task, task::classification>) {
@@ -413,12 +415,7 @@ inline void compute_histogram(const local_accessor_rw_t<hist_type_t>& hist,
                     hist_resp(hist[loc_bin_pos + response_int]);
                 hist_resp += 1;
                 if (is_weighted) {
-                    sycl::atomic_ref<Float,
-                                     sycl::memory_order_relaxed,
-                                     sycl::memory_scope_work_group,
-                                     sycl::access::address_space::local_space>
-                        hist_weight(local_weight[bin_id]);
-                    hist_weight += data.weight_[row_id];
+                    bk::atomic_local_add(local_weight_ptr + bin_id, data.weight_[row_id]);
                 }
             }
         }
@@ -444,25 +441,10 @@ inline void compute_histogram(const local_accessor_rw_t<hist_type_t>& hist,
             }
         }
         if (id < work_size * act_bin_block) {
-            sycl::atomic_ref<Float,
-                             sycl::memory_order_relaxed,
-                             sycl::memory_scope_work_group,
-                             sycl::access::address_space::local_space>
-                hist_count(hist[loc_bin_pos + 0]);
-            sycl::atomic_ref<Float,
-                             sycl::memory_order_relaxed,
-                             sycl::memory_scope_work_group,
-                             sycl::access::address_space::local_space>
-                hist_sum(hist[loc_bin_pos + 1]);
-            hist_count += count;
-            hist_sum += static_cast<Float>(sum);
+            bk::atomic_local_add(local_hist + loc_bin_pos, static_cast<Float>(count));
+            bk::atomic_local_add(local_hist + loc_bin_pos + 1, sum);
             if (is_weighted) {
-                sycl::atomic_ref<Float,
-                                 sycl::memory_order_relaxed,
-                                 sycl::memory_scope_work_group,
-                                 sycl::access::address_space::local_space>
-                    hist_weight(local_weight[bin_id]);
-                hist_weight += weight;
+                bk::atomic_local_add(local_weight_ptr + bin_id, weight);
             }
         }
         // Finalize regression case by calculating MSE
@@ -478,12 +460,7 @@ inline void compute_histogram(const local_accessor_rw_t<hist_type_t>& hist,
             }
         }
         if (id < work_size * act_bin_block) {
-            sycl::atomic_ref<Float,
-                             sycl::memory_order_relaxed,
-                             sycl::memory_scope_work_group,
-                             sycl::access::address_space::local_space>
-                hist_mse(hist[loc_bin_pos + 2]);
-            hist_mse += static_cast<Float>(mse);
+            bk::atomic_local_add(local_hist + loc_bin_pos + 2, mse);
         }
     }
 }
