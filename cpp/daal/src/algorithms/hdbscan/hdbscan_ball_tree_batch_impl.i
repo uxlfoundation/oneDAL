@@ -42,6 +42,7 @@
 #include "src/services/service_arrays.h"
 #include "src/services/service_data_utils.h"
 #include "src/services/service_defines.h"
+#include "src/services/service_profiler.h"
 #include "src/threading/threading.h"
 
 namespace daal
@@ -313,15 +314,19 @@ static services::Status computeCoreDistAndMstBallTree(const algorithmFPType * da
     SafeStatus safeStat;
 
     // Step 2: Core distances via k-NN on ball tree
-    daal::threader_for(nRows, 1, [&](size_t i) {
-        KnnHeap<algorithmFPType, cpu> heap(k);
-        DAAL_CHECK_MALLOC_THR(heap.ok());
+    {
+        DAAL_PROFILER_TASK(hdbscan.compute_core_distances);
+        daal::threader_for(nRows, 1, [&](size_t i) {
+            KnnHeap<algorithmFPType, cpu> heap(k);
+            DAAL_CHECK_MALLOC_THR(heap.ok());
 
-        knnQueryBallTree<algorithmFPType, cpu>(data, nCols, nodes, pointIndices, data + i * nCols, 0, heap, distFunc);
+            knnQueryBallTree<algorithmFPType, cpu>(data, nCols, nodes, pointIndices, data + i * nCols, 0, heap, distFunc);
 
-        coreDistances[i] = heap.maxDist();
-    });
-    DAAL_CHECK_SAFE_STATUS();
+            coreDistances[i] = heap.maxDist();
+        });
+        DAAL_CHECK_SAFE_STATUS();
+    }
+    DAAL_PROFILER_TASK(hdbscan.build_mst);
 
     // Per-node minimum core distances
     TArrayScalable<algorithmFPType, cpu> minCoreDistNodeVec(totalTreeNodes);
@@ -352,10 +357,12 @@ static services::Status computeCoreDistAndMstBallTree(const algorithmFPType * da
     DAAL_INT * compBestTo         = compBestToVec.get();
     DAAL_CHECK_MALLOC(compBestMrd && compBestFrom && compBestTo);
 
-    for (size_t i = 0; i < nRows; i++)
+    PRAGMA_OMP_SIMD
+    for (DAAL_INT i = 0; i < nRows; i++)
     {
-        ufParent[i]    = static_cast<DAAL_INT>(i);
-        componentOf[i] = static_cast<DAAL_INT>(i);
+        ufParent[i]     = i;
+        componentOf[i]  = i;
+        pointBestIdx[i] = -1;
     }
     services::internal::service_memset_seq<DAAL_INT, cpu>(ufRank, 0, nRows);
 
@@ -369,7 +376,9 @@ static services::Status computeCoreDistAndMstBallTree(const algorithmFPType * da
     while (numComponents > 1)
     {
         daal::threader_for(nRows, 1, [&](size_t i) {
-            const DAAL_INT comp              = componentOf[i];
+            const DAAL_INT comp = componentOf[i];
+            // The outside of a component only shrinks, so a best point still outside it stays the one the query finds.
+            if (pointBestIdx[i] >= 0 && componentOf[pointBestIdx[i]] != comp) return;
             const algorithmFPType * queryPt  = data + i * nCols;
             const algorithmFPType queryCoreD = coreDistances[i];
             algorithmFPType bestMrd          = daal::services::internal::MaxVal<algorithmFPType>::get();
@@ -429,9 +438,12 @@ static services::Status runBallTreeCoreDistAndMst(const algorithmFPType * data, 
                                                   double alpha, size_t & edgesAdded)
 {
     DAAL_INT nextNode = 0;
-    const services::Status built =
-        buildBallTree<algorithmFPType, cpu>(data, pointIndices, 0, static_cast<DAAL_INT>(nRows), nCols, nodes, nextNode, maxLeafSize, distFunc);
-    if (!built) return built;
+    {
+        DAAL_PROFILER_TASK(hdbscan.build_ball_tree);
+        const services::Status built =
+            buildBallTree<algorithmFPType, cpu>(data, pointIndices, 0, static_cast<DAAL_INT>(nRows), nCols, nodes, nextNode, maxLeafSize, distFunc);
+        if (!built) return built;
+    }
     const DAAL_INT totalTreeNodes = nextNode;
     return computeCoreDistAndMstBallTree<algorithmFPType, cpu>(data, nRows, nCols, minSamples, nodes, pointIndices, totalTreeNodes, coreDistances,
                                                                mstFrom, mstTo, mstWeights, distFunc, alpha, edgesAdded);
@@ -471,6 +483,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     double minkowskiDegree, int clusterSelection, bool allowSingleCluster, double clusterSelectionEpsilon, size_t maxClusterSize, double alpha,
     size_t leafSize)
 {
+    DAAL_PROFILER_TASK(hdbscan.compute_ball_tree);
     const size_t nRows = ntData->getNumberOfRows();
     const size_t nCols = ntData->getNumberOfColumns();
 
@@ -519,6 +532,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     TArray<DAAL_INT, cpu> pointIndicesVec(nRows);
     DAAL_INT * pointIndices = pointIndicesVec.get();
     DAAL_CHECK_MALLOC(pointIndices);
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < nRows; i++) pointIndices[i] = static_cast<DAAL_INT>(i);
 
     TArray<algorithmFPType, cpu> coreDistsVec(nRows);
