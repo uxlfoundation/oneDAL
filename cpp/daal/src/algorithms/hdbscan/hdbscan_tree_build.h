@@ -346,6 +346,12 @@ static services::Status buildBallTree(const algorithmFPType * data, DAAL_INT * p
         mid = begin + count / 2;
     }
 
+    // Uneven partitions recurse deeply, so no ancestor keeps its scratch while the subtrees build.
+    scratchRowsArr.reset();
+    rowNorms2Arr.reset();
+    d2Arr.reset();
+    d3Arr.reset();
+
     node.left                   = nextNode;
     const services::Status left = buildBallTree<algorithmFPType, cpu>(data, pointIndices, begin, mid, nCols, nodes, nextNode, maxLeafSize, distFunc);
     if (!left) return left;

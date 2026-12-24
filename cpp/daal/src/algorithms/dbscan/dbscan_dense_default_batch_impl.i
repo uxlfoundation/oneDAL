@@ -348,7 +348,7 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeMemSave(const Num
         if (assignments[i] != undefined) continue;
 
         Neighborhood<algorithmFPType, cpu> curNeigh;
-        nEngine.query(&i, 1, &curNeigh);
+        DAAL_CHECK_STATUS_VAR(nEngine.query(&i, 1, &curNeigh));
 
         if (curNeigh.weight() < minObservations)
         {

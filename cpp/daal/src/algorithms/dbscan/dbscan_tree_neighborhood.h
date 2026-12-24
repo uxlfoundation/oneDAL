@@ -35,7 +35,8 @@ namespace dbscan
 {
 namespace internal
 {
-/// How the DBSCAN neighborhoods are found. The result does not depend on it.
+/// How the DBSCAN neighborhoods are found. The result does not depend on it, except that brute force
+/// outside the memory-saving mode rounds the Euclidean distances through matrix products.
 enum class NeighborhoodSearch
 {
     bruteForce,
@@ -46,8 +47,8 @@ enum class NeighborhoodSearch
 /// k-d or ball tree over the rows of a table that lists the candidate neighbors of a query.
 ///
 /// A subtree is skipped only when every point in it is farther than `eps`, with a relative margin
-/// for rounding. The caller decides each candidate with the brute-force distance, so the
-/// neighborhoods are the same as with brute force.
+/// for rounding. The caller decides each candidate with the direct distance, so the
+/// neighborhoods are the same as with memory-saving brute force.
 ///
 /// @tparam FPType Floating-point type
 /// @tparam cpu    CPU dispatch tag
@@ -182,7 +183,8 @@ private:
     {
         const hdbscan::internal::BallNode<FPType> & node = _ballNodes[nodeIdx];
         const FPType toCenter                            = dist.template pointDist<cpu>(query, _data + node.centerIdx * _nCols, _nCols);
-        if (toCenter - node.radius > bound) return;
+        // Both distances round relative to their own size, which can exceed `eps` far from the data.
+        if (toCenter - node.radius > bound + (toCenter + node.radius) * FPType(1e-5)) return;
         if (node.left < 0)
         {
             for (DAAL_INT i = node.pointBegin; i < node.pointEnd; i++) visit(static_cast<size_t>(_pointIndices[i]));

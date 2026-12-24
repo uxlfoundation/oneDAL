@@ -504,7 +504,15 @@ public:
                        PairwiseDistanceType metric = PairwiseDistanceType::euclidean, NeighborhoodSearch search = NeighborhoodSearch::bruteForce,
                        size_t leafSize = 30)
         : _inTable(inTable), _outTable(outTable), _weights(weights), _eps(eps), _p(p), _metric(metric), _search(search), _leafSize(leafSize)
-    {}
+    {
+        // Brute force compares the powered distances, so an underflowed or overflowed powered epsilon
+        // decides pairs that the tree bounds and the Minkowski shortcuts would decide otherwise.
+        const FPType epsP = poweredEpsilon<FPType, cpu>(_metric, _eps, _p);
+        if (!(epsP >= services::internal::MinVal<FPType>::get() && epsP <= services::internal::MaxVal<FPType>::get()))
+        {
+            _search = NeighborhoodSearch::bruteForce;
+        }
+    }
 
     ~NeighborhoodEngine() {}
 
