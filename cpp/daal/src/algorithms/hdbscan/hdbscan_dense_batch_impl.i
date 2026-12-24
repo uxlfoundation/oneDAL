@@ -39,6 +39,7 @@
 #include "src/services/service_arrays.h"
 #include "src/services/service_data_utils.h"
 #include "src/services/service_defines.h"
+#include "src/services/service_profiler.h"
 #include "src/threading/threading.h"
 
 namespace daal
@@ -109,6 +110,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     double minkowskiDegree, int clusterSelection, bool allowSingleCluster, double clusterSelectionEpsilon, size_t maxClusterSize, double alpha,
     size_t leafSize)
 {
+    DAAL_PROFILER_TASK(hdbscan.compute_brute_force);
     const size_t nRows = ntData->getNumberOfRows();
     const size_t nCols = ntData->getNumberOfColumns();
 
@@ -164,6 +166,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     // functors in hdbscan_distance_utils.h.
     if (pairwiseDistance == PairwiseDistanceType::euclidean)
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_distance_matrix);
         // MRD, alpha and clusterSelectionEpsilon all need real L2. finalize() clamps the squared
         // values at 0 before the root, which squared=false does not, so round-off cannot give NaN.
         EuclideanDistances<algorithmFPType, cpu> dist(*ntData, *ntData, /*squared=*/true);
@@ -176,6 +179,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     }
     else if (pairwiseDistance == PairwiseDistanceType::cosine)
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_distance_matrix);
         CosineDistances<algorithmFPType, cpu> dist(*ntData, *ntData);
         DAAL_CHECK_STATUS_VAR(dist.init());
         DAAL_CHECK_STATUS_VAR(dist.computeFull(distMatrix));
@@ -200,16 +204,19 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     }
     else if (pairwiseDistance == PairwiseDistanceType::manhattan)
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_distance_matrix);
         ManhattanDist<algorithmFPType> mh;
         fillFullDistMatrix<algorithmFPType, cpu>(data, nRows, nCols, mh, distMatrix);
     }
     else if (pairwiseDistance == PairwiseDistanceType::chebyshev)
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_distance_matrix);
         ChebyshevDist<algorithmFPType> ch;
         fillFullDistMatrix<algorithmFPType, cpu>(data, nRows, nCols, ch, distMatrix);
     }
     else if (pairwiseDistance == PairwiseDistanceType::minkowski)
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_distance_matrix);
         MinkowskiDist<algorithmFPType> mk(minkowskiDegree);
         fillFullDistMatrix<algorithmFPType, cpu>(data, nRows, nCols, mk, distMatrix);
     }
@@ -232,6 +239,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     const size_t t      = (target >= nRows) ? nRows - 1 : target;
 
     {
+        DAAL_PROFILER_TASK(hdbscan.compute_core_distances);
         const size_t heapSize = t + 1;
         daal::TlsMem<algorithmFPType, cpu> tlsHeap(heapSize);
         SafeStatus safeStat;
@@ -261,6 +269,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
     DAAL_CHECK_MALLOC(mstWeights);
 
     {
+        DAAL_PROFILER_TASK(hdbscan.build_mst);
         TArray<DAAL_INT, cpu> ufParentVec(nRows);
         TArray<DAAL_INT, cpu> ufRankVec(nRows);
         TArray<DAAL_INT, cpu> componentOfVec(nRows);
@@ -288,10 +297,12 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         DAAL_CHECK_MALLOC(compBestFrom);
         DAAL_CHECK_MALLOC(compBestTo);
 
-        for (size_t i = 0; i < nRows; i++)
+        PRAGMA_OMP_SIMD
+        for (DAAL_INT i = 0; i < nRows; i++)
         {
-            ufParent[i]    = static_cast<DAAL_INT>(i);
-            componentOf[i] = static_cast<DAAL_INT>(i);
+            ufParent[i]     = i;
+            componentOf[i]  = i;
+            pointBestIdx[i] = -1;
         }
         services::internal::service_memset_seq<DAAL_INT, cpu>(ufRank, 0, nRows);
 
@@ -306,6 +317,7 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         const algorithmFPType inf      = daal::services::internal::MaxVal<algorithmFPType>::get();
         if (alpha != 1.0)
         {
+            PRAGMA_OMP_SIMD
             for (size_t i = 0; i < nRows; i++) coreDistances[i] *= invAlpha;
         }
 
@@ -313,7 +325,9 @@ services::Status HDBSCANBatchKernel<algorithmFPType, method, cpu>::compute(
         {
             // Nearest neighbor of each point outside its component, under MRD.
             daal::threader_for(nRows, 1, [&](size_t i) {
-                const DAAL_INT myComp          = componentOf[i];
+                const DAAL_INT myComp = componentOf[i];
+                // The outside of a component only shrinks, so a best point still outside it stays the first nearest one.
+                if (pointBestIdx[i] >= 0 && componentOf[pointBestIdx[i]] != myComp) return;
                 const algorithmFPType * mrdRow = distMatrix + i * nRows;
                 const algorithmFPType coreI    = coreDistances[i];
                 algorithmFPType bestMrd        = inf;

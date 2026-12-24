@@ -17,7 +17,7 @@
 """Analysis-time checks of the configured build graph; `bazel test //dev/bazel/tests:all`."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
-load("@onedal//dev/bazel/cc:common.bzl", onedal_cc_common = "common")
+load("@onedal//dev/bazel:cc.bzl", "ModuleInfo")
 load("@onedal//dev/bazel/config:config.bzl", "TARGET_ATTRS", "VERSION_ATTRS", "get_version_info", "target")
 
 _RELEASE_DPC = str(Label("@config//:release_dpc"))
@@ -60,7 +60,7 @@ def _block_merge_inputs_test_impl(ctx):
     asserts.true(env, kernel_actions, "no GPU block-merge compile action")
 
     target = analysistest.target_under_test(env)
-    headers = target[onedal_cc_common.ModuleInfo].compilation_context.headers.to_list()
+    headers = target[ModuleInfo].compilation_context.headers.to_list()
     header_paths = {f.short_path: True for f in headers}
     asserts.true(env, protocol in header_paths, "block-merge protocol must be a declared header")
     asserts.true(env, memory in header_paths, "USM lifetime implementation must be a declared header")
@@ -366,6 +366,59 @@ build_date_invalid_test = _make_build_date_failure_test(
     "must be a YYYYMMDD calendar date",
     {_BUILD_DATE: "20261313"},
 )
+
+# --- DAAL algorithm subset (Make CORE.ALGORITHMS.CUSTOM) ---
+
+_ALGORITHMS = str(Label("@onedal//dev/bazel/config:algorithms"))
+_ALGORITHM_PACKAGE = "cpp/daal/src/algorithms/"
+
+def _linked_algorithms(env):
+    """Packages of the DAAL kernels linked into the target under test."""
+    packages = {}
+    for tagged in analysistest.target_under_test(env)[ModuleInfo].tagged_linking_contexts:
+        for linker_input in tagged.linking_context.linker_inputs.to_list():
+            packages[linker_input.owner.package] = True
+    return packages
+
+def _algorithms_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    linked = _linked_algorithms(env)
+    for name in ctx.attr.linked:
+        asserts.true(env, _ALGORITHM_PACKAGE + name in linked, "{} is linked".format(name))
+    for name in ctx.attr.not_linked:
+        asserts.false(env, _ALGORITHM_PACKAGE + name in linked, "{} is not linked".format(name))
+    return analysistest.end(env)
+
+def _make_algorithms_test(algorithms):
+    return analysistest.make(
+        _algorithms_test_impl,
+        attrs = {
+            "linked": attr.string_list(),
+            "not_linked": attr.string_list(),
+        },
+        config_settings = {_ALGORITHMS: algorithms},
+    )
+
+algorithms_all_test = _make_algorithms_test([])
+algorithms_pca_test = _make_algorithms_test(["pca"])
+algorithms_gbt_test = _make_algorithms_test(["dtrees/gbt"])
+
+def _algorithms_failure_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, ctx.attr.expected)
+    return analysistest.end(env)
+
+def _make_algorithms_failure_test(algorithms):
+    return analysistest.make(
+        _algorithms_failure_test_impl,
+        attrs = {"expected": attr.string(mandatory = True)},
+        expect_failure = True,
+        config_settings = {_ALGORITHMS: algorithms},
+    )
+
+# Names match case-sensitively, as Make's directory names do: a wrong-case name is unknown.
+algorithms_unknown_test = _make_algorithms_failure_test(["pca", "kmeanz"])
+algorithms_wrong_case_test = _make_algorithms_failure_test(["pca", "KmEanS"])
 
 # --- CPU variant ISA flags, against Make's tables ---
 

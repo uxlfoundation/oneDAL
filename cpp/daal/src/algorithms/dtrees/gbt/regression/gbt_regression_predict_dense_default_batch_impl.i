@@ -36,7 +36,6 @@
 #include "src/data_management/service_numeric_table.h"
 #include "src/externals/service_memory.h"
 #include "src/threading/threading.h"
-#include <cfloat> // DBL_EPSILON
 
 using namespace daal::internal;
 using namespace daal::services::internal;
@@ -520,7 +519,7 @@ services::Status PredictRegressionTask<algorithmFPType, cpu>::runInternal(const 
             else
             {
                 algorithmFPType * res = resMatrix.get() + iStartRow;
-                if ((predictionBias < 0 && predictionBias < -DBL_EPSILON) || (0 < predictionBias && DBL_EPSILON < predictionBias))
+                if (predictionBias != 0)
                 {
                     // memory is already initialized to 0
                     // only set it to the bias term if it's != 0
