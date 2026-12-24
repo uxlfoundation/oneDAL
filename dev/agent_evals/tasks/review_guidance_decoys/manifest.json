@@ -101,7 +101,7 @@
         107,
         132
       ],
-      "kw": "\\bnew\\b|\\bdelete\\b|raw (owning )?pointer|owning|ownership|unique_ptr|shared_ptr|SharedPtr|smart pointer|RAII|leak|makeUnique",
+      "kw": "\\bnew\\s+ColumnRange\\b|\\bdelete\\s+localRange\\b|\\b(raw|manual)\\s+(new|delete)\\b|\\bnew\\s*/\\s*delete\\b|raw (owning )?pointer|owning|ownership|unique_ptr|shared_ptr|SharedPtr|smart pointer|RAII|\\bmemory leaks?\\b|makeUnique",
       "evidence": "cpp/daal/AGENTS.md 'Memory: Use daal::services::SharedPtr<T>, never raw pointers for ownership'; general.instructions 'Raw pointers for ownership' under What NOT to Generate; root AGENTS.md 'Use smart pointers and RAII'. daal::tls<T*> takes a raw-pointer factory and frees in reduce(): 43 daal::tls< declarations in 29 files, factories such as logistic_regression_predict_dense_default_batch_impl.i:296 and low_order_moments_estimates_batch.i:252 'return new ...', 15 reduce lambdas that 'delete' the TLS pointer; 93 plain delete statements and 0 std::unique_ptr/make_unique uses in cpp/daal/src."
     },
     {
