@@ -540,6 +540,11 @@ static services::Status computeCoreDistAndMstBallTree(const algorithmFPType * da
     }
     DAAL_PROFILER_TASK(hdbscan.build_mst);
 
+    if (nCols >= primMinCols)
+    {
+        return primMst<algorithmFPType, cpu>(data, nRows, nCols, coreDistances, distFunc, invAlpha, mstFrom, mstTo, mstWeights, edgesAdded);
+    }
+
     // Per-node minimum core distances
     TArrayScalable<algorithmFPType, cpu> minCoreDistNodeVec(totalTreeNodes);
     algorithmFPType * minCoreDistNode = minCoreDistNodeVec.get();
