@@ -49,6 +49,33 @@ using hdbscan_tree_methods_f64 = COMBINE_TYPES((double),
 // =========================================================================
 
 TEMPLATE_LIST_TEST_M(hdbscan_batch_test,
+                     "dense HDBSCAN preserves clusters when requesting the linkage tree",
+                     "[hdbscan][batch][single_linkage_tree]",
+                     hdbscan_bf_types) {
+    SKIP_IF(this->get_policy().is_gpu());
+    using Float = std::tuple_element_t<0, TestType>;
+    constexpr std::int64_t n = 257, d = 64;
+    std::vector<Float> values(n * d, Float(0));
+    std::vector<std::int32_t> labels(n);
+    for (std::int64_t i = 0; i < n; ++i) {
+        labels[i] = i >= 128;
+        values[i * d] = Float(labels[i] * 16);
+        values[i * d + 1] = Float(i % 128) / 128;
+    }
+    const auto x = homogen_table::wrap(values.data(), n, d);
+    auto desc = this->get_descriptor(5, 5);
+    desc.set_result_options(result_options::responses);
+    const auto plain = this->compute(desc, x);
+    this->check_responses_against_ref(plain.get_responses(), labels.data(), n);
+    desc.set_result_options(result_options::responses | result_options::single_linkage_tree);
+    const auto full = this->compute(desc, x);
+    this->check_responses_against_ref(full.get_responses(), labels.data(), n);
+    this->check_single_linkage_tree(full, n);
+    const auto tree = this->get_single_linkage_tree(full);
+    REQUIRE(tree[4 * (n - 2) + 2] == Float(16));
+}
+
+TEMPLATE_LIST_TEST_M(hdbscan_batch_test,
                      "hdbscan: two well-separated clusters",
                      "[hdbscan][batch]",
                      hdbscan_types) {

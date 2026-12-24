@@ -19,6 +19,7 @@
 #define __HDBSCAN_KERNEL_H__
 
 #include "src/algorithms/kernel.h"
+#include "src/algorithms/service_gemm_parameters.h"
 #include "src/algorithms/service_kernel_math.h"
 #include "src/services/cpu_type.h"
 #include "data_management/data/numeric_table.h"
@@ -54,6 +55,8 @@ template <typename algorithmFPType, Method method, CpuType cpu>
 class HDBSCANBatchKernel : public Kernel
 {
 public:
+    const daal::internal::GemmHyperparameter * gemm = nullptr;
+
     /// Compute HDBSCAN clustering for the specified input data and parameters.
     ///
     /// @param[in]  ntData                  Input numeric table of size `N x P` containing the data to cluster

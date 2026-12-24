@@ -18,6 +18,10 @@
 
 #include "oneapi/dal/test/engine/fixtures.hpp"
 #include "oneapi/dal/test/engine/math.hpp"
+#include "oneapi/dal/table/row_accessor.hpp"
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 namespace oneapi::dal::linear_kernel::test {
 
@@ -100,6 +104,65 @@ public:
 };
 
 using linear_kernel_types = COMBINE_TYPES((float, double), (linear_kernel::method::dense));
+
+TEMPLATE_LIST_TEST_M(linear_kernel_batch_test,
+                     "linear_kernel preserves small scales on normalized byte inputs",
+                     "[linear_kernel][integration][batch]",
+                     linear_kernel_types) {
+    SKIP_IF(this->get_policy().is_gpu());
+    using value_t = std::tuple_element_t<0, TestType>;
+    constexpr std::int64_t m = 1024, n = 256, d = 64;
+    const double scale = GENERATE(0x1p-120, -0x1p-120);
+    std::vector<value_t> x(m * d, value_t(254) / 255), y(n * d, value_t(253) / 255);
+    const auto result = this->compute(this->get_descriptor(scale, 0.0),
+                                      homogen_table::wrap(x.data(), m, d),
+                                      homogen_table::wrap(y.data(), n, d));
+    const auto first = row_accessor<const value_t>(result.get_values()).pull({ 0, 1 });
+    const double expected = scale * d * x[0] * y[0];
+    REQUIRE(std::abs(first[0] / expected - 1.0) < 1e-5);
+}
+
+TEMPLATE_LIST_TEST_M(linear_kernel_batch_test,
+                     "linear_kernel multiplies two residual operands across partial blocks",
+                     "[linear_kernel][integration][batch]",
+                     linear_kernel_types) {
+    SKIP_IF(this->get_policy().is_gpu());
+    using value_t = std::tuple_element_t<0, TestType>;
+    constexpr std::int64_t m = 2049, n = 1025, d = 785;
+    std::vector<value_t> x(m * d), y(n * d);
+    for (std::int64_t i = 0; i < m * d; ++i) {
+        x[i] = value_t((i * 17) % 103 - 51) / 5123;
+    }
+    for (std::int64_t i = 0; i < n * d; ++i) {
+        y[i] = value_t((i * 13) % 97 - 48) / 4721;
+    }
+    const auto left = homogen_table::wrap(x.data(), m, d);
+    const auto right = homogen_table::wrap(y.data(), n, d);
+    const auto result = this->compute(this->get_descriptor(-2.0, 0.5), left, right);
+    this->check_compute_result(-2.0, 0.5, left, right, result);
+}
+
+TEMPLATE_LIST_TEST_M(linear_kernel_batch_test,
+                     "linear_kernel rectangular tiles with normalized pixels",
+                     "[linear_kernel][integration][batch]",
+                     linear_kernel_types) {
+    SKIP_IF(this->get_policy().is_gpu());
+    using value_t = std::tuple_element_t<0, TestType>;
+    constexpr std::int64_t m = 1025, d = 67;
+    const std::int64_t n = GENERATE(131, 257);
+    std::vector<value_t> x(m * d), y(n * d);
+    for (std::int64_t i = 0; i < m * d; ++i) {
+        x[i] = value_t((i * 13) % 211) / 255;
+    }
+    for (std::int64_t i = 0; i < n * d; ++i) {
+        y[i] = value_t((i * 7) % 199) / 255;
+    }
+    std::copy_n(x.data(), d, y.data() + (n - 1) * d);
+    const auto left = homogen_table::wrap(x.data(), m, d);
+    const auto right = homogen_table::wrap(y.data(), n, d);
+    const auto result = this->compute(this->get_descriptor(-2.0, 0.5), left, right);
+    this->check_compute_result(-2.0, 0.5, left, right, result);
+}
 
 TEMPLATE_LIST_TEST_M(linear_kernel_batch_test,
                      "linear_kernel common flow",

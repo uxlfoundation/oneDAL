@@ -33,6 +33,7 @@
 #include "src/services/service_data_utils.h"
 
 #include "src/algorithms/kmeans/kmeans_lloyd_helper.h"
+#include "src/algorithms/service_adaptive_bf16.h"
 
 namespace daal
 {
@@ -127,6 +128,10 @@ struct TaskKMeansLloyd
     algorithmFPType * clSq;
     algorithmFPType * cCenters;
 
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+    const AdaptiveBF16Operand<cpu> * preparedData    = nullptr;
+    const AdaptiveBF16Operand<cpu> * preparedCenters = nullptr;
+#endif
     int dim;
     int clNum;
 
@@ -192,7 +197,21 @@ Status TaskKMeansLloyd<algorithmFPType, cpu>::addNTToTaskThreadedDense(const Num
             }
         }
 
-        BlasInst<algorithmFPType, cpu>::xxgemm(&transa, &transb, &_m, &_n, &_k, &alpha, data, &lda, inClusters, &ldy, &beta, x_clusters, &ldaty);
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+        bool computed = false;
+        if constexpr (std::is_same_v<algorithmFPType, float> && cpu == avx512)
+        {
+            if (preparedData)
+            {
+                preparedCenters->multiply(*preparedData, 0, k * blockSizeDefault, _n, _m, _k, alpha, beta, x_clusters);
+                computed = true;
+            }
+        }
+        if (!computed)
+#endif
+        {
+            BlasInst<algorithmFPType, cpu>::xxgemm(&transa, &transb, &_m, &_n, &_k, &alpha, data, &lda, inClusters, &ldy, &beta, x_clusters, &ldaty);
+        }
 
         for (algIntType i = 0; i < (algIntType)blockSize; i++)
         {
@@ -391,18 +410,33 @@ void TaskKMeansLloyd<algorithmFPType, cpu>::kmeansComputeCentroids(int * cluster
 {
     if (method == defaultDense && auxData)
     {
-        for (size_t i = 0; i < clNum; i++)
-        {
-            service_memset_seq<double, cpu>(auxData, 0.0, dim);
-            clusterS0[i] = kmeansUpdateCluster<double>(i, auxData);
+        auto reduceCenter = [&](size_t i, double * sums) {
+            service_memset_seq<double, cpu>(sums, 0.0, dim);
+            clusterS0[i] = kmeansUpdateCluster<double>(i, sums);
 
             PRAGMA_OMP_SIMD
             PRAGMA_VECTOR_ALWAYS
             for (size_t j = 0; j < dim; j++)
             {
-                clusterS1[i * dim + j] = auxData[j];
+                clusterS1[i * dim + j] = sums[j];
+            }
+        };
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+        // After assignment the partial sums are read-only. Preserve their reduction order within each center.
+        if (preparedData && tls_task->nthreads() > 1)
+        {
+            const size_t parts = services::internal::min<cpu, size_t>(tls_task->nthreads(), clNum);
+            TArray<double, cpu> scratch;
+            if (dim > 0 && parts <= SIZE_MAX / sizeof(double) / dim && scratch.reset(parts * dim))
+            {
+                daal::threader_for(parts, 1, [&](size_t part) {
+                    for (size_t i = part; i < clNum; i += parts) reduceCenter(i, scratch.get() + part * dim);
+                });
+                return;
             }
         }
+#endif
+        for (size_t i = 0; i < clNum; ++i) reduceCenter(i, auxData);
     }
     else
     {

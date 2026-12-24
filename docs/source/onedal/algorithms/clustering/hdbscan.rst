@@ -224,6 +224,8 @@ Cosine raises ``oneapi::dal::domain_error`` when the matrix does not fit on the 
 Cluster extraction runs on the host.
 
 
+For dense FP32 computations on CPUs, see :ref:`adaptive-bf16`.
+
 ---------------------
 Programming Interface
 ---------------------

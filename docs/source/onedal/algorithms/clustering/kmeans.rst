@@ -120,6 +120,8 @@ closest to the feature vector :math:`x_j'`,
 .. math::
    y_j' = \mathrm{arg}\min_{1 \leq l \leq k} \| x_j' - c_l \|^2, \quad 1 \leq j \leq m.
 
+For dense FP32 computations on CPUs, see :ref:`adaptive-bf16`.
+
 ---------------------
 Programming Interface
 ---------------------

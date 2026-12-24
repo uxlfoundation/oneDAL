@@ -15,6 +15,7 @@
 *******************************************************************************/
 
 #include "oneapi/dal/backend/interop/common.hpp"
+#include "oneapi/dal/backend/interop/adaptive_gemm.hpp"
 #include "oneapi/dal/backend/interop/error_converter.hpp"
 #include "oneapi/dal/backend/interop/table_conversion.hpp"
 
@@ -30,6 +31,10 @@
 namespace oneapi::dal::knn::backend {
 
 using dal::backend::context_cpu;
+
+struct cpu_distance_cache {
+    daal::services::SharedPtr<daal::internal::AdaptiveBF16Cache> value;
+};
 
 namespace daal_knn = daal::algorithms::bf_knn_classification;
 namespace daal_classifier = daal::algorithms::classifier;
@@ -66,6 +71,10 @@ static infer_result<Task> call_daal_kernel(const context_cpu& ctx,
         data_use_in_model);
 
     daal_knn::prediction::internal::KernelParameter daal_parameter;
+    const auto hp = interop::select_gemm_parameters<Float>(daal::internal::AdaptiveWorkload::knn,
+                                                           data.get_row_count(),
+                                                           data.get_column_count());
+    daal_parameter.gemm = hp ? &*hp : nullptr;
     daal_parameter.nClasses = original_daal_parameter.nClasses;
     daal_parameter.k = original_daal_parameter.k;
 
@@ -107,10 +116,16 @@ static infer_result<Task> call_daal_kernel(const context_cpu& ctx,
     const auto daal_voting_mode = convert_to_daal_bf_voting_mode(desc.get_voting_mode());
     daal_parameter.voteWeights = daal_voting_mode;
 
-    check_infer_column_count(dynamic_cast_to_knn_model<Task, brute_force_model_impl<Task>>(m)
-                                 ->get_data()
-                                 .get_column_count(),
-                             data.get_column_count());
+    const auto trained = dynamic_cast_to_knn_model<Task, brute_force_model_impl<Task>>(m);
+    check_infer_column_count(trained->get_data().get_column_count(), data.get_column_count());
+    std::shared_ptr<const cpu_distance_cache> previous;
+    cpu_distance_cache local;
+    if constexpr (std::is_same_v<Float, float>) {
+        previous = trained->get_distance_cache();
+        if (previous)
+            local.value = previous->value;
+        daal_parameter.cache = &local.value;
+    }
     const auto model_ptr = convert_onedal_to_daal_knn_model<Float, Task>(m);
 
     interop::status_to_exception(
@@ -121,6 +136,11 @@ static infer_result<Task> call_daal_kernel(const context_cpu& ctx,
                                                                daal_indices.get(),
                                                                daal_distances.get(),
                                                                &daal_parameter));
+
+    if (local.value.get() != (previous ? previous->value.get() : nullptr)) {
+        auto next = local.value.get() ? std::make_shared<cpu_distance_cache>(local) : nullptr;
+        trained->replace_distance_cache(previous, std::move(next));
+    }
 
     auto result = infer_result<Task>{}.set_result_options(desc.get_result_options());
 

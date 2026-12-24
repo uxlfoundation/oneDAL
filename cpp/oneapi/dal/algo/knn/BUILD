@@ -11,6 +11,7 @@ dal_module(
     auto = True,
     dal_deps = [
         "@onedal//cpp/oneapi/dal:core",
+        "@onedal//cpp/oneapi/dal/detail/parameters",
         "@onedal//cpp/oneapi/dal/algo:minkowski_distance",
         "@onedal//cpp/oneapi/dal/algo:chebyshev_distance",
         "@onedal//cpp/oneapi/dal/algo:cosine_distance",
@@ -54,6 +55,7 @@ dal_test_suite(
     ]),
     dal_deps = [
         ":knn",
+        "@onedal//cpp/oneapi/dal/detail/parameters",
     ],
     private = True,
 )

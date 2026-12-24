@@ -14,6 +14,7 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include "oneapi/dal/backend/interop/adaptive_gemm.hpp"
 #include "oneapi/dal/algo/hdbscan/backend/cpu/compute_kernel.hpp"
 #include "oneapi/dal/algo/hdbscan/backend/cpu/compute_kernel_common.hpp"
 #include "oneapi/dal/algo/hdbscan/backend/cpu/cluster_utils.hpp"
@@ -56,7 +57,14 @@ struct to_daal_method<method::ball_tree> : daal_method_constant<daal_hdbscan::Me
 template <typename Method>
 struct batch_kernel {
     template <typename Float, daal::internal::CpuType Cpu>
-    using type = daal_hdbscan::HDBSCANBatchKernel<Float, to_daal_method<Method>::value, Cpu>;
+    struct type {
+        template <typename... Args>
+        auto compute(const daal::internal::GemmHyperparameter* hp, Args&&... args) {
+            daal_hdbscan::HDBSCANBatchKernel<Float, to_daal_method<Method>::value, Cpu> kernel;
+            kernel.gemm = hp;
+            return kernel.compute(std::forward<Args>(args)...);
+        }
+    };
 };
 
 /// Run the HDBSCAN CPU pipeline of `Method` through the DAAL `HDBSCANBatchKernel`.
@@ -103,9 +111,15 @@ static result_t compute_kernel_impl(const context_cpu& ctx,
     const auto daal_single_linkage_tree =
         interop::convert_to_daal_homogen_table(arr_single_linkage_tree, edge_count, 4);
 
+    const bool dense = std::is_same_v<Method, method::brute_force> && !need_single_linkage_tree;
+    const auto hp =
+        interop::select_gemm_parameters<Float>(daal::internal::AdaptiveWorkload::distance,
+                                               row_count,
+                                               dense ? data.get_column_count() : 0);
     kernel_status_to_exception(
         interop::call_daal_kernel<Float, batch_kernel<Method>::template type>(
             ctx,
+            hp ? &*hp : nullptr,
             daal_data.get(),
             daal_responses.get(),
             daal_cluster_count.get(),

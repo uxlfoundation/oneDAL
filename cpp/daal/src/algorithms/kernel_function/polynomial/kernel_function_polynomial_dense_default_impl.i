@@ -21,6 +21,7 @@
 #include "src/algorithms/kernel_function/polynomial/kernel_function_types_polynomial.h"
 
 #include "src/externals/service_blas.h"
+#include "src/algorithms/service_adaptive_bf16.h"
 #include "src/externals/service_stat.h"
 #include "src/threading/threading.h"
 #include "src/algorithms/service_error_handling.h"
@@ -145,12 +146,31 @@ services::Status KernelImplPolynomial<defaultDense, algorithmFPType, cpu>::compu
 
     const bool isSOARes = r->getDataLayout() & NumericTableIface::soa;
 
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+    daal::internal::AdaptiveKernelProduct<cpu> product;
+    auto gemm = daal::internal::AdaptiveGemmParameters::select(daal::internal::AdaptiveWorkload::linear);
+    if (par->gemm)
+    {
+        const auto status = par->gemm->read(gemm);
+        DAAL_CHECK_STATUS_VAR(status);
+    }
+    if constexpr (std::is_same_v<algorithmFPType, float> && cpu == daal::internal::avx512)
+    {
+        // Both byte-grid operands can scale alpha down by 255 squared. Keep the coefficient normal.
+        constexpr float minScale = (std::numeric_limits<float>::min)() * 255.f * 255.f;
+        if (!isSOARes && par->kernelType == KernelType::linear && degree == 1 && std::abs(alpha) >= minScale)
+            product.prepare(*a1, *a2, daal::internal::AdaptiveWorkload::linear, gemm);
+    }
+#endif
     DAAL_OVERFLOW_CHECK_BY_ADDING(size_t, nVectors1, nVectors2);
     DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nVectors1 + nVectors2, sizeof(algorithmFPType));
 
-    const size_t blockSize = 128;
-    const size_t nBlocks1  = nVectors1 / blockSize + !!(nVectors1 % blockSize);
-    const size_t nBlocks2  = nVectors2 / blockSize + !!(nVectors2 % blockSize);
+    size_t blockSize = 128;
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+    if (product.ready) blockSize = gemm.queryBlock;
+#endif
+    const size_t nBlocks1 = nVectors1 / blockSize + !!(nVectors1 % blockSize);
+    const size_t nBlocks2 = nVectors2 / blockSize + !!(nVectors2 % blockSize);
 
     TlsMem<algorithmFPType, cpu> tlsMklBuff(blockSize * blockSize);
 
@@ -180,6 +200,20 @@ services::Status KernelImplPolynomial<defaultDense, algorithmFPType, cpu>::compu
             if (!isSOARes)
             {
                 algorithmFPType * const dataR = mtRRows.get() + startRow2;
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+                if constexpr (std::is_same_v<algorithmFPType, float> && cpu == daal::internal::avx512)
+                {
+                    if (product.ready)
+                    {
+                        product.left.multiply(product.rhs(), startRow1, startRow2, nRowsInBlock1, nRowsInBlock2, nFeatures, alpha, beta, dataR,
+                                              nVectors2);
+                        if (shift != 0)
+                            for (size_t i = 0; i < nRowsInBlock1; ++i)
+                                for (size_t j = 0; j < nRowsInBlock2; ++j) dataR[i * nVectors2 + j] += shift;
+                        return;
+                    }
+                }
+#endif
                 BlasInst<algorithmFPType, cpu>::xxgemm(&trans, &notrans, &nRowsInBlock2, &nRowsInBlock1, (DAAL_INT *)&nFeatures, &alpha, dataA2,
                                                        (DAAL_INT *)&nFeatures, dataA1, (DAAL_INT *)&nFeatures, &beta, dataR, (DAAL_INT *)&nVectors2);
 

@@ -46,6 +46,8 @@ Computation method: *dense*
 The method computes the RBF kernel function :math:`Z=K(X, Y), Z \in \mathbb{R}^{n \times m}` for
 dense :math:`X` and :math:`Y` matrices.
 
+For dense FP32 computations on CPUs, see :ref:`adaptive-bf16`.
+
 ---------------------
 Programming Interface
 ---------------------

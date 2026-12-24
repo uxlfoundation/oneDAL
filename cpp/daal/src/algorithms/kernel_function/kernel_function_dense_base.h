@@ -31,6 +31,7 @@
 #include "algorithms/kernel_function/kernel_function_rbf.h"
 #include "src/data_management/service_micro_table.h"
 #include "src/algorithms/kernel.h"
+#include "src/algorithms/service_gemm_parameters.h"
 
 namespace daal
 {
@@ -59,6 +60,7 @@ struct KernelParameter
     size_t degree;
     double sigma;
     KernelType kernelType;
+    const GemmHyperparameter * gemm = nullptr;
 };
 
 template <typename algorithmFPType, CpuType cpu>

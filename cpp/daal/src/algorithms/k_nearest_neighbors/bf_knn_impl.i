@@ -26,6 +26,7 @@
 #include "src/algorithms/k_nearest_neighbors/bf_knn_classification_predict_kernel.h"
 #include "src/algorithms/k_nearest_neighbors/bf_knn_classification_model_impl.h"
 #include "data_management/data/numeric_table.h"
+#include "data_management/data/homogen_numeric_table.h"
 #include "services/env_detect.h"
 #include "src/services/service_data_utils.h"
 #include "src/services/service_utils.h"
@@ -46,6 +47,68 @@ namespace internal
 {
 using namespace algorithms::internal;
 
+template <CpuType cpu>
+class CenteredKnnInput
+{
+public:
+    bool prepare(const NumericTable & train, const NumericTable & query, size_t limit)
+    {
+        const size_t n = train.getNumberOfRows(), m = query.getNumberOfRows(), d = train.getNumberOfColumns();
+        if (n < 128 || m < 128 || !d || query.getNumberOfColumns() != d || &train == &query) return false;
+        if (train.getDataLayout() != NumericTableIface::aos || query.getDataLayout() != NumericTableIface::aos) return false;
+        const size_t rows = limit / sizeof(float) / d;
+        if (n > rows || m > rows - n) return false;
+        ReadRows<float, cpu> x(const_cast<NumericTable &>(train), 0, n);
+        ReadRows<float, cpu> y(const_cast<NumericTable &>(query), 0, m);
+        if (!x.status().ok() || !y.status().ok() || !x.get() || !y.get()) return false;
+        const float * origin = x.get();
+        // Sample both tables before allocating the translated copy.
+        double scale = 0, spread = 0;
+        for (size_t j = 0; j < d; ++j)
+        {
+            const double a = origin[j];
+            if (std::abs(a) < 0x1p-50 || std::abs(a) >= 0x1p52) return false;
+            const double dx = x.get()[(n - 1) * d + j] - a;
+            const double dy = y.get()[j] - a;
+            scale += a * a;
+            spread += dx * dx + dy * dy;
+        }
+        if (!(scale > 0 && spread <= scale / 1024)) return false;
+        if (!values.reset((n + m) * d)) return false;
+        constexpr size_t chunk = 32;
+        const size_t blocks    = 1 + (n + m - 1) / chunk;
+        TArray<int, cpu> invalid(blocks);
+        if (!invalid.get()) return false;
+        daal::threader_for(blocks, 1, [&](size_t block) {
+            const size_t end = services::internal::min<cpu, size_t>(n + m, (block + 1) * chunk);
+            int bad          = 0;
+            for (size_t i = block * chunk; i < end; ++i)
+            {
+                const float * src = i < n ? origin + i * d : y.get() + (i - n) * d;
+                float * dst       = values.get() + i * d;
+                PRAGMA_OMP_SIMD_ARGS(reduction(| : bad))
+                for (size_t j = 0; j < d; ++j)
+                {
+                    // Inside this interval the subtraction is exact by Sterbenz's lemma.
+                    const float delta = src[j] - origin[j];
+                    bad |= !(std::abs(delta) <= 0.25f * std::abs(origin[j]));
+                    dst[j] = delta;
+                }
+            }
+            invalid[block] = bad;
+        });
+        for (size_t i = 0; i < blocks; ++i)
+            if (invalid[i]) return false;
+        services::Status status;
+        training = HomogenNumericTable<float>::create(values.get(), d, n, &status);
+        queries  = HomogenNumericTable<float>::create(values.get() + n * d, d, m, &status);
+        return status.ok() && training.get() && queries.get();
+    }
+
+    TArray<float, cpu> values;
+    NumericTablePtr training, queries;
+};
+
 template <typename FPType, CpuType cpu>
 class BruteForceNearestNeighbors
 {
@@ -61,7 +124,8 @@ public:
                                 DAAL_UINT64 resultsToEvaluate, const NumericTable * trainTable, const NumericTable * testTable,
                                 const NumericTable * trainLabelTable, NumericTable * testLabelTable, NumericTable * indicesTable,
                                 NumericTable * distancesTable, bf_knn_classification::prediction::internal::PairwiseDistanceType pairwiseDistance,
-                                const double minkowskiDegree)
+                                const double minkowskiDegree, services::SharedPtr<AdaptiveBF16Cache> * cache = nullptr,
+                                const AdaptiveGemmParameters & params = {})
     {
         using bf_knn_classification::prediction::internal::PairwiseDistanceType;
 
@@ -69,22 +133,40 @@ public:
         const size_t nTrain = trainTable->getNumberOfRows();
         const size_t nTest  = testTable->getNumberOfRows();
 
-        FPType * trainLabel = nullptr;
-        BlockDescriptor<FPType> trainLabelBlock;
-
-        NumericTable * newTrainLabelTable = const_cast<NumericTable *>(trainLabelTable);
-        if (resultsToEvaluate & daal::algorithms::classifier::computeClassLabels)
-        {
-            newTrainLabelTable->getBlockOfRows(0, nTrain, readOnly, trainLabelBlock);
-            trainLabel = trainLabelBlock.getBlockPtr();
-            DAAL_CHECK_MALLOC(trainLabel);
-        }
-
+        CenteredKnnInput<cpu> centered;
+        bool refine = false;
         services::SharedPtr<PairwiseDistances<FPType, cpu> > dist;
 
-        if (pairwiseDistance == PairwiseDistanceType::minkowski && minkowskiDegree == 2.0)
+        const bool isEuclidean =
+            pairwiseDistance == PairwiseDistanceType::euclidean || (pairwiseDistance == PairwiseDistanceType::minkowski && minkowskiDegree == 2.0);
+        if (isEuclidean)
         {
-            dist.reset(new EuclideanDistances<FPType, cpu>(*testTable, *trainTable, true));
+            size_t reserved  = 0;
+            FPType tolerance = 0;
+            if constexpr (std::is_same_v<FPType, float>)
+            {
+                using Precision = daal::internal::Float32MatmulPrecision;
+                const auto mode = daal_get_float32_matmul_precision();
+                if (mode == Precision::adaptive_bf16)
+                {
+                    tolerance = 4 * std::numeric_limits<float>::epsilon() * (nDims + 8);
+                    if (centered.prepare(*trainTable, *testTable, adaptiveBF16BudgetBytes))
+                    {
+                        trainTable = centered.training.get();
+                        testTable  = centered.queries.get();
+                        reserved   = (nTest + nTrain) * nDims * sizeof(float);
+                    }
+                    else if (centered.values.get())
+                    {
+                        centered.queries.reset();
+                        centered.training.reset();
+                        centered.values.reset(0);
+                    }
+                }
+            }
+            auto * euclidean = new EuclideanDistances<FPType, cpu>(*testTable, *trainTable, true, false, tolerance);
+            dist.reset(euclidean);
+            refine = euclidean->prepareKnn(cache, k, params, reserved);
         }
         else if (pairwiseDistance == PairwiseDistanceType::minkowski)
         {
@@ -103,28 +185,46 @@ public:
             dist.reset(new EuclideanDistances<FPType, cpu>(*testTable, *trainTable, true));
         }
 
-        dist->init();
+        const auto initStatus = dist->init();
+        DAAL_CHECK_STATUS_VAR(initStatus);
 
-        const size_t outBlockSize = 128;
-        const size_t inBlockSize  = 128;
+        FPType * trainLabel = nullptr;
+        BlockDescriptor<FPType> trainLabelBlock;
+
+        NumericTable * newTrainLabelTable = const_cast<NumericTable *>(trainLabelTable);
+        if (resultsToEvaluate & daal::algorithms::classifier::computeClassLabels)
+        {
+            newTrainLabelTable->getBlockOfRows(0, nTrain, readOnly, trainLabelBlock);
+            trainLabel = trainLabelBlock.getBlockPtr();
+            DAAL_CHECK_MALLOC(trainLabel);
+        }
+
+        const size_t outBlockSize = refine ? params.queryBlock : 128;
+        const size_t inBlockSize  = refine ? params.trainBlock : 128;
         const size_t nOuterBlocks = nTest / outBlockSize + !!(nTest % outBlockSize);
 
+        DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, outBlockSize * sizeof(int), k);
+        DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, outBlockSize * sizeof(FPType), k);
         TlsMem<FPType, cpu> tlsDistances(inBlockSize * outBlockSize);
-        TlsMem<int, cpu> tlsIdx(outBlockSize);
-        TlsMem<FPType, cpu> tlsKDistances(inBlockSize * k);
-        TlsMem<int, cpu> tlsKIndexes(inBlockSize * k);
+        TlsMem<int, cpu> tlsIdx(inBlockSize);
+        TlsMem<FPType, cpu> tlsKDistances(outBlockSize * k);
+        TlsMem<int, cpu> tlsKIndexes(outBlockSize * k);
         TlsMem<FPType, cpu> tlsVoting(nClasses);
 
         SafeStatus safeStat;
 
+        const bool splitTraining =
+            !refine && daal::internal::splitKnnTraining(nOuterBlocks, _daal_threader_get_max_threads(), isEuclidean && std::is_same_v<FPType, float>);
         daal::threader_for(nOuterBlocks, 1, [&](size_t outerBlock) {
             const size_t outerStart = outerBlock * outBlockSize;
             const size_t outerEnd   = outerBlock + 1 == nOuterBlocks ? nTest : outerStart + outBlockSize;
             const size_t outerSize  = outerEnd - outerStart;
 
-            DAAL_CHECK_STATUS_THR(computeKNearestBlock(dist.get(), outerSize, inBlockSize, outerStart, nTrain, resultsToEvaluate, resultsToCompute,
-                                                       nClasses, k, voteWeights, trainLabel, trainTable, testTable, testLabelTable, indicesTable,
-                                                       distancesTable, tlsDistances, tlsIdx, tlsKDistances, tlsKIndexes, tlsVoting, nOuterBlocks));
+            const auto blockStatus =
+                computeKNearestBlock(dist.get(), outerSize, inBlockSize, outerStart, nTrain, resultsToEvaluate, resultsToCompute, nClasses, k,
+                                     voteWeights, trainLabel, trainTable, testTable, testLabelTable, indicesTable, distancesTable, tlsDistances,
+                                     tlsIdx, tlsKDistances, tlsKIndexes, tlsVoting, splitTraining, refine);
+            DAAL_CHECK_STATUS_THR(blockStatus);
         });
 
         if (resultsToEvaluate & daal::algorithms::classifier::computeClassLabels)
@@ -179,7 +279,7 @@ protected:
                                           const NumericTable * trainTable, const NumericTable * testTable, NumericTable * testLabelTable,
                                           NumericTable * indicesTable, NumericTable * distancesTable, TlsMem<FPType, cpu> & tlsDistances,
                                           TlsMem<int, cpu> & tlsIdx, TlsMem<FPType, cpu> & tlsKDistances, TlsMem<int, cpu> & tlsKIndexes,
-                                          TlsMem<FPType, cpu> & tlsVoting, size_t nOuterBlocks)
+                                          TlsMem<FPType, cpu> & tlsVoting, bool splitTraining, bool refine)
     {
         const size_t inBlockSize = trainBlockSize;
         const size_t inRows      = nTrain;
@@ -209,8 +309,7 @@ protected:
             return tlsData;
         });
 
-        const size_t nThreads = _daal_threader_get_max_threads();
-        daal::conditional_static_threader_for(nOuterBlocks < 2 * nThreads, nInBlocks, [&](size_t inBlock, size_t tid) {
+        daal::conditional_static_threader_for(splitTraining, nInBlocks, [&](size_t inBlock, size_t tid) {
             const size_t j1    = inBlock * inBlockSize;
             const size_t j2    = (inBlock + 1 == nInBlocks ? inRows : j1 + inBlockSize);
             const size_t jSize = j2 - j1;
@@ -231,7 +330,8 @@ protected:
             DAAL_CHECK_BLOCK_STATUS_THR(outDataRows);
             const FPType * const trainData = outDataRows.get();
 
-            DAAL_CHECK_STATUS_THR(distancesInstance->computeBatch(testData, trainData, i1, iSize, j1, jSize, distancesBuff));
+            const auto batchStatus = distancesInstance->computeBatch(testData, trainData, i1, iSize, j1, jSize, distancesBuff);
+            DAAL_CHECK_STATUS_THR(batchStatus);
 
             for (size_t i = 0; i < iSize; i++)
             {
@@ -241,6 +341,30 @@ protected:
                 {
                     DAAL_ASSERT(inRows + j1 <= static_cast<size_t>(services::internal::MaxVal<int>::get()));
                     DAAL_ASSERT(inRows + i * jSize <= static_cast<size_t>(services::internal::MaxVal<int>::get()));
+                    if (refine)
+                    {
+                        const size_t dim = trainTable->getNumberOfColumns();
+                        const FPType * x = testData + i * dim;
+                        for (size_t pos = 0; pos < indexes; ++pos)
+                        {
+                            const size_t j = idx[pos];
+                            if (distancesBuff[i * jSize + j] >= maxs[i]) continue;
+                            const FPType * y = trainData + j * dim;
+                            double sum       = 0;
+                            PRAGMA_OMP_SIMD_ARGS(reduction(+ : sum))
+                            for (size_t l = 0; l < dim; ++l)
+                            {
+                                const double delta = double(x[l]) - y[l];
+                                sum += delta * delta;
+                            }
+                            Neighbors point;
+                            point.index    = j1 + j;
+                            point.distance = static_cast<FPType>(sum);
+                            heapsLocal[i].replaceMaxIfNeeded(point, k);
+                            if (heapsLocal[i].size() == k) maxs[i] = heapsLocal[i].getMax()->distance;
+                        }
+                        continue;
+                    }
                     updateLocalNeighbours(indexes, idx, jSize, i, k, maxs, distancesBuff, j1, heapsLocal[i]);
                 }
             }
@@ -260,6 +384,7 @@ protected:
         }
 
         tlsTask.reduce([&](BruteForceTask * tls) {
+            if (!tls) return;
             HeapType * heapsLocal = tls->heapsData;
             for (size_t i = 0; i < iSize; i++)
             {
@@ -272,6 +397,7 @@ protected:
 
             delete tls;
         });
+        DAAL_CHECK_SAFE_STATUS();
 
         for (size_t i = 0; i < iSize; i++)
         {
@@ -371,7 +497,7 @@ protected:
             heap.replaceMaxIfNeeded(neigh, k);
         }
 
-        maxs[i] = heap.getMax()->distance;
+        if (heap.size() == k) maxs[i] = heap.getMax()->distance;
     }
 
     services::Status uniformWeightedVoting(const size_t nClasses, const size_t k, const size_t n, const size_t nTrain, int * indices,

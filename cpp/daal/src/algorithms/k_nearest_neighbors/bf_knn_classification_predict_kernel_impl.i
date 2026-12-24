@@ -56,10 +56,14 @@ services::Status KNNClassificationPredictKernel<algorithmFPType, cpu>::compute(c
     const double minkowskiDegree                = par->minkowskiDegree;
 
     daal::algorithms::bf_knn_classification::internal::BruteForceNearestNeighbors<algorithmFPType, cpu> bfnn;
-    bfnn.kNeighbors(k, nClasses, voteWeights, resultsToCompute, resultsToEvaluate, trainDataTable.get(), data, trainLabelTable.get(), label, indices,
-                    distances, pairwiseDistance, minkowskiDegree);
-
-    return services::Status();
+    daal::internal::AdaptiveGemmParameters params;
+    if (par->gemm)
+    {
+        const auto status = par->gemm->read(params);
+        DAAL_CHECK_STATUS_VAR(status);
+    }
+    return bfnn.kNeighbors(k, nClasses, voteWeights, resultsToCompute, resultsToEvaluate, trainDataTable.get(), data, trainLabelTable.get(), label,
+                           indices, distances, pairwiseDistance, minkowskiDegree, par->cache, params);
 }
 
 } // namespace internal

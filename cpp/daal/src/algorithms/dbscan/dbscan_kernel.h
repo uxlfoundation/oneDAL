@@ -26,6 +26,7 @@
 
 #include "algorithms/dbscan/dbscan_types.h"
 #include "src/algorithms/kernel.h"
+#include "src/algorithms/service_gemm_parameters.h"
 #include "data_management/data/numeric_table.h"
 #include "src/algorithms/dbscan/dbscan_utils.h"
 
@@ -43,6 +44,8 @@ template <typename algorithmFPType, Method method, CpuType cpu>
 class DBSCANBatchKernel : public Kernel
 {
 public:
+    const daal::internal::GemmHyperparameter * gemm = nullptr;
+
     /// `metric` and `degree` are kernel arguments rather than `Parameter` fields so the public
     /// DAAL `Parameter` layout stays unchanged.
     services::Status computeNoMemSave(const NumericTable * ntData, const NumericTable * ntWeights, NumericTable * ntAssignments,
