@@ -16,9 +16,10 @@
 Statistics
 ==========
 
-This chapter describes programming interfaces of the basic statistics algorithm implemented in |short_name|:
+This chapter describes programming interfaces of the statistics algorithms implemented in |short_name|:
 
 .. toctree::
    :titlesonly:
 
    basic-statistics.rst
+   roc-auc.rst

@@ -80,6 +80,7 @@ dal_algo_example_suite(
         "logistic_regression",
         "pca",
         "rbf_kernel",
+        "roc_auc",
         "svm",
     ],
     compile_as = ["dpc++"],
