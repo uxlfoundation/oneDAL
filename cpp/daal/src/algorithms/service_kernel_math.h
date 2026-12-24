@@ -40,6 +40,7 @@
 #include "src/services/service_defines.h"
 #include "src/threading/threading.h"
 #include "src/externals/service_blas.h"
+#include "src/algorithms/service_adaptive_bf16.h"
 #include "src/externals/service_dispatch.h"
 #include "src/externals/service_lapack.h"
 #include "src/externals/service_memory.h"
@@ -163,21 +164,12 @@ inline bool allow_bf16_gemm(DAAL_INT m, DAAL_INT n, DAAL_INT k)
     return m >= kBF16MinDim && n >= kBF16MinDim && k >= kBF16MinDim;
 }
 
-inline MKL_BF16 convert_f32_to_bf16_rne(float value)
-{
-    uint32_t bits = 0;
-    services::internal::daal_memcpy_s(&bits, sizeof(bits), &value, sizeof(value));
-    const uint32_t lsb          = (bits >> 16) & 1U;
-    const uint32_t roundingBias = 0x7FFFU + lsb;
-    return static_cast<MKL_BF16>((bits + roundingBias) >> 16);
-}
-
 inline void convert_f32_buffer_to_bf16_rne(const float * src, size_t count, MKL_BF16 * dst)
 {
     PRAGMA_OMP_SIMD
     for (size_t i = 0; i < count; ++i)
     {
-        dst[i] = convert_f32_to_bf16_rne(src[i]);
+        dst[i] = roundToBF16(src[i]);
     }
 }
 
@@ -257,6 +249,25 @@ public:
         : _a(a), _b(b), _squared(squared), _isSqrtNorm(isSqrtNorm)
     {}
 
+    bool prepareSelfDistances(FPType radiusSquared, const AdaptiveGemmParameters & params)
+    {
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+        if constexpr (std::is_same_v<FPType, float> && cpu == avx512)
+        {
+            const size_t n = _a.getNumberOfRows(), k = _a.getNumberOfColumns();
+            AdaptiveBF16Budget budget;
+            if (&_a != &_b || !useAdaptiveBF16(n, n, k, params) || !budget.take(n, k) || !_left.prepare(_a, false)) return false;
+            _rhs           = &_left;
+            _radiusSquared = radiusSquared;
+            return true;
+        }
+#else
+        (void)radiusSquared;
+        (void)params;
+#endif
+        return false;
+    }
+
     ~EuclideanDistances() override {}
 
     PairwiseDistanceType getType() override { return PairwiseDistanceType::euclidean; }
@@ -289,7 +300,7 @@ public:
         const size_t nRowsC = nRowsA;
         const size_t nColsC = nRowsB;
 
-        computeABt(a, b, nRowsA, nColsA, nRowsB, res);
+        computeABt(a, b, nRowsA, nColsA, nRowsB, res, aOffset, bOffset);
 
         const FPType * const aa = normBufferA.get() + aOffset;
         const FPType * const bb = (&_a == &_b) ? normBufferA.get() + bOffset : normBufferB.get() + bOffset;
@@ -304,6 +315,23 @@ public:
             }
         }
 
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+        if (_rhs == &_left)
+        {
+            // Near zero or the DBSCAN boundary, subtraction of norms can obscure the decision.
+            const FPType boundary  = _radiusSquared >= 0 ? _radiusSquared : FPType(0);
+            const FPType tolerance = (nColsA + 8) * std::numeric_limits<FPType>::epsilon() * 4;
+            for (size_t i = 0; i < nRowsC; ++i)
+            {
+                for (size_t j = 0; j < nColsC; ++j)
+                {
+                    FPType & d         = res[i * nColsC + j];
+                    const FPType delta = _radiusSquared >= 0 ? std::abs(d - boundary) : d;
+                    if (delta <= tolerance * (aa[i] + bb[j] + boundary)) d = distancePow2<FPType, cpu>(a + i * nColsA, b + j * nColsA, nColsA);
+                }
+            }
+        }
+#endif
         if (!_squared)
         {
             daal::internal::MathInst<FPType, cpu> math;
@@ -377,14 +405,13 @@ public:
         return computeBatch(aData, bData, aOffset, aSize, bOffset, bSize, res);
     }
 
-    services::Status computeFull(FPType * const res)
+    services::Status computeFull(FPType * const res, size_t blockSize = 256)
     {
         SafeStatus safeStat;
 
-        const size_t nRowsA    = _a.getNumberOfRows();
-        const size_t nRowsB    = _b.getNumberOfRows();
-        const size_t blockSize = 256;
-        const size_t nBlocks   = nRowsA / blockSize + (nRowsA % blockSize > 0);
+        const size_t nRowsA  = _a.getNumberOfRows();
+        const size_t nRowsB  = _b.getNumberOfRows();
+        const size_t nBlocks = nRowsA / blockSize + (nRowsA % blockSize > 0);
 
         daal::threader_for(nBlocks, 1, [&](size_t iBlock) {
             const size_t i1    = iBlock * blockSize;
@@ -438,12 +465,23 @@ protected:
         return safeStat.detach();
     }
 
-    void computeABt(const FPType * const a, const FPType * const b, const size_t nRowsA, const size_t nColsA, const size_t nRowsB, FPType * const out)
+    void computeABt(const FPType * const a, const FPType * const b, const size_t nRowsA, const size_t nColsA, const size_t nRowsB, FPType * const out,
+                    size_t aOffset = 0, size_t bOffset = 0)
     {
 #if !defined(DAAL_REF) && defined(__AVX512F__)
+        if constexpr (std::is_same_v<FPType, float> && cpu == avx512)
+        {
+            if (_rhs)
+            {
+                _left.multiply(*_rhs, aOffset, bOffset, nRowsA, nRowsB, nColsA, 1.f, 0.f, out);
+                return;
+            }
+        }
         BF16GemmDispatcher<FPType, cpu>::compute(a, b, static_cast<DAAL_INT>(nRowsB), static_cast<DAAL_INT>(nRowsA), static_cast<DAAL_INT>(nColsA),
                                                  out);
 #else
+        (void)aOffset;
+        (void)bOffset;
         const char transa = 't', transb = 'n';
         const DAAL_INT m = nRowsB, n = nRowsA, k = nColsA;
         const FPType alpha = FPType(1), beta = FPType(0);
@@ -456,6 +494,11 @@ protected:
     const bool _squared;
     const bool _isSqrtNorm;
 
+#if !defined(DAAL_REF) && defined(__AVX512F__)
+    AdaptiveBF16Operand<cpu> _left;
+    const AdaptiveBF16Operand<cpu> * _rhs = nullptr;
+    FPType _radiusSquared                 = FPType(-1);
+#endif
     TArray<FPType, cpu> normBufferA;
     TArray<FPType, cpu> normBufferB;
 };

@@ -71,6 +71,8 @@ scikit-learn, an all-zero observation is at Cosine distance :math:`1` from every
 other observation, while every observation, including an all-zero one, belongs
 to its own neighborhood.
 
+For dense FP32 computations on CPUs, see :ref:`adaptive-bf16`.
+
 ---------------------
 Programming Interface
 ---------------------
