@@ -36,6 +36,12 @@ namespace dbscan
 {
 namespace internal
 {
+/// Relative margin by which the tree bounds and the Minkowski shortcuts defer to the exact check.
+/// 1e-5 is about 80 float32 machine epsilons: above the rounding of a distance, so no true neighbor
+/// is dropped, and small enough to add few candidates.
+template <typename FPType>
+constexpr FPType treeRoundingMargin = FPType(1e-5);
+
 /// How the DBSCAN neighborhoods are found. The result does not depend on it, except that brute force
 /// outside the memory-saving mode rounds the Euclidean distances through matrix products.
 enum class NeighborhoodSearch
@@ -131,7 +137,7 @@ public:
         if (_nRows == 0) return;
         // The bounds and the brute-force distance round differently; the margin keeps every true
         // neighbor and only adds candidates for the exact check.
-        const FPType bound = eps + eps * FPType(1e-5);
+        const FPType bound = eps + eps * treeRoundingMargin<FPType>;
         hdbscan::internal::callWithLpDistance<FPType>(_metric, _degree, [&](const auto & dist) {
             if (_search == NeighborhoodSearch::kdTree)
             {
@@ -190,7 +196,7 @@ private:
         const hdbscan::internal::BallNode<FPType> & node = _ballNodes[nodeIdx];
         const FPType toCenter                            = dist.template pointDist<cpu>(query, _data + node.centerIdx * _nCols, _nCols);
         // Both distances round relative to their own size, which can exceed `eps` far from the data.
-        if (toCenter - node.radius > bound + (toCenter + node.radius) * FPType(1e-5)) return;
+        if (toCenter - node.radius > bound + (toCenter + node.radius) * treeRoundingMargin<FPType>) return;
         if (node.left < 0)
         {
             for (DAAL_INT i = node.pointBegin; i < node.pointEnd; i++) visit(static_cast<size_t>(_pointIndices[i]));

@@ -570,8 +570,8 @@ private:
                 sumDiff += d;
             }
             // The margins leave the cases rounding could decide to the exact check.
-            if (maxDiff > _eps + _eps * FPType(1e-5)) return false;
-            if (sumDiff + sumDiff * FPType(1e-5) <= _eps) return true;
+            if (maxDiff > _eps + _eps * treeRoundingMargin<FPType>) return false;
+            if (sumDiff + sumDiff * treeRoundingMargin<FPType> <= _eps) return true;
         }
         return poweredDistance<FPType, cpu>(_metric, _p, a, b, dim, scratch) <= epsP;
     }

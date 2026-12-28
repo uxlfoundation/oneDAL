@@ -241,6 +241,10 @@ static DAAL_INT blockDistsAndArgmax(const algorithmFPType * pivotPt, const algor
     return argmaxArray<algorithmFPType, cpu>(outDists, count);
 }
 
+/// A ball split that leaves either side at most `count / ballTreeMinSplitDivisor` points goes at the
+/// median instead, so the depth is at most log(n) / log(8 / 7) + 1.
+constexpr DAAL_INT ballTreeMinSplitDivisor = 8;
+
 /// How much closer a point is to the ball center than to the far pivot, the key of the median split.
 ///
 /// Both distances can overflow to infinity for finite data; such a point has no side and gets 0,
@@ -355,7 +359,7 @@ static services::Status buildBallTree(const algorithmFPType * data, DAAL_INT * p
 
     // Ties can put almost every point on one side and make the depth linear, so such a split
     // goes at the median of how much closer each point is to the center than to the far pivot.
-    const DAAL_INT minSide = count / 8;
+    const DAAL_INT minSide = count / ballTreeMinSplitDivisor;
     if (lo <= minSide || count - lo <= minSide)
     {
         daal::services::internal::TArrayScalable<DAAL_INT, cpu> orderArr(count);
