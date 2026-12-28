@@ -47,6 +47,13 @@
         "oneccl-devel"
       ],
       "groupName": "oneAPI"
+    },
+    {
+      "description": "apt.sh pins the Miniforge installer digests by hand; CI fails until they are added",
+      "matchPackageNames": ["conda-forge/miniforge"],
+      "prBodyNotes": [
+        "**Action needed:** `LinuxMakeGNU_MKL_Conda` fails until the SHA256 digests for {{{newVersion}}} replace the old ones in the `case` table in `.ci/env/apt.sh`:\n```sh\nfor a in x86_64 aarch64; do curl -fsSL https://github.com/conda-forge/miniforge/releases/download/{{{newVersion}}}/Miniforge3-{{{newVersion}}}-Linux-$a.sh.sha256; done\n```"
+      ]
     }
   ],
   "customManagers": [
