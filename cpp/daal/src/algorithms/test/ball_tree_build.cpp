@@ -14,6 +14,7 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <limits>
 #include <vector>
 
 #include "oneapi/dal/test/engine/common.hpp"
@@ -60,6 +61,50 @@ TEST("ball tree stays logarithmically deep when the pivot split is uneven", "[un
     std::vector<bool> seen(n, false);
     for (DAAL_INT i = 0; i < n; i++) seen[pointIndices[i]] = true;
     for (DAAL_INT i = 0; i < n; i++) REQUIRE(seen[i]);
+}
+
+TEST("ball tree split key stays ordered when both distances overflow", "[unit]")
+{
+    const double inf = std::numeric_limits<double>::infinity();
+    REQUIRE(ballSplitKey<double, DAAL_BASE_CPU>(inf, inf) == 0.0);
+    REQUIRE(ballSplitKey<double, DAAL_BASE_CPU>(inf, 1.0) == inf);
+    REQUIRE(ballSplitKey<double, DAAL_BASE_CPU>(1.0, inf) == -inf);
+    REQUIRE(ballSplitKey<double, DAAL_BASE_CPU>(1.0, 3.0) == -2.0);
+}
+
+TEST("ball tree median split orders points whose distances overflow", "[unit]")
+{
+    // Every distance from the center and the far pivot to the middle rows overflows, so their keys
+    // would be inf - inf; the center must still go left of the far pivot.
+    const double m     = 1.5e308;
+    const DAAL_INT n   = 16;
+    const size_t nCols = 2;
+    std::vector<double> data(n * nCols);
+    data[0] = m;
+    data[1] = m;
+    data[2] = -m;
+    data[3] = -m;
+    for (DAAL_INT i = 2; i < n; i++)
+    {
+        data[i * nCols]     = m;
+        data[i * nCols + 1] = -m;
+    }
+
+    std::vector<DAAL_INT> pointIndices(n);
+    for (DAAL_INT i = 0; i < n; i++) pointIndices[i] = i;
+    std::vector<BallNode<double> > nodes(4 * n);
+    DAAL_INT nextNode = 0;
+    const services::Status status =
+        buildBallTree<double, DAAL_BASE_CPU>(data.data(), pointIndices.data(), 0, n, nCols, nodes.data(), nextNode, 1, ManhattanDist<double> {});
+    REQUIRE(status.ok());
+
+    const DAAL_INT mid = nodes[nodes[0].left].pointEnd;
+    REQUIRE(mid == n / 2);
+    std::vector<DAAL_INT> position(n, -1);
+    for (DAAL_INT i = 0; i < n; i++) position[pointIndices[i]] = i;
+    for (DAAL_INT i = 0; i < n; i++) REQUIRE(position[i] >= 0);
+    REQUIRE(position[1] < mid);
+    REQUIRE(position[0] >= mid);
 }
 
 } // namespace daal::algorithms::hdbscan::internal

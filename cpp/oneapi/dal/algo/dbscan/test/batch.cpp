@@ -341,14 +341,18 @@ TEMPLATE_LIST_TEST_M(dbscan_batch_test,
         double degree;
         double epsilon;
     };
-    // A ball far from the query, whose distance rounds by more than epsilon; and a Minkowski
-    // epsilon whose power underflows.
+    // A ball far from the query, whose distance rounds by more than epsilon; a Minkowski epsilon
+    // whose power underflows; and float rows the norm expansion would put at distance 0.
     const rounding_case c = GENERATE(
         rounding_case{ { float_t(-4), float_t(-5), float_t(100000000), float_t(-100000008) },
                        distance_metric::manhattan,
                        2.0,
                        1.0 },
-        rounding_case{ { 0, float_t(0.1) }, distance_metric::minkowski, 100.0, 0.01 });
+        rounding_case{ { 0, float_t(0.1) }, distance_metric::minkowski, 100.0, 0.01 },
+        rounding_case{ { float_t(16777216), float_t(16777218) },
+                       distance_metric::euclidean,
+                       2.0,
+                       0.5 });
     const bool mem_save_mode = GENERATE(false, true);
     CAPTURE(static_cast<int>(c.metric), mem_save_mode);
 

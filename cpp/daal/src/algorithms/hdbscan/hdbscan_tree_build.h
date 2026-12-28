@@ -24,6 +24,7 @@
 #include <algorithm>
 
 #include "src/algorithms/hdbscan/hdbscan_distance_utils.h"
+#include "src/externals/service_math.h"
 #include "src/externals/service_memory.h"
 #include "src/services/service_arrays.h"
 #include "src/services/service_data_utils.h"
@@ -240,6 +241,17 @@ static DAAL_INT blockDistsAndArgmax(const algorithmFPType * pivotPt, const algor
     return argmaxArray<algorithmFPType, cpu>(outDists, count);
 }
 
+/// How much closer a point is to the ball center than to the far pivot, the key of the median split.
+///
+/// Both distances can overflow to infinity for finite data; such a point has no side and gets 0,
+/// since a NaN key would break the ordering `std::nth_element` needs.
+template <typename algorithmFPType, CpuType cpu>
+inline algorithmFPType ballSplitKey(algorithmFPType toCenter, algorithmFPType toFarPivot)
+{
+    const algorithmFPType key = toCenter - toFarPivot;
+    return daal::internal::MathInst<algorithmFPType, cpu>::sIsNaN(key) ? algorithmFPType(0) : key;
+}
+
 /// Recursively build a ball-tree node for `pointIndices[begin..end)`.
 ///
 /// The center is the point farthest from the first point, the radius its largest distance, and
@@ -351,7 +363,7 @@ static services::Status buildBallTree(const algorithmFPType * data, DAAL_INT * p
         DAAL_CHECK_MALLOC(order);
         for (DAAL_INT i = 0; i < count; i++)
         {
-            d2[i] -= d3[i];
+            d2[i]    = ballSplitKey<algorithmFPType, cpu>(d2[i], d3[i]);
             order[i] = i;
         }
         mid = begin + count / 2;
