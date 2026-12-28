@@ -23,6 +23,7 @@
 
 #include "src/algorithms/hdbscan/hdbscan_tree_build.h"
 #include "src/algorithms/service_kernel_math.h"
+#include "src/data_management/finiteness_checker.h"
 #include "src/data_management/service_numeric_table.h"
 #include "src/services/service_arrays.h"
 #include "src/threading/threading.h"
@@ -65,9 +66,11 @@ public:
     /// @param[in] metric   L_p distance of the fit; cosine is not supported
     /// @param[in] degree   Minkowski degree
     /// @param[in] leafSize Maximum number of points in a leaf
+    /// @param[out] finite  Whether every value of `table` is finite; the tree is not built otherwise
     services::Status build(const NumericTable * table, NeighborhoodSearch search, algorithms::internal::PairwiseDistanceType metric, double degree,
-                           size_t leafSize)
+                           size_t leafSize, bool & finite)
     {
+        finite  = true;
         _search = search;
         _metric = metric;
         _degree = degree;
@@ -79,6 +82,9 @@ public:
         DAAL_CHECK_BLOCK_STATUS(_rows);
         _data                     = _rows.get();
         const FPType * const data = _data;
+        // Non-finite values break the ordering the tree builders sort and partition by.
+        finite = !data_management::internal::valuesAreNotFinite(data, _nRows * _nCols, false);
+        if (!finite) return services::Status();
 
         _pointIndices.reset(_nRows);
         DAAL_CHECK_MALLOC(_pointIndices.get());

@@ -15,6 +15,7 @@
 *******************************************************************************/
 
 #include <array>
+#include <limits>
 #include <type_traits>
 
 #include "oneapi/dal/algo/dbscan/test/fixture.hpp"
@@ -376,6 +377,48 @@ TEMPLATE_LIST_TEST_M(dbscan_batch_test,
     const auto brute_flags = row_accessor<const std::int32_t>(brute.get_core_flags()).pull();
     for (std::int64_t i = 0; i < row_count; i++) {
         CAPTURE(i);
+        REQUIRE(tree_flags[i] == brute_flags[i]);
+    }
+}
+
+TEMPLATE_LIST_TEST_M(dbscan_batch_test,
+                     "dbscan tree methods give the brute-force result on NaN data",
+                     "[dbscan][batch]",
+                     dbscan_tree_types) {
+    SKIP_IF(this->not_float64_friendly());
+    using float_t = std::tuple_element_t<0, TestType>;
+    using method_t = std::tuple_element_t<1, TestType>;
+
+    const float_t nan = std::numeric_limits<float_t>::quiet_NaN();
+    std::vector<float_t> x = { 0, nan, float_t(0.5), 10, nan, float_t(10.5), 11, 1 };
+    const std::int64_t row_count = std::int64_t(x.size());
+    const auto x_table = homogen_table::wrap(x.data(), row_count, 1);
+    const bool mem_save_mode = GENERATE(false, true);
+    CAPTURE(mem_save_mode);
+
+    constexpr double epsilon = 1.0;
+    constexpr std::int64_t min_observations = 2;
+    const auto options = result_options::responses | result_options::core_flags |
+                         result_options::core_observation_indices;
+    const auto brute_desc =
+        dbscan::descriptor<float_t, dbscan::method::brute_force>(epsilon, min_observations)
+            .set_mem_save_mode(true)
+            .set_result_options(options);
+    const auto tree_desc = dbscan::descriptor<float_t, method_t>(epsilon, min_observations)
+                               .set_mem_save_mode(mem_save_mode)
+                               .set_leaf_size(1)
+                               .set_result_options(options);
+    const auto brute = te::compute(this->get_policy(), brute_desc, x_table, table{});
+    const auto tree = te::compute(this->get_policy(), tree_desc, x_table, table{});
+
+    REQUIRE(tree.get_cluster_count() == brute.get_cluster_count());
+    const auto tree_responses = row_accessor<const std::int32_t>(tree.get_responses()).pull();
+    const auto brute_responses = row_accessor<const std::int32_t>(brute.get_responses()).pull();
+    const auto tree_flags = row_accessor<const std::int32_t>(tree.get_core_flags()).pull();
+    const auto brute_flags = row_accessor<const std::int32_t>(brute.get_core_flags()).pull();
+    for (std::int64_t i = 0; i < row_count; i++) {
+        CAPTURE(i);
+        REQUIRE(tree_responses[i] == brute_responses[i]);
         REQUIRE(tree_flags[i] == brute_flags[i]);
     }
 }

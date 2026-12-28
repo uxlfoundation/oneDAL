@@ -243,7 +243,8 @@ static DAAL_INT blockDistsAndArgmax(const algorithmFPType * pivotPt, const algor
 /// Recursively build a ball-tree node for `pointIndices[begin..end)`.
 ///
 /// The center is the point farthest from the first point, the radius its largest distance, and
-/// points closer to the center than to the point farthest from it go left. Subtrees are built
+/// points closer to the center than to the point farthest from it go left, or the closer half when
+/// that leaves either side with at most an eighth of the points. Subtrees are built
 /// sequentially, so the node layout is the same on every run.
 ///
 /// @tparam algorithmFPType Floating-point type
@@ -340,10 +341,23 @@ static services::Status buildBallTree(const algorithmFPType * data, DAAL_INT * p
     }
     DAAL_INT mid = begin + lo;
 
-    // Ensure both sides are non-empty
-    if (mid == begin || mid == end)
+    // Ties can put almost every point on one side and make the depth linear, so such a split
+    // goes at the median of how much closer each point is to the center than to the far pivot.
+    const DAAL_INT minSide = count / 8;
+    if (lo <= minSide || count - lo <= minSide)
     {
+        daal::services::internal::TArrayScalable<DAAL_INT, cpu> orderArr(count);
+        DAAL_INT * const order = orderArr.get();
+        DAAL_CHECK_MALLOC(order);
+        for (DAAL_INT i = 0; i < count; i++)
+        {
+            d2[i] -= d3[i];
+            order[i] = i;
+        }
         mid = begin + count / 2;
+        std::nth_element(order, order + count / 2, order + count, [&](DAAL_INT a, DAAL_INT b) { return d2[a] < d2[b] || (d2[a] == d2[b] && a < b); });
+        for (DAAL_INT i = 0; i < count; i++) order[i] = pointIndices[begin + order[i]];
+        for (DAAL_INT i = 0; i < count; i++) pointIndices[begin + i] = order[i];
     }
 
     // Uneven partitions recurse deeply, so no ancestor keeps its scratch while the subtrees build.

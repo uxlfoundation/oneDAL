@@ -535,6 +535,7 @@ public:
 
     services::Status queryFull(Neighborhood<FPType, cpu> * neighs, bool doReset = false)
     {
+        DAAL_CHECK_STATUS_VAR(prepareTree());
         if (_search != NeighborhoodSearch::bruteForce) return queryTree(nullptr, _inTable->getNumberOfRows(), neighs, doReset);
         services::SharedPtr<PairwiseDistances<FPType, cpu> > metric(createPairwiseDistances<FPType, cpu>(*_inTable, *_outTable, _metric, (double)_p));
         DAAL_CHECK_MALLOC(metric.get());
@@ -543,6 +544,7 @@ public:
 
     services::Status query(size_t * indices, size_t n, Neighborhood<FPType, cpu> * neighs, bool doReset = false)
     {
+        DAAL_CHECK_STATUS_VAR(prepareTree());
         if (_search != NeighborhoodSearch::bruteForce) return queryTree(indices, n, neighs, doReset);
         // The same engine as `queryFull`, so both paths share `poweredEpsilon`.
         services::SharedPtr<PairwiseDistances<FPType, cpu> > metric(createPairwiseDistances<FPType, cpu>(*_inTable, *_outTable, _metric, (double)_p));
@@ -574,17 +576,23 @@ private:
         return poweredDistance<FPType, cpu>(_metric, _p, a, b, dim, scratch) <= epsP;
     }
 
+    /// Build the tree on the first query. Non-finite data go to brute force, which leaves such rows out of the neighborhoods.
+    services::Status prepareTree()
+    {
+        if (_search == NeighborhoodSearch::bruteForce || _treeBuilt) return services::Status();
+        bool finite = true;
+        DAAL_CHECK_STATUS_VAR(_tree.build(_outTable, _search, _metric, (double)_p, _leafSize, finite));
+        _treeBuilt = true;
+        if (!finite) _search = NeighborhoodSearch::bruteForce;
+        return services::Status();
+    }
+
     /// Find the neighborhoods of the `n` rows `indices` of the input table, or of its first `n`
     /// rows when `indices` is null, through the tree. Each candidate the tree returns is checked
     /// against the powered epsilon, as in brute force.
     services::Status queryTree(const size_t * indices, size_t n, Neighborhood<FPType, cpu> * neighs, bool doReset)
     {
         if (_outTable->getNumberOfRows() == 0) return services::Status();
-        if (!_treeBuilt)
-        {
-            DAAL_CHECK_STATUS_VAR(_tree.build(_outTable, _search, _metric, (double)_p, _leafSize));
-            _treeBuilt = true;
-        }
 
         const size_t dim     = _inTable->getNumberOfColumns();
         const size_t outDim  = _outTable->getNumberOfColumns();
