@@ -24,6 +24,7 @@
 #include "src/services/service_arrays.h"
 #include "src/services/service_data_utils.h"
 #include "src/services/service_defines.h"
+#include "src/services/service_profiler.h"
 #include "src/threading/threading.h"
 
 namespace daal
@@ -123,7 +124,7 @@ static services::Status computeMedoids(const algorithmFPType * data, const int *
     size_t * members = membersArr.get();
     size_t * fill    = fillArr.get();
     DAAL_CHECK_MALLOC(members && fill);
-    for (size_t k = 0; k < nClusters; k++) fill[k] = offsets[k];
+    daal::services::internal::daal_memcpy_s(fill, nClusters * sizeof(size_t), offsets, nClusters * sizeof(size_t));
     for (size_t i = 0; i < nRows; i++)
     {
         if (labels[i] >= 0 && static_cast<size_t>(labels[i]) < nClusters) members[fill[labels[i]]++] = i;
@@ -224,6 +225,7 @@ static services::Status computeMedoids(const algorithmFPType * data, const int *
     });
     DAAL_CHECK_SAFE_STATUS();
 
+    const size_t rowBytes = nCols * sizeof(algorithmFPType);
     for (size_t k = 0; k < nClusters; k++)
     {
         if (offsets[k] == offsets[k + 1]) continue;
@@ -233,7 +235,7 @@ static services::Status computeMedoids(const algorithmFPType * data, const int *
             if (scores[q] < scores[best]) best = q;
         }
         const algorithmFPType * src = data + members[best] * nCols;
-        for (size_t d = 0; d < nCols; d++) medoids[k * nCols + d] = src[d];
+        daal::services::internal::daal_memcpy_s(medoids + k * nCols, rowBytes, src, rowBytes);
     }
     return services::Status();
 }
@@ -263,6 +265,7 @@ services::Status HDBSCANCentersKernel<algorithmFPType, cpu>::compute(const Numer
     {
         WriteOnlyRows<algorithmFPType, cpu> centroidRows(ntCentroids, 0, nClusters);
         DAAL_CHECK_BLOCK_STATUS(centroidRows);
+        DAAL_PROFILER_TASK(hdbscan.compute_centroids);
         services::Status status;
         DAAL_CHECK_STATUS(status, (computeCentroids<algorithmFPType, cpu>(data, labels, weights, nRows, nCols, nClusters, centroidRows.get())));
     }
@@ -270,6 +273,7 @@ services::Status HDBSCANCentersKernel<algorithmFPType, cpu>::compute(const Numer
     {
         WriteOnlyRows<algorithmFPType, cpu> medoidRows(ntMedoids, 0, nClusters);
         DAAL_CHECK_BLOCK_STATUS(medoidRows);
+        DAAL_PROFILER_TASK(hdbscan.compute_medoids);
         services::Status status;
         DAAL_CHECK_STATUS(status, (computeMedoids<algorithmFPType, cpu>(data, labels, weights, nRows, nCols, nClusters, pairwiseDistance,
                                                                         minkowskiDegree, medoidRows.get())));

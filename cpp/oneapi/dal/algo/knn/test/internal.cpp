@@ -14,10 +14,12 @@
 * limitations under the License.
 *******************************************************************************/
 
+#include <algorithm>
+#include <vector>
+
 #include "oneapi/dal/algo/knn/test/fixture.hpp"
 #include "oneapi/dal/detail/cpu.hpp" // detect_cpu_features
-
-#include "daal/src/services/service_defines.h" // daal_set_float32_matmul_precision
+#include "oneapi/dal/test/engine/float32_matmul_precision.hpp"
 
 namespace oneapi::dal::knn::test {
 
@@ -50,14 +52,39 @@ TEMPLATE_LIST_TEST_M(knn_batch_test,
 
     const auto knn_desc = this->get_descriptor(train_row_count, 1);
 
-    daal_set_float32_matmul_precision(daal::internal::Float32MatmulPrecision::require_bf16);
+    const te::scoped_float32_matmul_precision precision{
+        daal::internal::Float32MatmulPrecision::require_bf16
+    };
 
     auto train_result = this->train(knn_desc, x_train_table, y_train_table);
     auto infer_result = this->infer(knn_desc, x_infer_table, train_result.get_model());
 
     this->exact_nearest_indices_check(x_train_table, x_infer_table, infer_result);
+}
 
-    daal_set_float32_matmul_precision(daal::internal::Float32MatmulPrecision::strict);
+TEMPLATE_LIST_TEST_M(knn_batch_test,
+                     "BF16 distance blocks preserve nearest indices across repeated calls",
+                     "[synthetic-dataset][knn][integration][batch][test]",
+                     knn_bf_cls_float_only) {
+    SKIP_IF(this->get_policy().is_gpu());
+    SKIP_IF(!(oneapi::dal::detail::detect_cpu_features() &
+              uint64_t(oneapi::dal::detail::cpu_feature::amx_bf16)));
+    constexpr std::int64_t n = 513, d = 64;
+    std::vector<float> x(n * d, 3.f), y(n * d, 1.f);
+    std::fill_n(x.begin(), d, 1.f);
+    std::fill_n(x.begin() + d, d, 1.25f);
+    std::fill_n(x.end() - d, d, 2.f);
+    std::fill_n(y.end() - d, d, 2.f);
+    const auto train = homogen_table::wrap(x.data(), n, d);
+    const auto query = homogen_table::wrap(y.data(), n, d);
+    const auto desc = this->get_descriptor(n, 1);
+    const te::scoped_float32_matmul_precision precision{
+        daal::internal::Float32MatmulPrecision::require_bf16
+    };
+    const auto model = this->train(desc, train, this->arange(n)).get_model();
+    for (int i = 0; i < 3; ++i) {
+        this->exact_nearest_indices_check(train, query, this->infer(desc, query, model));
+    }
 }
 
 } // namespace oneapi::dal::knn::test

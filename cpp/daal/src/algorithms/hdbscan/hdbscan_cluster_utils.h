@@ -24,6 +24,7 @@
 #include "src/services/service_arrays.h"
 #include "src/services/service_data_utils.h"
 #include "src/services/service_defines.h"
+#include "src/services/service_profiler.h"
 #include "src/threading/threading.h"
 
 namespace daal
@@ -75,6 +76,7 @@ static services::Status sortMstEdges(DAAL_INT * mstFrom, DAAL_INT * mstTo, algor
 
     DAAL_CHECK_MALLOC(pairs && sortedFrom && sortedTo);
 
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < edgeCount; i++)
     {
         pairs[i].key   = mstWeights[i];
@@ -84,6 +86,7 @@ static services::Status sortMstEdges(DAAL_INT * mstFrom, DAAL_INT * mstTo, algor
     // IdxValType orders by key, then by index.
     daal::parallel_sort<algorithmFPType>(pairs, pairs + edgeCount);
 
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < edgeCount; i++)
     {
         const size_t src = pairs[i].index;
@@ -294,6 +297,7 @@ template <typename algorithmFPType, CpuType cpu>
 static void dumpSingleLinkageTree(size_t nRows, size_t edgeCount, const DAAL_INT * nodeSize, const DAAL_INT * leftChild, const DAAL_INT * rightChild,
                                   const algorithmFPType * nodeWeight, algorithmFPType * tree)
 {
+    PRAGMA_OMP_SIMD
     for (size_t e = 0; e < edgeCount; e++)
     {
         const size_t nid    = nRows + e;
@@ -657,7 +661,7 @@ static services::Status applyClusterSelectionEpsilon(const CondensedEdge * conde
         picked[target]   = true;
         isTarget[target] = true;
     }
-    for (DAAL_INT c = 0; c < nClusters; c++) isSelected[c] = picked[c];
+    daal::services::internal::daal_memcpy_s(isSelected, nClusters * sizeof(bool), picked, nClusters * sizeof(bool));
     return services::Status();
 }
 
@@ -822,6 +826,7 @@ static services::Status selectClusters(const CondensedEdge * condensed, const al
 static void resolveClusterLabels(DAAL_INT rootCid, DAAL_INT nClusters, const bool * isSelected, const int * clusterLabel,
                                  const DAAL_INT * clusterParent, int * resolvedLabel)
 {
+    PRAGMA_OMP_SIMD
     for (DAAL_INT c = 0; c < rootCid; c++) resolvedLabel[c] = -1;
     for (DAAL_INT c = rootCid; c < nClusters; c++)
     {
@@ -847,6 +852,7 @@ static void resolveClusterLabels(DAAL_INT rootCid, DAAL_INT nClusters, const boo
 static void resolveSelectedAncestors(DAAL_INT rootCid, DAAL_INT nClusters, const bool * isSelected, const DAAL_INT * clusterParent,
                                      DAAL_INT * resolvedCluster)
 {
+    PRAGMA_OMP_SIMD
     for (DAAL_INT c = 0; c < rootCid; c++) resolvedCluster[c] = -1;
     for (DAAL_INT c = rootCid; c < nClusters; c++)
     {
@@ -928,6 +934,7 @@ static services::Status computeMembershipProbabilities(const CondensedEdge * con
 /// @param[out] dendroParent Parent id per node (-1 for root and unused slots), length `totalNodes`
 static void buildDendroParent(const DAAL_INT * leftChild, const DAAL_INT * rightChild, size_t nRows, size_t totalNodes, DAAL_INT * dendroParent)
 {
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < totalNodes; i++) dendroParent[i] = -1;
     for (size_t nid = nRows; nid < totalNodes; nid++)
     {
@@ -1084,6 +1091,7 @@ static services::Status labelPoints(const CondensedEdge * condensed, const algor
     DAAL_CHECK_MALLOC(resolvedLabel);
     resolveClusterLabels(rootCid, nClusters, isSelected, clusterLabel, clusterParent, resolvedLabel);
 
+    PRAGMA_OMP_SIMD
     for (size_t i = 0; i < nRows; i++)
     {
         const DAAL_INT c = pointFellFrom[i];
@@ -1169,6 +1177,7 @@ services::Status sortMstAndExtractClusters(DAAL_INT * mstFrom, DAAL_INT * mstTo,
                                            double clusterSelectionEpsilon = 0.0, size_t maxClusterSize = 0, algorithmFPType * probabilities = nullptr,
                                            algorithmFPType * singleLinkageTree = nullptr)
 {
+    DAAL_PROFILER_TASK(hdbscan.sort_mst_and_extract_clusters);
     labelCounter = 0;
     // `edgeCount` and `totalNodes` below wrap for `nRows == 0` and then become allocation lengths.
     if (nRows == 0)
@@ -1178,7 +1187,11 @@ services::Status sortMstAndExtractClusters(DAAL_INT * mstFrom, DAAL_INT * mstTo,
     const size_t edgeCount  = nRows - 1;
     const size_t totalNodes = 2 * nRows - 1;
 
-    services::Status status = sortMstEdges<algorithmFPType, cpu>(mstFrom, mstTo, mstWeights, edgeCount);
+    services::Status status;
+    {
+        DAAL_PROFILER_TASK(hdbscan.sort_mst);
+        status = sortMstEdges<algorithmFPType, cpu>(mstFrom, mstTo, mstWeights, edgeCount);
+    }
     DAAL_CHECK_STATUS_VAR(status);
 
     TArray<DAAL_INT, cpu> nodeSizeArr(totalNodes);
@@ -1192,8 +1205,11 @@ services::Status sortMstAndExtractClusters(DAAL_INT * mstFrom, DAAL_INT * mstTo,
     DAAL_CHECK_MALLOC(nodeSize && leftChild && rightChild && nodeWeight);
 
     DAAL_INT root = -1;
-    status        = buildDendrogramFromSortedMst<algorithmFPType, cpu>(mstFrom, mstTo, mstWeights, nRows, edgeCount, nodeSize, leftChild, rightChild,
-                                                                       nodeWeight, totalNodes, root);
+    {
+        DAAL_PROFILER_TASK(hdbscan.build_dendrogram);
+        status = buildDendrogramFromSortedMst<algorithmFPType, cpu>(mstFrom, mstTo, mstWeights, nRows, edgeCount, nodeSize, leftChild, rightChild,
+                                                                    nodeWeight, totalNodes, root);
+    }
     DAAL_CHECK_STATUS_VAR(status);
 
     if (root < 0)
@@ -1234,8 +1250,11 @@ services::Status sortMstAndExtractClusters(DAAL_INT * mstFrom, DAAL_INT * mstTo,
 
     const DAAL_INT mcs = static_cast<DAAL_INT>(minClusterSize);
     size_t nCondensed  = 0;
-    status = buildCondensedTree<algorithmFPType, cpu>(root, nRows, mcs, nodeSize, leftChild, rightChild, nodeWeight, dendroToCluster, condensed,
-                                                      condensedLambda, nextCid, nCondensed);
+    {
+        DAAL_PROFILER_TASK(hdbscan.build_condensed_tree);
+        status = buildCondensedTree<algorithmFPType, cpu>(root, nRows, mcs, nodeSize, leftChild, rightChild, nodeWeight, dendroToCluster, condensed,
+                                                          condensedLambda, nextCid, nCondensed);
+    }
     DAAL_CHECK_STATUS_VAR(status);
 
     const DAAL_INT nClusters = nextCid;
@@ -1245,10 +1264,14 @@ services::Status sortMstAndExtractClusters(DAAL_INT * mstFrom, DAAL_INT * mstTo,
     bool * isSelected = isSelectedArr.get();
     DAAL_CHECK_MALLOC(isSelected);
 
-    status = selectClusters<algorithmFPType, cpu>(condensed, condensedLambda, nCondensed, nRows, nClusters, rootCid, mcs, maxClusterSize,
-                                                  clusterSelection, allowSingleCluster, clusterSelectionEpsilon, isSelected);
+    {
+        DAAL_PROFILER_TASK(hdbscan.select_clusters);
+        status = selectClusters<algorithmFPType, cpu>(condensed, condensedLambda, nCondensed, nRows, nClusters, rootCid, mcs, maxClusterSize,
+                                                      clusterSelection, allowSingleCluster, clusterSelectionEpsilon, isSelected);
+    }
     DAAL_CHECK_STATUS_VAR(status);
 
+    DAAL_PROFILER_TASK(hdbscan.label_points);
     return labelPoints<algorithmFPType, cpu>(condensed, condensedLambda, nCondensed, nRows, leftChild, rightChild, dendroToCluster, isSelected,
                                              nClusters, rootCid, allowSingleCluster, clusterSelectionEpsilon, assignments, probabilities,
                                              labelCounter);

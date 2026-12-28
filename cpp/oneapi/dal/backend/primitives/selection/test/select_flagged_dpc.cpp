@@ -226,7 +226,9 @@ TEMPLATE_LIST_TEST_M(select_flagged_test,
                      "[select flagged]",
                      select_flagged_types) {
     SKIP_IF(this->not_float64_friendly());
-    std::int64_t elem_count = GENERATE_COPY(2, 15, 16000);
+    // Sizes that are not multiples of the work-group size exercise the partial groups.
+    // 4097 is the first size past the 256-group cap, so a group loops over several blocks.
+    std::int64_t elem_count = GENERATE_COPY(2, 15, 17, 33, 4097);
 
     auto [val, mask] = this->allocate_arrays(elem_count);
     this->fill_uniform(val, mask, -25., 25.);
@@ -239,7 +241,9 @@ TEMPLATE_LIST_TEST_M(select_flagged_index_test,
                      "[select flagged]",
                      select_flagged_index_types) {
     SKIP_IF(this->not_float64_friendly());
-    std::int64_t elem_count = GENERATE_COPY(2, 15, 16000);
+    // Sizes that are not multiples of the work-group size exercise the partial groups.
+    // 4097 is the first size past the 256-group cap, so a group loops over several blocks.
+    std::int64_t elem_count = GENERATE_COPY(2, 15, 17, 33, 4097);
 
     auto [val, mask] = this->allocate_arrays(elem_count);
     this->fill_uniform(val, mask);

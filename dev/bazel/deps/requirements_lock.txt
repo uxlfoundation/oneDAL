@@ -18,52 +18,52 @@
 # variable (MKLROOT, TBBROOT, DPL_ROOT, MPIROOT, CCL_ROOT) is not set. Read by `pypi_packages` in
 # dev/bazel/repos.bzl; Renovate bumps the versions and rewrites the hashes.
 # Each package lists the hashes of all its wheels (Linux and Windows).
-mkl-static==2026.2.2 \
-    --hash=sha256:0c61c8d1c867b67d2bc09fa03a8e8a469e20561958d5d42d041bfe0ceddc6ad7 \
-    --hash=sha256:e2cdb72c2f92e8ac59294af4dcd414d4ebe9efbf350fd63fd246e8caf2ad24df
-mkl-include==2026.2.2 \
-    --hash=sha256:17cc4f5c337b1f2590b6a99b29750418095b2489104a1861fa180bf1aa4d8ac0 \
-    --hash=sha256:762afb620d21584d2e74021a22ac84779279a5b40977aae11f3754cc65453448
-mkl==2026.2.2 \
-    --hash=sha256:70703b7420be0da05cf7d7dc84f910e2ef9c49479bd850d423389c19b9ac3c58 \
-    --hash=sha256:da6a4d229212bd108929feab917e250bbed701320b84fdec47676e313c4e6152
-mkl-devel==2026.2.2 \
-    --hash=sha256:90996ba02230e67651c2191cb3983fa146f24acc52b535cc1b79163280d418aa \
-    --hash=sha256:be255260f8651bdec6043fb92a1c7523b818da29108b61d0273464d81e7a7a38
-onemkl-sycl-include==2026.2.2 \
-    --hash=sha256:1a1475894b57297f7249fa3ef294327ecf3f6c6c8e6581ff468914ff9d59e64e \
-    --hash=sha256:65419afc75d0bb80a5aec794383e2649c84533070fdee0b165e555012fc4d214
-onemkl-sycl-blas==2026.2.2 \
-    --hash=sha256:96522648fd49073e3fc34b348efe6002e200d3d287f0fa96e20b7e11628895af \
-    --hash=sha256:c1980d91f28404a7fb92c8f129538c13f3f24d9e56348ac2a97d6335d957125f
-onemkl-sycl-lapack==2026.2.2 \
-    --hash=sha256:60b3c48c086ab0bc2fae4cf408e3c9cd460689cb14be91f2b9a3681fef994f63 \
-    --hash=sha256:8381747ef4486fc882b713084b1adf83a0e5528bc335ccd7fe9c479a17d653bc
-onemkl-sycl-sparse==2026.2.2 \
-    --hash=sha256:61e990e6c1dac758228f2ee27acad81b2c0a69176c184368b8728e8506b33c03 \
-    --hash=sha256:dd3e565f712361c74a9eec7656b24fdfec610ced4f08a976cd89a2fb4d7a1780
-onemkl-sycl-rng==2026.2.2 \
-    --hash=sha256:0c6a231e7f5c4b7133b8eb8954117c8b87a5ff36e132d232f41ddabfe8b024d9 \
-    --hash=sha256:1235b027fd23791d6de77ce4b8cfa5ed2325832a6b49ee3a87c43fa476e33d95
-tbb==2023.2.0 \
-    --hash=sha256:7d80615b6e970f11671fa05b6eaa9483ac864fbfe525ac280271a78b37870b7c \
-    --hash=sha256:b39121cbdaff350fc61a448766cbb26807c523491d66e364838c9feeb3c6a0eb
-tbb-devel==2023.2.0 \
-    --hash=sha256:1655eb481004cadd2dbfdd98e98f43513a73a7f45c42076e6fc0f2abd424a459 \
-    --hash=sha256:83d004c948614a3d36c10e19e10f9620eeee927cc68cee29442b94ec609e31d0
-onedpl-devel==2022.14.0 \
-    --hash=sha256:03b09fc9be4d167a78fc0451f4b9bfb839222d90192a5360fa142a6577d1c5f3 \
-    --hash=sha256:41b153353e06af8cb7466f94baf5f237cc75982b7513ae8bbe4f28be2f80414a
-impi-rt==2021.19.3 \
-    --hash=sha256:2c4aa4b47f4071a1d2097fb5ab824df51b49d66d65d9cc7e8a7013c42e20eb3d \
-    --hash=sha256:af1da175089edc230759484862fd865a99c3835d534c02649ab1eff8ef72b2bf
-impi-devel==2021.19.3 \
-    --hash=sha256:271aa3d94552643a2661da5fcd86837cb9cc745733f3362f80245c3c9404772c \
-    --hash=sha256:ab4fbb65df0c704568fe5a5e96898e2225581a69188d5e00b9d541e47fe156ff
-modified-libfabric==2.6.14 \
-    --hash=sha256:3f631950a2c926467b3ce54abe9269663669a3bac931917570e10230674d4b7d \
-    --hash=sha256:7d5a34b8a0f62209156ce33f96a681f3a61de81beae2b556dcd19d43e004665c
-oneccl==2022.2.3 \
-    --hash=sha256:96e8e2b5ccc089d8a9c3c944db44c3145dc78e25282211b0d0d5e90c3a703bb1
-oneccl-devel==2022.2.3 \
-    --hash=sha256:d3ff52a7dcf7a06f8e8df096ba569edb43d153bbaa512b97b328110182c2a0ef
+mkl-static==2026.3.0 \
+    --hash=sha256:67d4c83da4acabdaf88c27b5779146642d8f615827fcc1c066739c622a516652 \
+    --hash=sha256:a4ec9e4a7acef6edd73085f442b20508dc494a22cc6035307240cda3f619fd97
+mkl-include==2026.3.0 \
+    --hash=sha256:227f158fbe93a2da1ad252d5ad37a082189355a5099a70f237818702daedcabd \
+    --hash=sha256:24e8e5d3b5cd8b9abce50838c7a73629151d5d0e34162b94b985cec918e4f3d8
+mkl==2026.3.0 \
+    --hash=sha256:8ace7c0fe1681d6edd5e88caec97cea52cc573a82edbfefeb6ef263bb4e88034 \
+    --hash=sha256:f8bc30732ace86d56da9665d8d6261f110242affb43eadf14d603f19089d28f3
+mkl-devel==2026.3.0 \
+    --hash=sha256:424e7349468fe9fab8f63ec81ab235b4a6874a0989e38e9254f08b3ac99697ee \
+    --hash=sha256:7d51745f29ddd559dd75904b4b4b75464ab52fcb20a705e15e5389cfde3af2b7
+onemkl-sycl-include==2026.3.0 \
+    --hash=sha256:c702c33dfbaaad23ce9ff25af65ae99217f441eda5193385ff1ef31516875dba \
+    --hash=sha256:ccfcc6d90da390cb8e2b3c4f264cde3ee26fd8ef1fec77c42145d2e1c82b1b65
+onemkl-sycl-blas==2026.3.0 \
+    --hash=sha256:a66d06174612a1abf41e2c0ebef3e6da5b2d5db8e3ee1d4d22b15bb1c07f5a53 \
+    --hash=sha256:dd719fb91e3b6d74c5bc4dff5e4f3740f3116ea9e6988c1bf6e5ac82ae3dbcf8
+onemkl-sycl-lapack==2026.3.0 \
+    --hash=sha256:540fc74c6651614baa4d870e3d9108ee5ce74b15af69bf7dd4ba1ac47c9b8d00 \
+    --hash=sha256:ae904debebaf83280a4f685905dbc7fa410f8d07b0289594dbccf019bb4aa677
+onemkl-sycl-sparse==2026.3.0 \
+    --hash=sha256:4b7ecb911d00a11badd01103a6516db37887210fc70fdb183275eb6abb82b81e \
+    --hash=sha256:b300ad872a99cd5befeba41c97c85b748f3ac08ccb7e5dbb8e6bd52033a62ff2
+onemkl-sycl-rng==2026.3.0 \
+    --hash=sha256:5dab96e6f83e79474cf08436c23f6fb2f7c41685bd003c0baf0020478c9a031c \
+    --hash=sha256:bfaa43d436bae065705551e5c06845f362460905d7c08805146942353477e1ba
+tbb==2023.3.0 \
+    --hash=sha256:5c17113101423a7ca6e6b5054ee45645f552c0c29d55c497d382dadf1bd8060c \
+    --hash=sha256:ad884a8b7b2f7dcc80fbfc995b8d54778a73b1a2cbe7dcf9e867224ccfea25ed
+tbb-devel==2023.3.0 \
+    --hash=sha256:2602d3b4b579f8fe3c462b87fe0c5edb4892662e5c00f8b1ca1bedccabb0103f \
+    --hash=sha256:87e18ca667c56b20c404533f76257efafdb2cbd563ea7c343359f02af1c61d83
+onedpl-devel==2022.15.0 \
+    --hash=sha256:7595dea8e88feb59837cded91abc2eb43101b43d2e0470dc417c8ca1f69fe720 \
+    --hash=sha256:83f81f4dff86e81ce197864a889253103eb5d078236ad874efdd508c7e754c36
+impi-rt==2021.20.0 \
+    --hash=sha256:0868fb40dfbf31c40ad7125253ef0b86bb327287deeeb00e8d5a8e5d36a12b18 \
+    --hash=sha256:f05cb3b440912c9b1d6779a1f4380263acfe9912bf11b6f879b73b689f8dc6dc
+impi-devel==2021.20.0 \
+    --hash=sha256:aa833e79a577af1033aba3adb52e4c3fa49c542fbe15475c36066a1dd578e31d \
+    --hash=sha256:b9d4d03b4057643334ec653776f4892345302ed431055f394650440c677dcf44
+modified-libfabric==2.7.10 \
+    --hash=sha256:d98f9e01900bc73c6ec5e454663f1ea26218575c609e0258e65553ebc58cf19e \
+    --hash=sha256:e1f5720ec02e42aeb6cee1c0e2cf46d19e93955173423fc7ae3bde4874784844
+oneccl==2022.3.0 \
+    --hash=sha256:8b9bdbf1e020f38ff9ea2ad62eaafbc2ec30a3f9f817fe2f4f6cb87d60fefdaa
+oneccl-devel==2022.3.0 \
+    --hash=sha256:29522f4cde0b79728e51cdfecc1d3e372113313f6c271b89dbfb0c601966f10e
