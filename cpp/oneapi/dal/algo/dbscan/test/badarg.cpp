@@ -148,4 +148,26 @@ DBSCAN_BADARG_TEST("accepts weights matching data dimension") {
     REQUIRE_NOTHROW(this->compute(this->get_descriptor(), this->get_data(), this->get_weights()));
 }
 
+DBSCAN_BADARG_TEST("throws if leaf size is less than one") {
+    REQUIRE_THROWS_AS(this->get_descriptor().set_leaf_size(0), domain_error);
+    REQUIRE_NOTHROW(this->get_descriptor().set_leaf_size(1));
+}
+
+using dbscan_tree_types = COMBINE_TYPES((float, double),
+                                        (dbscan::method::kd_tree, dbscan::method::ball_tree));
+
+TEMPLATE_LIST_TEST_M(dbscan_badarg_test,
+                     "tree methods throw for cosine and Minkowski degrees below one",
+                     "[dbscan][badarg]",
+                     dbscan_tree_types) {
+    const auto cosine = this->get_descriptor().set_metric(distance_metric::cosine);
+    REQUIRE_THROWS_AS(this->compute(cosine, this->get_data(), table{}), invalid_argument);
+    const auto low_degree =
+        this->get_descriptor().set_metric(distance_metric::minkowski).set_degree(0.5);
+    REQUIRE_THROWS_AS(this->compute(low_degree, this->get_data(), table{}), invalid_argument);
+    const auto degree_one =
+        this->get_descriptor().set_metric(distance_metric::minkowski).set_degree(1.0);
+    REQUIRE_NOTHROW(this->compute(degree_one, this->get_data(), table{}));
+}
+
 } // namespace oneapi::dal::dbscan::test

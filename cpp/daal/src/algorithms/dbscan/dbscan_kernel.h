@@ -43,19 +43,19 @@ template <typename algorithmFPType, Method method, CpuType cpu>
 class DBSCANBatchKernel : public Kernel
 {
 public:
-    /// `metric` and `degree` are kernel arguments rather than `Parameter` fields so the public
-    /// DAAL `Parameter` layout stays unchanged.
+    /// `metric`, `degree`, `search` and `leafSize` are kernel arguments rather than `Parameter`
+    /// fields so the public DAAL `Parameter` layout stays unchanged.
     services::Status computeNoMemSave(const NumericTable * ntData, const NumericTable * ntWeights, NumericTable * ntAssignments,
                                       NumericTable * ntNClusters, NumericTable * ntCoreIndices, NumericTable * ntCoreObservations,
                                       const Parameter * par,
                                       algorithms::internal::PairwiseDistanceType metric = algorithms::internal::PairwiseDistanceType::euclidean,
-                                      double degree                                     = 2.0);
+                                      double degree = 2.0, NeighborhoodSearch search = NeighborhoodSearch::bruteForce, size_t leafSize = 30);
 
     services::Status computeMemSave(const NumericTable * ntData, const NumericTable * ntWeights, NumericTable * ntAssignments,
                                     NumericTable * ntNClusters, NumericTable * ntCoreIndices, NumericTable * ntCoreObservations,
                                     const Parameter * par,
                                     algorithms::internal::PairwiseDistanceType metric = algorithms::internal::PairwiseDistanceType::euclidean,
-                                    double degree                                     = 2.0);
+                                    double degree = 2.0, NeighborhoodSearch search = NeighborhoodSearch::bruteForce, size_t leafSize = 30);
 
 private:
     services::Status processNeighborhood(size_t clusterId, int * assignments, const Neighborhood<algorithmFPType, cpu> & neigh,
