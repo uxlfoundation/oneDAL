@@ -51,11 +51,11 @@ The following diagram illustrates the computation schema for online processing:
 
 .. figure:: ./images/online-1.png
   :width: 600
-  :alt:
+  :alt: Pass the first data block as a numeric table to the algorithm input and call compute().
 
 .. figure:: ./images/online-2.png
   :width: 600
-  :alt:
+  :alt: Replace the input numeric table with the second data block and call compute() again.
 
 .. note::
 
@@ -64,11 +64,11 @@ The following diagram illustrates the computation schema for online processing:
 
 .. figure:: ./images/online-3.png
   :width: 600
-  :alt:
+  :alt: Repeat compute() with the final data block while retaining the accumulated partial state.
 
 .. figure:: ./images/online-4.png
   :width: 600
-  :alt:
+  :alt: Call finalizeCompute() after the last block and getResult() to retrieve the output table or model.
 
 .. _distributed_mode:
 
@@ -91,11 +91,11 @@ The computation schema is algorithm-specific. The following diagram illustrates 
 
 .. figure:: ./images/distributed-1.png
   :width: 600
-  :alt:
+  :alt: Each local node runs compute() on its own block to produce a partial numeric table or partial model.
 
 .. figure:: ./images/distributed-2.png
   :width: 600
-  :alt:
+  :alt: The master collects the partial results, calls compute() and finalizeCompute(), and obtains the final numeric table or model.
 
 For the algorithm-specific computation schema, refer to the Distributed Processing section in the description of an appropriate algorithm.
 

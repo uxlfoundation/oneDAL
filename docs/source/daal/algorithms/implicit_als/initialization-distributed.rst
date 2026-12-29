@@ -59,7 +59,7 @@ To initialize the implicit ALS algorithm in the distributed processing mode, use
 .. figure:: images/implicit-als-distributed-init-general-scheme.png
     :width: 600
     :align: center
-    :alt:
+    :alt: Three local nodes initialize their own column slices, exchange the transposed blocks, and assemble their local initialization data.
 
     Implicit Alternating Least Squares Initialization: General Schema of Distributed Processing
 
@@ -71,7 +71,7 @@ Step 1 - on Local Nodes
 .. figure:: images/implicit-als-distributed-init-step-1.png
     :width: 600
     :align: center
-    :alt:
+    :alt: Each node takes its slice of the transposed rating matrix and produces initial item factors and blocks, offsets, and indices for the other nodes.
 
     Implicit Alternating Least Squares Initialization: Distributed Processing, Step 1 - on Local Nodes
 
@@ -145,7 +145,7 @@ Step 2 - on Local Nodes
 .. figure:: images/implicit-als-distributed-init-step-2.png
     :width: 600
     :align: center
-    :alt:
+    :alt: A local node gathers data blocks by source node and assembles its row slice and offsets for subsequent training.
 
     Implicit Alternating Least Squares Initialization: Distributed Processing, Step 2 - on Local Nodes
 

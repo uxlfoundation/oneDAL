@@ -33,7 +33,7 @@ the figure below, where:
 
 .. figure:: images/decision-tree-structure.png
   :width: 600
-  :alt:
+  :alt: The root tests f3 < 5. Its two children test f1 = 2 and f2 < 1, each branching to two leaves.
 
   Decision Tree Structure
 

@@ -39,7 +39,7 @@ for which the following is true:
 
 .. figure:: ./images/zero-based-csr.png
   :width: 600
-  :alt:
+  :alt: A sparse matrix is represented by its nonzero values, zero-based column indices, and offsets marking where each row starts.
 
   Compressed Sparse Row (CSR) data format with zero-based indexing.
 
