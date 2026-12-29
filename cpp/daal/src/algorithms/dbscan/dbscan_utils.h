@@ -37,6 +37,9 @@
 #include "src/algorithms/service_sort.h"
 #include "src/algorithms/dbscan/dbscan_tree_neighborhood.h"
 
+#include <atomic>
+#include <new>
+
 using namespace daal::internal;
 using namespace daal::algorithms::internal;
 
@@ -292,6 +295,8 @@ public:
 
     size_t get(size_t id) const { return _values[id]; }
 
+    const size_t * values() const { return _values; }
+
     size_t size() const { return _size; }
 
     FPType weight() const { return _weight; }
@@ -331,6 +336,93 @@ private:
     size_t _size;
 
     FPType _weight;
+};
+
+/// Array of `n` atomics that threads can update concurrently.
+template <typename T, CpuType cpu>
+class AtomicArray
+{
+public:
+    AtomicArray() = default;
+    ~AtomicArray()
+    {
+        if (_data) daal::services::internal::service_free<std::atomic<T>, cpu>(_data);
+    }
+    AtomicArray(const AtomicArray &)             = delete;
+    AtomicArray & operator=(const AtomicArray &) = delete;
+
+    services::Status init(size_t n, T value)
+    {
+        DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, n, sizeof(std::atomic<T>));
+        _data = daal::services::internal::service_malloc<std::atomic<T>, cpu>(n);
+        DAAL_CHECK_MALLOC(_data);
+        for (size_t i = 0; i < n; i++) new (_data + i) std::atomic<T>(value);
+        return services::Status();
+    }
+
+    std::atomic<T> & operator[](size_t i) { return _data[i]; }
+
+private:
+    std::atomic<T> * _data = nullptr;
+};
+
+/// Union-find over rows that threads can join concurrently. The root of a set is its smallest row,
+/// so numbering the roots in row order numbers the sets by their first row.
+template <CpuType cpu>
+class ConcurrentUnionFind
+{
+public:
+    services::Status init(size_t n)
+    {
+        DAAL_CHECK_STATUS_VAR(_parent.init(n, 0));
+        for (size_t i = 0; i < n; i++) _parent[i].store(i, std::memory_order_relaxed);
+        return services::Status();
+    }
+
+    size_t find(size_t x)
+    {
+        size_t p = _parent[x].load(std::memory_order_relaxed);
+        while (p != x)
+        {
+            // A row that is not a root never becomes one, so halving its path only writes an ancestor.
+            const size_t gp = _parent[p].load(std::memory_order_relaxed);
+            if (gp != p) _parent[x].store(gp, std::memory_order_relaxed);
+            x = gp;
+            p = _parent[x].load(std::memory_order_relaxed);
+        }
+        return x;
+    }
+
+    void unite(size_t a, size_t b)
+    {
+        while (true)
+        {
+            a = find(a);
+            b = find(b);
+            if (a == b) return;
+            if (a < b)
+            {
+                const size_t t = a;
+                a              = b;
+                b              = t;
+            }
+            size_t expected = a;
+            if (_parent[a].compare_exchange_strong(expected, b)) return;
+        }
+    }
+
+    /// Point every row of the first `n` straight at its root; not safe concurrently with `unite`.
+    void flatten(size_t n)
+    {
+        for (size_t i = 0; i < n; i++)
+        {
+            const size_t p = _parent[i].load(std::memory_order_relaxed);
+            _parent[i].store(_parent[p].load(std::memory_order_relaxed), std::memory_order_relaxed);
+        }
+    }
+
+private:
+    AtomicArray<size_t, cpu> _parent;
 };
 
 template <typename FPType, CpuType cpu>
@@ -514,6 +606,18 @@ public:
         return queryFullImpl(*metric, neighs, doReset);
     }
 
+    /// Pass the neighbors `offset + idx[k]` of each row `i` with `beginRow(i)` to `visit`, maybe in several
+    /// calls from one thread; `w[idx[k]]` is a weight, 1 when `w` is null, and `visit` is false on failure.
+    template <typename Visitor>
+    services::Status visitAll(Visitor & visitor)
+    {
+        DAAL_CHECK_STATUS_VAR(prepareTree());
+        if (_search != NeighborhoodSearch::bruteForce) return visitTree(visitor);
+        services::SharedPtr<PairwiseDistances<FPType, cpu> > metric(createPairwiseDistances<FPType, cpu>(*_inTable, *_outTable, _metric, (double)_p));
+        DAAL_CHECK_MALLOC(metric.get());
+        return visitBruteForce(*metric, visitor);
+    }
+
     services::Status query(size_t * indices, size_t n, Neighborhood<FPType, cpu> * neighs, bool doReset = false)
     {
         DAAL_CHECK_STATUS_VAR(prepareTree());
@@ -559,12 +663,12 @@ private:
         return services::Status();
     }
 
-    /// Find the neighborhoods of the `n` rows `indices` of the input table, or of its first `n`
-    /// rows when `indices` is null, through the tree. Each candidate the tree returns is checked
-    /// against the powered epsilon, as in brute force.
-    services::Status queryTree(const size_t * indices, size_t n, Neighborhood<FPType, cpu> * neighs, bool doReset)
+    /// Call `rowFn(i, row, weights, neighbors)` for the rows `indices`, or the first `n` rows; `neighbors(add)`
+    /// calls `add(j)` for each tree candidate `j` within the powered epsilon. `rowFn` is false on failure.
+    template <typename RowFn>
+    services::Status forEachTreeRow(const size_t * indices, size_t n, const RowFn & rowFn)
     {
-        if (_outTable->getNumberOfRows() == 0) return services::Status();
+        if (_outTable->getNumberOfRows() == 0 || n == 0) return services::Status();
 
         const size_t dim     = _inTable->getNumberOfColumns();
         const size_t outDim  = _outTable->getNumberOfColumns();
@@ -590,23 +694,15 @@ private:
         const FPType epsP            = poweredEpsilon<FPType, cpu>(_metric, _eps, _p);
 
         const auto processRow = [&](size_t i, FPType * scratch) {
-            const size_t row                  = indices ? indices[i] : i;
-            const FPType * const queryRow     = inData + row * dim;
-            Neighborhood<FPType, cpu> & neigh = neighs[i];
-            if (doReset) neigh.reset();
-            const size_t begin        = neigh.size();
-            const FPType weightBefore = neigh.weight();
-            bool failed               = false;
-            _tree.forEachCandidate(queryRow, _eps, [&](size_t j) {
-                // A row is always in its own neighborhood, as in brute force.
-                if ((sameTable && j == row) || isNeighbor(queryRow, outData + j * outDim, dim, epsP, scratch))
-                {
-                    failed |= (neigh.add(j, weights ? weights[j] : FPType(1)) != 0);
-                }
-            });
-            // The tree visits the rows out of input order, so the weights are summed again in it.
-            if (weights && !failed) neigh.sortAndReweigh(begin, weightBefore, weights);
-            return !failed;
+            const size_t row              = indices ? indices[i] : i;
+            const FPType * const queryRow = inData + row * dim;
+            const auto neighbors          = [&](const auto & add) {
+                _tree.forEachCandidate(queryRow, _eps, [&](size_t j) {
+                    // A row is always in its own neighborhood, as in brute force.
+                    if ((sameTable && j == row) || isNeighbor(queryRow, outData + j * outDim, dim, epsP, scratch)) add(j);
+                });
+            };
+            return rowFn(i, row, weights, neighbors);
         };
 
         // The memory-saving mode asks for one row at a time; a parallel loop costs more than it.
@@ -626,7 +722,74 @@ private:
         return safeStat.detach();
     }
 
+    services::Status queryTree(const size_t * indices, size_t n, Neighborhood<FPType, cpu> * neighs, bool doReset)
+    {
+        return forEachTreeRow(indices, n, [&](size_t i, size_t, const FPType * weights, const auto & neighbors) {
+            Neighborhood<FPType, cpu> & neigh = neighs[i];
+            if (doReset) neigh.reset();
+            const size_t begin        = neigh.size();
+            const FPType weightBefore = neigh.weight();
+            bool failed               = false;
+            neighbors([&](size_t j) { failed |= (neigh.add(j, weights ? weights[j] : FPType(1)) != 0); });
+            // The tree visits the rows out of input order, so the weights are summed again in it.
+            if (weights && !failed) neigh.sortAndReweigh(begin, weightBefore, weights);
+            return !failed;
+        });
+    }
+
+    /// `visitAll` through the tree: each row's neighbors go to the visitor in one call, from a per-thread
+    /// list, sorted into input order when `Visitor::ordered` so weight sums round as in brute force.
+    template <typename Visitor>
+    services::Status visitTree(Visitor & visitor)
+    {
+        daal::tls<Neighborhood<FPType, cpu> *> tlsNeigh([]() { return new Neighborhood<FPType, cpu>; });
+        const services::Status s =
+            forEachTreeRow(nullptr, _inTable->getNumberOfRows(), [&](size_t, size_t row, const FPType * weights, const auto & neighbors) {
+                if (!visitor.beginRow(row)) return true;
+                Neighborhood<FPType, cpu> * const neigh = tlsNeigh.local();
+                if (!neigh) return false;
+                neigh->reset();
+                bool failed = false;
+                neighbors([&](size_t j) { failed |= (neigh->add(j, FPType(0)) != 0); });
+                if (failed) return false;
+                if (weights && Visitor::ordered) neigh->sortAndReweigh(0, FPType(0), weights);
+                return visitor.visit(row, neigh->values(), neigh->size(), 0, weights);
+            });
+        tlsNeigh.reduce([](Neighborhood<FPType, cpu> * neigh) { delete neigh; });
+        return s;
+    }
+
+    /// Stores the neighbors in `neighs`.
+    struct StoreVisitor
+    {
+        static const bool ordered = true;
+        Neighborhood<FPType, cpu> * neighs;
+        bool doReset;
+
+        bool beginRow(size_t i)
+        {
+            if (doReset) neighs[i].reset();
+            return true;
+        }
+
+        bool visit(size_t i, const size_t * idx, size_t count, size_t offset, const FPType * w)
+        {
+            if (neighs[i].allocateNewEntries(count)) return false;
+            for (size_t k = 0; k < count; k++) neighs[i].fastAdd(idx[k] + offset, w[idx[k]]);
+            return true;
+        }
+    };
+
     services::Status queryFullImpl(PairwiseDistances<FPType, cpu> & metric, Neighborhood<FPType, cpu> * neighs, bool doReset)
+    {
+        StoreVisitor visitor { neighs, doReset };
+        return visitBruteForce(metric, visitor);
+    }
+
+    /// `visitAll` by brute force: a row's neighbors go to the visitor one block of 128 output rows
+    /// at a time, in input order, with `w` the weights of that block.
+    template <typename Visitor>
+    services::Status visitBruteForce(PairwiseDistances<FPType, cpu> & metric, Visitor & visitor)
     {
         SafeStatus safeStat;
 
@@ -647,7 +810,7 @@ private:
         const FPType epsP    = poweredEpsilon<FPType, cpu>(_metric, _eps, _p);
         const bool sameTable = (_inTable == _outTable);
 
-        const size_t inBlockSize = 128;
+        const size_t inBlockSize = _bruteInBlockSize;
         const size_t nInBlocks   = inRows / inBlockSize + (inRows % inBlockSize > 0);
 
         const size_t outBlockSize = 128;
@@ -666,17 +829,18 @@ private:
             size_t i2    = (inBlock + 1 == nInBlocks ? inRows : i1 + inBlockSize);
             size_t iSize = i2 - i1;
 
+            bool active[_bruteInBlockSize];
+            bool anyActive = false;
+            for (size_t i = 0; i < iSize; i++)
+            {
+                active[i] = visitor.beginRow(i + i1);
+                anyActive |= active[i];
+            }
+            if (!anyActive) return;
+
             ReadRows<FPType, cpu> inDataRows(const_cast<NumericTable *>(_inTable), i1, i2 - i1);
             DAAL_CHECK_BLOCK_STATUS_THR(inDataRows);
             const FPType * const inData = inDataRows.get();
-
-            if (doReset)
-            {
-                for (size_t i = 0; i < iSize; i++)
-                {
-                    neighs[i + i1].reset();
-                }
-            }
 
             FPType * local = tls.local();
 
@@ -714,13 +878,9 @@ private:
 
                 for (size_t i = 0; i < iSize; i++)
                 {
+                    if (!active[i]) continue;
                     const size_t indexes = getIndex(idx, local + i * jSize, jSize, epsP);
-                    DAAL_CHECK_MALLOC_THR(!neighs[i + i1].allocateNewEntries(indexes));
-
-                    for (size_t j = 0; j < indexes; j++)
-                    {
-                        neighs[i + i1].fastAdd(idx[j] + j1, weights[idx[j]]);
-                    }
+                    DAAL_CHECK_MALLOC_THR(visitor.visit(i + i1, idx, indexes, j1, weights));
                 }
             }
         });
@@ -847,6 +1007,7 @@ private:
     bool _treeBuilt = false;
     TArray<FPType, cpu> _scratch;
     static const size_t _serialQueryCount = 64;
+    static const size_t _bruteInBlockSize = 128;
 };
 
 template <typename FPType, CpuType cpu>
