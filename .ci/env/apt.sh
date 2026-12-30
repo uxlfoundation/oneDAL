@@ -45,7 +45,7 @@ function add_repo {
 
 function install_dpcpp {
     # DPC++ compiler version monitored by Renovate and sets exact value available via apt
-    apt_install intel-oneapi-compiler-dpcpp-cpp=2026.3.0-625
+    apt_install intel-oneapi-compiler-dpcpp-cpp=2026.3.1-677
 }
 
 function install_tbb {
