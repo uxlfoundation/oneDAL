@@ -47,6 +47,7 @@ TEXT_SUFFIXES = {
     ".hxx",
     ".in",
     ".lst",
+    ".nuspec",
     ".pc",
     ".sh",
     ".txt",
@@ -55,6 +56,7 @@ TEXT_SUFFIXES = {
 
 TEXT_NAMES = {
     "CMakeLists.txt",
+    "LICENSE",
     "license.txt",
     "makefile",
 }
@@ -74,6 +76,10 @@ IGNORED_FILES = {
 
 NORMALIZED_TEXT_LINES = {
     "include/services/library_version_info.h": (
+        "__INTEL_DAAL_BUILD_DATE",
+    ),
+    # The same header inside a .nupkg, where compare_nupkg.py unpacks it under build/native/daal/.
+    "build/native/daal/include/services/library_version_info.h": (
         "__INTEL_DAAL_BUILD_DATE",
     ),
 }

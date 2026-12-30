@@ -20,6 +20,7 @@ load(
     "folded_parameters_test",
     "isa_flags_all_test",
     "isa_flags_avx2_test",
+    "nupkg_members_test",
     "release_layout_test",
     "release_parameters_auto_test",
     "release_parameters_no_test",
@@ -160,6 +161,17 @@ test_suite(
         ":windows_exe_implib_test",
     ],
 )
+
+[nupkg_members_test(
+    name = "nupkg_{}_members_test".format(distr_type),
+    target_under_test = "@onedal//:nupkg_" + distr_type,
+    distr_type = distr_type,
+    target_compatible_with = ["@platforms//os:linux"],
+) for distr_type in [
+    "redist",
+    "devel",
+    "static",
+]]
 
 # The release tree holds the versioned libraries and their symlinks, the metadata files and no
 # dependency headers; TBB ships next to it.
