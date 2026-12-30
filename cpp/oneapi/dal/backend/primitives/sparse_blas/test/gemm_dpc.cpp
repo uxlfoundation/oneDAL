@@ -35,10 +35,13 @@ TEMPLATE_LIST_TEST_M(sparse_blas_test, "ones matrix sparse CSR gemm", "[csr][gem
     // Temporary workaround: skip tests on architectures that do not support native float64
     SKIP_IF(!this->get_policy().has_native_float64());
 
-    using float_t = std::tuple_element_t<0, TestType>;
-    SKIP_IF((std::is_same_v<float_t, double> && !this->get_policy().has_float64_sparse_gemm()));
-
     this->generate_dimensions();
+    // `has_float64_sparse_gemm` reports oneMKL's fp64 kernel for 8 to 15 dense columns.
+    using float_t = std::tuple_element_t<0, TestType>;
+    const std::int64_t dense_columns = this->get_dense_column_count();
+    SKIP_IF((std::is_same_v<float_t, double> && dense_columns >= 8 && dense_columns <= 15 &&
+             !this->get_policy().has_float64_sparse_gemm()));
+
     this->test_gemm();
 }
 

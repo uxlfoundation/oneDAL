@@ -26,18 +26,20 @@ namespace oneapi::dal::backend::primitives {
 
 namespace mkl = oneapi::mkl;
 
+/// Waits for the decomposition, since its scratchpad is freed on return.
+/// The returned event has already completed.
 template <mkl::jobsvd jobu, mkl::jobsvd jobvt, typename Float>
-void gesvd(sycl::queue& queue,
-           std::int64_t row_count,
-           std::int64_t column_count,
-           ndview<Float, 2>& a,
-           std::int64_t lda,
-           ndview<Float, 1>& s,
-           ndview<Float, 2>& u,
-           std::int64_t ldu,
-           ndview<Float, 2>& vt,
-           std::int64_t ldvt,
-           const event_vector& deps = {});
+sycl::event gesvd(sycl::queue& queue,
+                  std::int64_t row_count,
+                  std::int64_t column_count,
+                  ndview<Float, 2>& a,
+                  std::int64_t lda,
+                  ndview<Float, 1>& s,
+                  ndview<Float, 2>& u,
+                  std::int64_t ldu,
+                  ndview<Float, 2>& vt,
+                  std::int64_t ldvt,
+                  const event_vector& deps = {});
 
 #endif
 
