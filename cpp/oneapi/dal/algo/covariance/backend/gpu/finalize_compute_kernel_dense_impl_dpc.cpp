@@ -106,9 +106,8 @@ result_t finalize_compute_kernel_dense_impl<Float>::operator()(const descriptor_
             (homogen_table::wrap(cov.flatten(q, { cov_event }), column_count, column_count)));
     }
     if (desc.get_result_options().test(result_options::cor_matrix)) {
-        auto [corr, corr_event] = compute_correlation(q, rows_count_global, xtx, sums);
-        result.set_cor_matrix(
-            (homogen_table::wrap(corr.flatten(q, { corr_event }), column_count, column_count)));
+        auto corr = compute_correlation(q, rows_count_global, xtx, sums);
+        result.set_cor_matrix((homogen_table::wrap(corr.flatten(q), column_count, column_count)));
     }
     if (desc.get_result_options().test(result_options::means)) {
         if (!assume_centered) {

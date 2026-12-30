@@ -38,8 +38,8 @@ namespace pr = dal::backend::primitives;
 /// @param[in]  corr  The input covariance/correlation matrix of size `column_count` x `column_count`
 /// @param[in]  deps  Events indicating availability of the `data` for reading or writing
 ///
-/// @return A tuple of two elements, where the first element is the resulting 2d array of eigenvectors
-/// of size `component_count` x `column_count` and the second element is the resulting 1d array of eigenvalues
+/// @return The 1d array of eigenvalues of size `column_count`; `corr` is overwritten with the
+/// eigenvectors. Both are ready on return.
 template <typename Float>
 auto syevd_computation(sycl::queue& queue,
                        pr::ndview<Float, 2>& corr,
@@ -51,17 +51,13 @@ auto syevd_computation(sycl::queue& queue,
 
     std::int64_t lda = column_count;
 
-    sycl::event syevd_event;
-    {
-        syevd_event = pr::syevd<mkl::job::vec, mkl::uplo::upper>(queue,
-                                                                 column_count,
-                                                                 corr,
-                                                                 lda,
-                                                                 eigenvalues,
-                                                                 { deps });
-    }
-    syevd_event.wait_and_throw();
-    return std::make_tuple(eigenvalues, syevd_event);
+    pr::syevd<mkl::job::vec, mkl::uplo::upper>(queue,
+                                               column_count,
+                                               corr,
+                                               lda,
+                                               eigenvalues,
+                                               { deps });
+    return eigenvalues;
 }
 
 ///  Prepares eigenvectors from the gesvd result in the required order.
@@ -398,9 +394,8 @@ auto compute_covariance(sycl::queue& queue,
 /// @param[in]  sums  The input sums of size `column_count`
 /// @param[in]  deps  Events indicating availability of the `data` for reading or writing
 ///
-/// @return A tuple of two elements, where the first element is the resulting 2d array of correlation matrix
-/// of size `column_count` x `column_count` and the second element is a SYCL event indicating the availability
-/// of the correlation matrix array for reading and writing
+/// @return The resulting 2d array of correlation matrix of size `column_count` x `column_count`,
+/// ready on return
 template <typename Float>
 auto compute_correlation(sycl::queue& queue,
                          std::int64_t row_count,
@@ -418,9 +413,9 @@ auto compute_correlation(sycl::queue& queue,
 
     auto copy_event = copy(queue, corr, xtx, { deps });
 
-    auto corr_event = pr::correlation(queue, row_count, sums, corr, { copy_event });
+    pr::correlation(queue, row_count, sums, corr, { copy_event });
 
-    return std::make_tuple(corr, corr_event);
+    return corr;
 }
 
 ///  A wrapper that computes 2d array of crossproduct matrix for the online algorthm
@@ -447,7 +442,7 @@ auto compute_crossproduct(sycl::queue& queue,
     sycl::event gemm_event;
     {
         ONEDAL_PROFILER_TASK(gemm, queue);
-        gemm_event = gemm(queue, data.t(), data, xtx, Float(1.0), Float(0.0));
+        gemm_event = gemm(queue, data.t(), data, xtx, Float(1.0), Float(0.0), deps);
     }
 
     return std::make_tuple(xtx, gemm_event);

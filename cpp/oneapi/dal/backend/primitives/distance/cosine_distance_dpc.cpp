@@ -44,18 +44,20 @@ sycl::event distance<Float, cosine_metric<Float>>::operator()(const ndview<Float
 
 template <typename Float>
 template <ndorder order1, ndorder order2>
-sycl::event distance<Float, cosine_metric<Float>>::operator()(const ndview<Float, 2, order1>& inp1,
-                                                              const ndview<Float, 2, order2>& inp2,
-                                                              ndview<Float, 2>& out,
-                                                              const event_vector& deps) const {
+void distance<Float, cosine_metric<Float>>::operator()(const ndview<Float, 2, order1>& inp1,
+                                                       const ndview<Float, 2, order2>& inp2,
+                                                       ndview<Float, 2>& out,
+                                                       const event_vector& deps) const {
     auto [inv_norms1_array, inv_norms1_event] = get_inversed_norms(inp1, deps);
     auto [inv_norms2_array, inv_norms2_event] = get_inversed_norms(inp2, deps);
-    return this->operator()(inp1,
-                            inp2,
-                            out,
-                            inv_norms1_array,
-                            inv_norms2_array,
-                            { inv_norms1_event, inv_norms2_event });
+    // The inverse norms are freed on return and `sycl::free` does not wait for `finalize_cosine`.
+    this->operator()(inp1,
+                     inp2,
+                     out,
+                     inv_norms1_array,
+                     inv_norms2_array,
+                     { inv_norms1_event, inv_norms2_event })
+        .wait_and_throw();
 }
 
 #define INSTANTIATE(F, A, B)                                                                   \
@@ -65,10 +67,10 @@ sycl::event distance<Float, cosine_metric<Float>>::operator()(const ndview<Float
                                                                    const ndview<F, 1>&,        \
                                                                    const ndview<F, 1>&,        \
                                                                    const event_vector&) const; \
-    template sycl::event distance<F, cosine_metric<F>>::operator()(const ndview<F, 2, A>&,     \
-                                                                   const ndview<F, 2, B>&,     \
-                                                                   ndview<F, 2>&,              \
-                                                                   const event_vector&) const;
+    template void distance<F, cosine_metric<F>>::operator()(const ndview<F, 2, A>&,            \
+                                                            const ndview<F, 2, B>&,            \
+                                                            ndview<F, 2>&,                     \
+                                                            const event_vector&) const;
 
 #define INSTANTIATE_B(F, A)                                                       \
     INSTANTIATE(F, A, ndorder::c)                                                 \

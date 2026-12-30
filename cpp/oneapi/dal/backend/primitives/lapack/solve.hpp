@@ -77,17 +77,17 @@ sycl::event potrs_solution(sycl::queue& queue,
                            const event_vector& depenedincies = {});
 
 template <mkl::uplo uplo, bool beta, typename Float, ndorder xlayout, ndorder ylayout>
-sycl::event solve_system(sycl::queue& queue,
-                         const ndview<Float, 2, xlayout>& xtx,
-                         const ndview<Float, 2, ylayout>& xty,
-                         ndview<Float, 2>& final_xtx,
-                         ndview<Float, 2>& final_xty,
-                         Float cutoff_factor = Float(1),
-                         bool skip_cholesky = false,
-                         const event_vector& deps = {});
+void solve_system(sycl::queue& queue,
+                  const ndview<Float, 2, xlayout>& xtx,
+                  const ndview<Float, 2, ylayout>& xty,
+                  ndview<Float, 2>& final_xtx,
+                  ndview<Float, 2>& final_xty,
+                  Float cutoff_factor = Float(1),
+                  bool skip_cholesky = false,
+                  const event_vector& deps = {});
 
 template <mkl::uplo uplo, typename Float, ndorder xlayout, ndorder ylayout>
-inline auto solve_system(sycl::queue& queue,
+inline void solve_system(sycl::queue& queue,
                          bool beta,
                          const ndview<Float, 2, xlayout>& xtx,
                          const ndview<Float, 2, ylayout>& xty,

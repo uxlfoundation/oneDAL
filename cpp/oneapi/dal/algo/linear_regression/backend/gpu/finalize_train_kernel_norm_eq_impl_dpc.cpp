@@ -98,9 +98,7 @@ train_result<Task> finalize_train_kernel_norm_eq_impl<Float, Task>::operator()(
 
     auto nxtx = pr::ndarray<Float, 2>::empty(q, xtx_shape, alloc);
     auto nxty = pr::ndview<Float, 2>::wrap_mutable(betas_arr, betas_shape);
-    auto solve_event =
-        pr::solve_system<uplo>(q, compute_intercept, xtx_nd, xty_nd, nxtx, nxty, { ridge_event });
-    sycl::event::wait_and_throw({ solve_event });
+    pr::solve_system<uplo>(q, compute_intercept, xtx_nd, xty_nd, nxtx, nxty, { ridge_event });
 
     auto betas = homogen_table::wrap(betas_arr, response_count, feature_count + 1);
 

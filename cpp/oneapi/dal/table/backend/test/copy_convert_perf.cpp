@@ -128,8 +128,7 @@ public:
                          { row_count, this->col_count },
                          result_type,
                          result,
-                         { this->col_count, 1l })
-                .wait_and_throw();
+                         { this->col_count, 1l });
         };
     }
 
@@ -149,8 +148,7 @@ public:
                          { row_count, this->col_count },
                          result_type,
                          result,
-                         { 1l, row_count })
-                .wait_and_throw();
+                         { 1l, row_count });
         };
     }
 };

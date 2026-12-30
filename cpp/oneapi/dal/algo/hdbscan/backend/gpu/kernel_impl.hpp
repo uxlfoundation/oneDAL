@@ -233,23 +233,18 @@ inline sycl::event compute_distance_matrix(sycl::queue& queue,
     // Cosine needs the norms, so it keeps the primitive; the Lp metrics subtract coordinates.
     const auto by_row_blocks = [&](auto&& dist_op) {
         const bk::uniform_blocking blocking(n, bk::max_range_2d_rows(n));
-        bk::event_vector block_events;
         for (std::int64_t b = 0; b < blocking.get_block_count(); b++) {
             const std::int64_t first = blocking.get_block_start_index(b);
             const std::int64_t last = blocking.get_block_end_index(b);
             auto dist_block = dist.get_row_slice(first, last);
-            block_events.push_back(
-                dist_op(data.get_row_slice(first, last), data, dist_block, deps));
+            dist_op(data.get_row_slice(first, last), data, dist_block, deps);
         }
-        return block_events;
     };
 
     switch (metric) {
         case distance_metric::cosine:
-            return fix_zero_norm_cosine<Float>(queue,
-                                               data,
-                                               dist,
-                                               by_row_blocks(pr::cosine_distance<Float>(queue)));
+            by_row_blocks(pr::cosine_distance<Float>(queue));
+            return fix_zero_norm_cosine<Float>(queue, data, dist, {});
         default:
             return dispatch_lp_ops<Float>(metric, degree, [&](const auto& ops) {
                 return compute_lp_distance_matrix<Float>(queue, data, ops, dist, deps);

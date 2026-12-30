@@ -17,6 +17,7 @@
 #include "oneapi/dal/algo/basic_statistics/backend/gpu/compute_kernel.hpp"
 #include "oneapi/dal/algo/basic_statistics/backend/gpu/compute_kernel_csr_impl.hpp"
 #include "oneapi/dal/table/csr_accessor.hpp"
+#include "oneapi/dal/backend/atomic.hpp"
 #include "oneapi/dal/backend/primitives/utils.hpp"
 #include "oneapi/dal/util/common.hpp"
 #include "oneapi/dal/detail/policy.hpp"
@@ -208,18 +209,9 @@ csr_stats<Float> compute_kernel_csr_impl<Float>::compute_stats(const bk::context
                                      sycl::access::address_space::local_space>
                         col_max(local_res_buf[col_idx * res_opt_count_ + stat::max]);
                     col_max.fetch_max(val);
-                    sycl::atomic_ref<Float,
-                                     sycl::memory_order_relaxed,
-                                     sycl::memory_scope_device,
-                                     sycl::access::address_space::local_space>
-                        col_sum(local_res_buf[col_idx * res_opt_count_ + stat::sum]);
-                    col_sum.fetch_add(val);
-                    sycl::atomic_ref<Float,
-                                     sycl::memory_order_relaxed,
-                                     sycl::memory_scope_device,
-                                     sycl::access::address_space::local_space>
-                        col_sum2(local_res_buf[col_idx * res_opt_count_ + stat::sum2]);
-                    col_sum2.fetch_add(val * val);
+                    bk::atomic_local_add(&local_res_buf[col_idx * res_opt_count_ + stat::sum], val);
+                    bk::atomic_local_add(&local_res_buf[col_idx * res_opt_count_ + stat::sum2],
+                                         val * val);
                 }
             }
             sycl::group_barrier(item.get_group());
@@ -300,13 +292,9 @@ csr_stats<Float> compute_kernel_csr_impl<Float>::compute_stats(const bk::context
                 auto col_idx = column_indices_ptr[data_idx] - col_ofs;
                 auto val = csr_data_ptr[data_idx];
                 if (col_idx >= 0 && col_idx < local_size) {
-                    sycl::atomic_ref<Float,
-                                     sycl::memory_order_relaxed,
-                                     sycl::memory_scope_device,
-                                     sycl::access::address_space::local_space>
-                        col_sum2_cent(local_res_buf[col_idx]);
                     auto mean_val = mean_vals[col_idx];
-                    col_sum2_cent.fetch_add((val - mean_val) * (val - mean_val));
+                    bk::atomic_local_add(&local_res_buf[col_idx],
+                                         (val - mean_val) * (val - mean_val));
                     sycl::atomic_ref<std::int32_t,
                                      sycl::memory_order_relaxed,
                                      sycl::memory_scope_device,

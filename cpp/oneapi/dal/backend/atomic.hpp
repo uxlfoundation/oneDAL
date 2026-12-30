@@ -18,6 +18,8 @@
 
 #ifdef ONEDAL_DATA_PARALLEL
 #include <sycl/sycl.hpp>
+
+#include <type_traits>
 #endif
 
 #ifdef ONEDAL_DATA_PARALLEL
@@ -72,23 +74,39 @@ inline T atomic_global_cmpxchg(T* ptr, T expected, T desired) {
     return expected_;
 }
 
+/// Adds `operand` to a work-group local value atomically. fp64 uses a compare-exchange loop:
+/// on some Intel GPUs a local fp64 `fetch_add` is about 1000 times slower or hangs the kernel.
+///
+/// @tparam T         Type of the value
+/// @tparam mem_order Memory order of the atomic operations
+/// @tparam mem_scope Memory scope of the atomic operations
+///
+/// @param[in,out] ptr     The local value
+/// @param[in]     operand The addend
+///
+/// @return The value before the addition
 template <typename T,
           sycl::memory_order mem_order = sycl::memory_order::relaxed,
           sycl::memory_scope mem_scope = sycl::memory_scope::device>
 inline T atomic_local_add(T* ptr, T operand) {
     sycl::atomic_ref<T, mem_order, mem_scope, sycl::access::address_space::local_space> atomic_var(
         *ptr);
-    return atomic_var.fetch_add(operand);
+    if constexpr (std::is_same_v<T, double>) {
+        T expected = atomic_var.load();
+        while (!atomic_var.compare_exchange_weak(expected, expected + operand)) {
+        }
+        return expected;
+    }
+    else {
+        return atomic_var.fetch_add(operand);
+    }
 }
 
 template <typename T,
           sycl::memory_order mem_order = sycl::memory_order::relaxed,
           sycl::memory_scope mem_scope = sycl::memory_scope::device>
 inline T atomic_local_sum(T* ptr, T operand) {
-    sycl::atomic_ref<T, mem_order, mem_scope, sycl::access::address_space::local_space> atomic_var(
-        *ptr);
-    auto old = atomic_var.fetch_add(operand);
-    return old + operand;
+    return atomic_local_add<T, mem_order, mem_scope>(ptr, operand) + operand;
 }
 
 template <typename T,

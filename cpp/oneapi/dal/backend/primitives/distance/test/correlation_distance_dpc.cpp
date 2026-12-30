@@ -116,8 +116,7 @@ public:
 
         // Designate queue, invoke computation of correlation distance, and validate results
         correlation_distance<Float> distance(this->get_queue());
-        auto distance_event = distance(input1, input2, output, { output_event });
-        distance_event.wait_and_throw();
+        distance(input1, input2, output, { output_event });
         groundtruth_check(output);
     }
 

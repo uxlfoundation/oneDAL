@@ -45,13 +45,24 @@ dal_test_suite(
         "test/heterogen_badargs.cpp",
         "test/heterogen_serialization.cpp",
         "test/homogen_serialization.cpp",
-        "test/csr_accessor.cpp",
         "test/csr_badargs.cpp",
         "test/csr.cpp",
         "test/csr_serialization.cpp",
     ],
     dal_deps = [":table"],
     framework = "catch2",
+)
+
+# Runs alone: its many small device copies hang or lose the device on some
+# GPUs when other test processes share the device.
+dal_test_suite(
+    name = "exclusive_tests",
+    srcs = [
+        "test/csr_accessor.cpp",
+    ],
+    dal_deps = [":table"],
+    framework = "catch2",
+    tags = ["exclusive"],
 )
 
 dal_test_suite(
@@ -69,5 +80,6 @@ dal_test_suite(
     tests = [
         ":private_tests",
         ":catch2_tests",
+        ":exclusive_tests",
     ],
 )

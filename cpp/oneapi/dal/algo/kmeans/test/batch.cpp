@@ -525,6 +525,8 @@ TEMPLATE_LIST_TEST_M(kmeans_batch_test,
     SKIP_IF(!this->is_sparse_method());
     SKIP_IF(this->not_float64_friendly());
     using Float = std::tuple_element_t<0, TestType>;
+    // Eight clusters are eight dense columns in the sparse gemm of the GPU kernel.
+    SKIP_IF((std::is_same_v<Float, double> && !this->get_policy().has_float64_sparse_gemm()));
 
     constexpr std::int64_t cluster_count = 8;
     constexpr std::int64_t row_count = 20000;

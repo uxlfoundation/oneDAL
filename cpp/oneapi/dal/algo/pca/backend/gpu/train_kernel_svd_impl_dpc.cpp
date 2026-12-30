@@ -51,10 +51,7 @@ using descriptor_t = detail::descriptor_base<task_t>;
 /// @param[in]  component_count  The number of `component_count` of the algorithm descriptor
 /// @param[in]  deps  Events indicating availability of the `data` for reading or writing
 ///
-/// @return A tuple of four elements, where the first element is the U matrix,
-/// the second is the resulting S array, the third is the resulting V_T matrix
-/// and the fourth element is a SYCL event indicating the availability
-/// of the all arrays are ready for reading and writing
+/// @return A tuple of the U matrix, the S array and the V_T matrix, all ready on return
 template <typename Float, pr::ndorder order>
 auto svd_decomposition(sycl::queue& queue,
                        pr::ndview<Float, 2, order>& data,
@@ -72,23 +69,22 @@ auto svd_decomposition(sycl::queue& queue,
     std::int64_t lda = column_count;
     std::int64_t ldu = column_count;
     std::int64_t ldvt = 1;
-    sycl::event gesvd_event;
     {
         ONEDAL_PROFILER_TASK(gesvd, queue);
         // Due to MKL uses Fortran API column count and row count are provided in inverted order
-        gesvd_event = pr::gesvd<mkl::jobsvd::somevec, mkl::jobsvd::novec>(queue,
-                                                                          column_count,
-                                                                          row_count,
-                                                                          data,
-                                                                          lda,
-                                                                          S,
-                                                                          U,
-                                                                          ldu,
-                                                                          V_T,
-                                                                          ldvt,
-                                                                          { deps });
+        pr::gesvd<mkl::jobsvd::somevec, mkl::jobsvd::novec>(queue,
+                                                            column_count,
+                                                            row_count,
+                                                            data,
+                                                            lda,
+                                                            S,
+                                                            U,
+                                                            ldu,
+                                                            V_T,
+                                                            ldvt,
+                                                            { deps });
     }
-    return std::make_tuple(U, S, V_T, gesvd_event);
+    return std::make_tuple(U, S, V_T);
 }
 
 template <typename Float>
@@ -127,10 +123,10 @@ result_t train_kernel_svd_impl<Float>::operator()(const descriptor_t& desc, cons
         scaled_event = get_scaled(q_, data_nd, vars, { vars_event, mean_centered_event });
     }
 
-    auto [U, S, V_T, gesvd_event] =
+    auto [U, S, V_T] =
         svd_decomposition(q_, data_nd, component_count, { scaled_event, mean_centered_event });
 
-    auto eigenvalues = compute_eigenvalues(q_, S, row_count, { gesvd_event });
+    auto eigenvalues = compute_eigenvalues(q_, S, row_count, {});
     if (desc.get_result_options().test(result_options::singular_values)) {
         if (zscore) {
             result.set_singular_values(
@@ -141,11 +137,10 @@ result_t train_kernel_svd_impl<Float>::operator()(const descriptor_t& desc, cons
         }
     }
 
-    result.set_means(homogen_table::wrap(means.flatten(q_, { gesvd_event }), 1, column_count));
+    result.set_means(homogen_table::wrap(means.flatten(q_), 1, column_count));
 
     if (desc.get_result_options().test(result_options::explained_variances_ratio)) {
-        auto explained_variances_ratio =
-            compute_explained_variances(q_, eigenvalues, vars, { gesvd_event });
+        auto explained_variances_ratio = compute_explained_variances(q_, eigenvalues, vars, {});
         result.set_explained_variances_ratio(
             homogen_table::wrap(explained_variances_ratio.flatten(q_), 1, component_count));
     }
@@ -155,12 +150,11 @@ result_t train_kernel_svd_impl<Float>::operator()(const descriptor_t& desc, cons
     }
 
     if (desc.get_result_options().test(result_options::vars)) {
-        result.set_variances(
-            homogen_table::wrap(vars.flatten(q_, { gesvd_event }), 1, column_count));
+        result.set_variances(homogen_table::wrap(vars.flatten(q_), 1, column_count));
     }
 
     auto eigenvectors_final =
-        prepare_eigenvectors_svd(q_, U, component_count, desc.get_deterministic(), { gesvd_event });
+        prepare_eigenvectors_svd(q_, U, component_count, desc.get_deterministic(), {});
 
     if (desc.get_result_options().test(result_options::eigenvectors)) {
         result.set_eigenvectors(homogen_table::wrap(eigenvectors_final.flatten(q_, {}),

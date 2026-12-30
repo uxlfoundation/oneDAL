@@ -66,6 +66,7 @@ dal_test_suite(
 dal_test_suite(
     name = "common_dpc_tests",
     srcs = [
+        "test/atomic_dpc.cpp",
         "test/parallel_for_2d_by_row_blocks_dpc.cpp",
     ],
     compile_as = ["dpc++"],

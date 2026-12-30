@@ -80,7 +80,7 @@ inline sycl::event beta_copy_transform(sycl::queue& queue,
 /// (which tends to happen when floating point error results in a slightly
 /// positive matrix when it should have zero determinant in theory).
 template <mkl::uplo uplo, typename Float>
-sycl::event solve_spectral_decomposition(
+void solve_spectral_decomposition(
     sycl::queue& queue,
     ndview<Float, 2>& A, /// t(X)*X, LHS, gets overwritten, dim=[dim_A, dim_A] (symmetric)
     sycl::event& event_A,
@@ -95,8 +95,7 @@ sycl::event solve_spectral_decomposition(
     /// Decompose: A = Q * diag(l) * t(Q)
     /// Note: for NRHS>1, this will overallocate in order to reuse the memory as buffer later on
     auto eigenvalues = ndarray<Float, 1>::empty(queue, dim_A * nrhs, alloc);
-    sycl::event syevd_event =
-        syevd<mkl::job::vec, uplo, Float>(queue, dim_A, A, dim_A, eigenvalues, { event_A });
+    syevd<mkl::job::vec, uplo, Float>(queue, dim_A, A, dim_A, eigenvalues, { event_A });
     const Float eps = std::numeric_limits<Float>::epsilon();
 
     /// Discard too small singular values
@@ -105,8 +104,7 @@ sycl::event solve_spectral_decomposition(
         /// This is placed inside a block because the array created here is not used any further
         /// Note: the array for 'eigenvalues' is allocated with size [dimA, nrhs],
         /// but by this point, only 'dimA' elements will have been written to it.
-        auto eigenvalues_cpu =
-            ndview<Float, 1>::wrap(eigenvalues.get_data(), dim_A).to_host(queue, { syevd_event });
+        auto eigenvalues_cpu = ndview<Float, 1>::wrap(eigenvalues.get_data(), dim_A).to_host(queue);
         const Float* eigenvalues_cpu_ptr = eigenvalues_cpu.get_data();
         const Float largest_ev = eigenvalues_cpu_ptr[dim_A - 1];
         if (largest_ev <= eps) {
@@ -125,7 +123,6 @@ sycl::event solve_spectral_decomposition(
     std::int64_t num_taken = dim_A - num_discarded;
     auto ev_mutable = eigenvalues.get_mutable_data();
     sycl::event inv_sqrt_eigenvalues_event = queue.submit([&](sycl::handler& h) {
-        h.depends_on(syevd_event);
         h.parallel_for(num_taken, [=](const auto& i) {
             const std::size_t ix = i + num_discarded;
             ev_mutable[ix] = sycl::rsqrt(ev_mutable[ix]);
@@ -145,6 +142,7 @@ sycl::event solve_spectral_decomposition(
 
     /// Now calculate the actual solution: Qis * Qis' * B
     const std::int64_t eigenvectors_offset = num_discarded * dim_A;
+    sycl::event last_event;
     if (nrhs == 1) {
         auto ev_mutable_vec_view = ndview<Float, 1>::wrap(ev_mutable, num_taken);
         auto b_mutable_vec_view = ndview<Float, 1>::wrap(b.get_mutable_data(), dim_A);
@@ -157,14 +155,14 @@ sycl::event solve_spectral_decomposition(
                  Float(1),
                  Float(0),
                  { inv_sqrt_eigenvectors_event, event_b });
-        return gemv(queue,
-                    ndview<Float, 2, ndorder::f>::wrap(Q_mutable + eigenvectors_offset,
-                                                       ndshape<2>(dim_A, num_taken)),
-                    ev_mutable_vec_view,
-                    b_mutable_vec_view,
-                    Float(1),
-                    Float(0),
-                    { gemv_right_event });
+        last_event = gemv(queue,
+                          ndview<Float, 2, ndorder::f>::wrap(Q_mutable + eigenvectors_offset,
+                                                             ndshape<2>(dim_A, num_taken)),
+                          ev_mutable_vec_view,
+                          b_mutable_vec_view,
+                          Float(1),
+                          Float(0),
+                          { gemv_right_event });
     }
 
     else {
@@ -181,15 +179,18 @@ sycl::event solve_spectral_decomposition(
                  Float(1),
                  Float(0),
                  { inv_sqrt_eigenvectors_event, event_b });
-        return gemm(queue,
-                    ev_mutable_mat_view,
-                    ndview<Float, 2, ndorder::c>::wrap(Q_mutable + eigenvectors_offset,
-                                                       ndshape<2>(num_taken, dim_A)),
-                    b_mutable_mat_view,
-                    Float(1),
-                    Float(0),
-                    { gemm_right_event });
+        last_event = gemm(queue,
+                          ev_mutable_mat_view,
+                          ndview<Float, 2, ndorder::c>::wrap(Q_mutable + eigenvectors_offset,
+                                                             ndshape<2>(num_taken, dim_A)),
+                          b_mutable_mat_view,
+                          Float(1),
+                          Float(0),
+                          { gemm_right_event });
     }
+
+    // `eigenvalues` backs `ev_mutable` and is freed on return; `sycl::free` does not wait for BLAS.
+    last_event.wait_and_throw();
 }
 
 /// Returns the minimum value among entries in the diagonal of a square matrix
@@ -213,14 +214,13 @@ Float diagonal_minimum(sycl::queue& queue,
 }
 
 template <mkl::uplo uplo, typename Float, ndorder xlayout, ndorder ylayout>
-sycl::event solve_with_fallback(
-    sycl::queue& queue,
-    const ndview<Float, 2, xlayout>& xtx,
-    const ndview<Float, 2, ylayout>& xty,
-    ndview<Float, 2, ndorder::c>& nxtx,
-    ndview<Float, 2, ndorder::c>& nxty, /// solution will be written here
-    const Float cutoff_factor,
-    const event_vector& dependencies) {
+void solve_with_fallback(sycl::queue& queue,
+                         const ndview<Float, 2, xlayout>& xtx,
+                         const ndview<Float, 2, ylayout>& xty,
+                         ndview<Float, 2, ndorder::c>& nxtx,
+                         ndview<Float, 2, ndorder::c>& nxty, /// solution will be written here
+                         const Float cutoff_factor,
+                         const event_vector& dependencies) {
     const std::int64_t dim_xtx = xtx.get_dimension(0);
     const std::int64_t nrhs = nxty.get_dimension(0);
     /// Note: this templated version of 'copy' reuses a layout that should have been
@@ -228,44 +228,46 @@ sycl::event solve_with_fallback(
     sycl::event xtx_event_new = copy(queue, nxtx, xtx, dependencies);
     sycl::event xty_event_new = copy(queue, nxty, xty, dependencies);
 
-    return solve_spectral_decomposition<uplo, Float>(queue,
-                                                     nxtx,
-                                                     xtx_event_new,
-                                                     nxty,
-                                                     xty_event_new,
-                                                     dim_xtx,
-                                                     nrhs,
-                                                     cutoff_factor);
+    solve_spectral_decomposition<uplo, Float>(queue,
+                                              nxtx,
+                                              xtx_event_new,
+                                              nxty,
+                                              xty_event_new,
+                                              dim_xtx,
+                                              nrhs,
+                                              cutoff_factor);
 }
 
 template <mkl::uplo uplo, bool beta, typename Float, ndorder xlayout, ndorder ylayout>
-sycl::event solve_system(sycl::queue& queue,
-                         const ndview<Float, 2, xlayout>& xtx,
-                         const ndview<Float, 2, ylayout>& xty,
-                         ndview<Float, 2, ndorder::c>& final_xtx,
-                         ndview<Float, 2, ndorder::c>& final_xty,
-                         Float cutoff_factor,
-                         bool skip_cholesky,
-                         const event_vector& dependencies) {
+void solve_system(sycl::queue& queue,
+                  const ndview<Float, 2, xlayout>& xtx,
+                  const ndview<Float, 2, ylayout>& xty,
+                  ndview<Float, 2, ndorder::c>& final_xtx,
+                  ndview<Float, 2, ndorder::c>& final_xty,
+                  Float cutoff_factor,
+                  bool skip_cholesky,
+                  const event_vector& dependencies) {
     constexpr auto alloc = sycl::usm::alloc::device;
 
     auto [nxty, xty_event] = copy<ndorder::c, Float, ylayout, alloc>(queue, xty, dependencies);
     auto [nxtx, xtx_event] = copy<ndorder::c, Float, xlayout, alloc>(queue, xtx, dependencies);
     const std::int64_t dim_xtx = xtx.get_dimension(0);
 
-    sycl::event solution_event;
-
     if (skip_cholesky) {
-        solution_event = solve_spectral_decomposition<uplo, Float>(queue,
-                                                                   nxtx,
-                                                                   xtx_event,
-                                                                   nxty,
-                                                                   xty_event,
-                                                                   dim_xtx,
-                                                                   nxty.get_dimension(0),
-                                                                   cutoff_factor);
-        return beta_copy_transform<beta>(queue, nxty, final_xty, { solution_event });
+        solve_spectral_decomposition<uplo, Float>(queue,
+                                                  nxtx,
+                                                  xtx_event,
+                                                  nxty,
+                                                  xty_event,
+                                                  dim_xtx,
+                                                  nxty.get_dimension(0),
+                                                  cutoff_factor);
+        // `nxty` is freed on return and `sycl::free` does not wait for the transform.
+        beta_copy_transform<beta>(queue, nxty, final_xty, {}).wait_and_throw();
+        return;
     }
+
+    sycl::event solution_event;
 
     opt_array<Float> dummy{};
     /// Note: this is wrapped in a try-catch block in order to catch a potential exception
@@ -287,27 +289,27 @@ sycl::event solve_system(sycl::queue& queue,
                 potrs_solution<uplo>(queue, nxtx, nxty, dummy, { potrf_event, xty_event });
         }
         else {
-            solution_event =
-                solve_with_fallback<uplo>(queue, xtx, xty, nxtx, nxty, cutoff_factor, dependencies);
+            solve_with_fallback<uplo>(queue, xtx, xty, nxtx, nxty, cutoff_factor, dependencies);
         }
     }
     catch (mkl::lapack::computation_error& ex) {
-        solution_event =
-            solve_with_fallback<uplo>(queue, xtx, xty, nxtx, nxty, cutoff_factor, dependencies);
+        solve_with_fallback<uplo>(queue, xtx, xty, nxtx, nxty, cutoff_factor, dependencies);
     }
 
-    return beta_copy_transform<beta>(queue, nxty, final_xty, { solution_event });
+    // `nxty`, `nxtx` and the `dummy` scratchpad are freed on return while the solve and the
+    // transform still run; the wait in the `try` block covers only the factorization.
+    beta_copy_transform<beta>(queue, nxty, final_xty, { solution_event }).wait_and_throw();
 }
 
-#define INSTANTIATE(U, B, F, XL, YL)                                 \
-    template sycl::event solve_system<U, B>(sycl::queue&,            \
-                                            const ndview<F, 2, XL>&, \
-                                            const ndview<F, 2, YL>&, \
-                                            ndview<F, 2>&,           \
-                                            ndview<F, 2>&,           \
-                                            F,                       \
-                                            bool,                    \
-                                            const event_vector&);
+#define INSTANTIATE(U, B, F, XL, YL)                          \
+    template void solve_system<U, B>(sycl::queue&,            \
+                                     const ndview<F, 2, XL>&, \
+                                     const ndview<F, 2, YL>&, \
+                                     ndview<F, 2>&,           \
+                                     ndview<F, 2>&,           \
+                                     F,                       \
+                                     bool,                    \
+                                     const event_vector&);
 
 #define INSTANTIATE_YL(U, B, F, XL)      \
     INSTANTIATE(U, B, F, XL, ndorder::f) \

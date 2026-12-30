@@ -26,6 +26,8 @@ namespace oneapi::dal::backend::primitives {
 
 namespace mkl = oneapi::mkl;
 
+/// Waits for the decomposition, since its scratchpad is freed on return.
+/// The returned event has already completed.
 template <mkl::job jobz, mkl::uplo uplo, typename Float>
 sycl::event syevd(sycl::queue& queue,
                   std::int64_t column_count,

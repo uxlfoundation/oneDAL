@@ -237,6 +237,8 @@ sycl::event kernels_fp<Float>::assign_clusters(sycl::queue& queue,
     ONEDAL_ASSERT(centroid_squares.get_dimension(0) == centroids.get_dimension(0));
     ONEDAL_ASSERT(data_squares.get_dimension(0) == data.get_dimension(0));
     sycl::event selection_event;
+    // The first block waits for `deps`: `select` reads `centroid_squares` and `data_squares`.
+    bk::event_vector block_deps = deps;
     const auto row_count = data.get_dimension(0);
     const auto column_count = data.get_dimension(1);
     const auto centroid_count = centroids.get_dimension(0);
@@ -257,7 +259,7 @@ sycl::event kernels_fp<Float>::assign_clusters(sycl::queue& queue,
                                       distance_block,
                                       Float(-2.0),
                                       Float(0.0),
-                                      { selection_event });
+                                      block_deps);
         }
         auto response_block =
             pr::ndview<std::int32_t, 2>::wrap(responses.get_mutable_data() + row_offset,
@@ -271,6 +273,7 @@ sycl::event kernels_fp<Float>::assign_clusters(sycl::queue& queue,
                                  closest_distance_block,
                                  response_block,
                                  { distance_event });
+        block_deps = { selection_event };
     }
     auto completion_event =
         complete_closest_distances(queue, data_squares, closest_distances, { selection_event });

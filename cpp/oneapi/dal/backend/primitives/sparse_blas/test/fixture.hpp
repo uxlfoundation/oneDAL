@@ -71,6 +71,11 @@ public:
         CAPTURE(m_, k_, p_);
     }
 
+    /// Number of columns of the dense matrices, set by `generate_dimensions`.
+    std::int64_t get_dense_column_count() const {
+        return p_;
+    }
+
     void generate_dimensions_gemv() {
         m_ = GENERATE(4, 7, 100, 2000);
         k_ = GENERATE(4, 16, 31, 200);
