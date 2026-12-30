@@ -71,6 +71,34 @@ scikit-learn, an all-zero observation is at Cosine distance :math:`1` from every
 other observation, while every observation, including an all-zero one, belongs
 to its own neighborhood.
 
+.. _dbscan_c_math_brute_force:
+
+Computation method: *brute_force*
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The brute-force method computes the distances from each observation to all
+observations and keeps those within ``epsilon``. It supports every metric.
+
+.. _dbscan_c_math_tree:
+
+Computation methods: *kd_tree* and *ball_tree*
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The tree methods build a k-d tree or a ball tree over the observations, with at
+most ``leaf_size`` observations per leaf, and skip the subtrees that are farther
+than ``epsilon`` from the observation whose neighborhood is searched. They
+reuse the trees of the :ref:`HDBSCAN <alg_hdbscan>` tree methods. The
+neighborhoods, and so the clustering, are the same as with *brute_force* in the
+memory-saving mode; only the time to find them changes. Outside that mode,
+*brute_force* computes the Euclidean distances through matrix products, which
+can round differently for coordinates far from the origin. The k-d tree usually
+suits low-dimensional data, and the ball tree data with more features.
+
+The tree methods support the Euclidean, Manhattan, Chebyshev and Minkowski
+distances with ``degree`` :math:`p \geq 1`; the Cosine distance and Minkowski
+degrees below :math:`1` are not metrics the tree bounds hold for. On GPU the
+tree methods run the *brute_force* computation, which gives the same result.
+
 ---------------------
 Programming Interface
 ---------------------

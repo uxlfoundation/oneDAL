@@ -45,7 +45,7 @@ jobs:
         python-version: "3.14"
 
     - name: Install System Dependencies
-      run: sudo apt-get update && sudo apt-get install -y clang-format pandoc python3-setuptools doxygen
+      run: sudo apt-get update && sudo apt-get install -y clang-format python3-setuptools doxygen
 
     - name: Extract Tag Version
       run: |
@@ -77,7 +77,7 @@ jobs:
     - name: Build Documentation
       run: |
         cd docs
-        make html
+        make html-publish
 
     - name: Setup Pages
       uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

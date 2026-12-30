@@ -33,7 +33,7 @@ rows in the i-th matrix, :math:`i = 1, 2, 3, \ldots, m`.
 
 .. figure:: ./images/merged-numeric-table.png
   :width: 400
-  :alt:
+  :alt: A merged numeric table joins input tables side by side, keeping rows aligned and exposing their columns as one table.
 
   Merged Numeric Table
 

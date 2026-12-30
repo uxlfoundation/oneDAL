@@ -13,7 +13,9 @@ importlib-metadata==10.1.0
 importlib-resources==7.1.0
 Jinja2==3.1.6
 lxml==6.1.2
+markdown-it-py==4.4.0
 MarkupSafe==3.0.3
+mdit-py-plugins==0.8.0
 packaging==26.3
 pydata-sphinx-theme==0.20.0
 Pygments==2.21.0
@@ -26,6 +28,8 @@ snowballstemmer==3.1.1
 soupsieve==4.0
 Sphinx==9.1.0
 sphinx-book-theme==1.4.0
+sphinx-llm==1.2.0
+sphinx-markdown-builder==0.6.11
 sphinx-notfound-page==1.1.0
 sphinx-prompt==1.10.2
 Sphinx-Substitution-Extensions==2026.8.13.1

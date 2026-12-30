@@ -29,7 +29,7 @@ Training Stage
 
 .. figure:: images/training-stage-classification.png
     :width: 600
-    :alt:
+    :alt: Training consumes numeric tables of feature rows and class labels and returns a fitted model.
 
     Classification Usage Model: Training Stage
 
@@ -79,7 +79,7 @@ Prediction Stage
 
 .. figure:: images/prediction-stage-classification.png
     :width: 600
-    :alt:
+    :alt: Prediction consumes the fitted model and a table of feature rows and returns one predicted class label per row.
 
     Classification Usage Model: Prediction Stage
 

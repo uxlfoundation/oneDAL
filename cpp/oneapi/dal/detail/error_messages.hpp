@@ -242,6 +242,8 @@ public:
     MSG(objective_function_value_lt_zero);
 
     /* HDBSCAN */
+    MSG(dbscan_leaf_size_lt_one);
+    MSG(dbscan_metric_not_compatible_with_tree_methods);
     MSG(hdbscan_metric_not_compatible_with_kd_tree);
     MSG(hdbscan_min_cluster_size_lt_two);
     MSG(hdbscan_min_samples_lt_one);

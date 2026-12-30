@@ -36,7 +36,7 @@ accordance with the input.
 
 .. figure:: _static/spmd_flow.png
   :width: 800
-  :alt: Typical SPMD flow
+  :alt: Each process handles its own input, participates in a collective operation through its communicator, and produces its own result.
 
   Example of SPMD Flow in the oneAPI Data Analytics Library (oneDAL).
 

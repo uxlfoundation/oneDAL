@@ -24,7 +24,7 @@ validation, and decision making.
 
 .. figure:: _static/data_analytics_stages.png
   :width: 800
-  :alt: Data analytics stages
+  :alt: From the data source to the client, data passes through preprocessing, transformation, analysis, modeling, validation, and decision making.
 
 |short_name| supports the concept of the end-to-end analytics when
 some of data analytics stages are performed on the edge devices (close
@@ -36,4 +36,4 @@ end-to-end analytics frameworks.
 
 .. figure:: _static/e2eframeworks.png
   :width: 800
-  :alt: End to End Analytics Frameworks
+  :alt: The data-source edge, cloud or cluster, and client edge each run oneDAL, using device communication at the edges and cluster communication in the cloud.
