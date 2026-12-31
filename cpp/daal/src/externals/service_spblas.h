@@ -54,6 +54,23 @@ struct SpBlas
         return _impl<fpType, cpu>::xcsrmultd(transa, m, n, k, a, ja, ia, b, jb, ib, c, ldc);
     }
 
+    /// The upper triangle of the column-major `n x n` product `A^T * A`, computed sequentially.
+    /// The strict lower triangle of `c` is unspecified, as in BLAS `syrk`.
+    ///
+    /// @param[in]  m    Number of rows of `A`
+    /// @param[in]  n    Number of columns of `A`
+    /// @param[in]  a    Values of the one-based CSR matrix `A`
+    /// @param[in]  ja   One-based column indices of `A`
+    /// @param[in]  ia   One-based row offsets of `A`, `m + 1` values
+    /// @param[out] c    Column-major `n x n` result, upper triangle only
+    /// @param[in]  ldc  Leading dimension of `c`
+    /// @return          The MKL sparse status as a DAAL status
+    [[nodiscard]] static services::Status xxcsrsyrkd(const SizeType * m, const SizeType * n, fpType * a, SizeType * ja, SizeType * ia, fpType * c,
+                                                     const SizeType * ldc)
+    {
+        return _impl<fpType, cpu>::xxcsrsyrkd(m, n, a, ja, ia, c, ldc);
+    }
+
     [[nodiscard]] static services::Status xcsrmv(const char * transa, const SizeType * m, const SizeType * k, const fpType * alpha,
                                                  const char * matdescra, const fpType * val, const SizeType * indx, const SizeType * pntrb,
                                                  const SizeType * pntre, const fpType * x, const fpType * beta, fpType * y)

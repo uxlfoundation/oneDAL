@@ -91,6 +91,24 @@ struct MklSpBlas<double, cpu>
         return sparseStatus(st);
     }
 
+    [[nodiscard]] static services::Status xxcsrsyrkd(const DAAL_INT * m, const DAAL_INT * n, double * a, DAAL_INT * ja, DAAL_INT * ia, double * c,
+                                                     const DAAL_INT * ldc)
+    {
+        // Sequential: the threaded syrkd sums in a different order on every call.
+        int old_nthr         = mkl_set_num_threads_local(1);
+        sparse_matrix_t csrA = NULL;
+        sparse_status_t st = mkl_sparse_d_create_csr(&csrA, SPARSE_INDEX_BASE_ONE, static_cast<MKL_INT>(*m), static_cast<MKL_INT>(*n), (MKL_INT *)ia,
+                                                     (MKL_INT *)ia + 1, (MKL_INT *)ja, a);
+        if (st == SPARSE_STATUS_SUCCESS)
+        {
+            st =
+                mkl_sparse_d_syrkd(SPARSE_OPERATION_TRANSPOSE, csrA, double(1), double(0), c, SPARSE_LAYOUT_COLUMN_MAJOR, static_cast<MKL_INT>(*ldc));
+        }
+        st = destroyHandle(csrA, st);
+        mkl_set_num_threads_local(old_nthr);
+        return sparseStatus(st);
+    }
+
     [[nodiscard]] static services::Status xcsrmv(const char * transa, const DAAL_INT * m, const DAAL_INT * k, const double * alpha,
                                                  const char * matdescra, const double * val, const DAAL_INT * indx, const DAAL_INT * pntrb,
                                                  const DAAL_INT * pntre, const double * x, const double * beta, double * y)
@@ -157,6 +175,23 @@ struct MklSpBlas<float, cpu>
         }
         st = destroyHandle(csrA, st);
         st = destroyHandle(csrB, st);
+        return sparseStatus(st);
+    }
+
+    [[nodiscard]] static services::Status xxcsrsyrkd(const DAAL_INT * m, const DAAL_INT * n, float * a, DAAL_INT * ja, DAAL_INT * ia, float * c,
+                                                     const DAAL_INT * ldc)
+    {
+        // Sequential: the threaded syrkd sums in a different order on every call.
+        int old_nthr         = mkl_set_num_threads_local(1);
+        sparse_matrix_t csrA = NULL;
+        sparse_status_t st = mkl_sparse_s_create_csr(&csrA, SPARSE_INDEX_BASE_ONE, static_cast<MKL_INT>(*m), static_cast<MKL_INT>(*n), (MKL_INT *)ia,
+                                                     (MKL_INT *)ia + 1, (MKL_INT *)ja, a);
+        if (st == SPARSE_STATUS_SUCCESS)
+        {
+            st = mkl_sparse_s_syrkd(SPARSE_OPERATION_TRANSPOSE, csrA, float(1), float(0), c, SPARSE_LAYOUT_COLUMN_MAJOR, static_cast<MKL_INT>(*ldc));
+        }
+        st = destroyHandle(csrA, st);
+        mkl_set_num_threads_local(old_nthr);
         return sparseStatus(st);
     }
 
