@@ -847,6 +847,8 @@ protected:
             return services::Status();
         }
 
+        nrows = (nrows < nobs - idx) ? nrows : nobs - idx;
+
         const NumericTableFeature & f = (*_ddict)[0];
         const int indexType           = f.indexType;
 
@@ -918,7 +920,7 @@ protected:
             return services::Status();
         }
 
-        nrows = (idx + nrows < nobs) ? nrows : nobs - idx;
+        nrows = (nrows < nobs - idx) ? nrows : nobs - idx;
 
         if (!block.resizeBuffer(1, nrows)) return services::Status(services::ErrorMemoryAllocationFailed);
 
@@ -973,7 +975,7 @@ protected:
             return services::Status();
         }
 
-        nrows = (idx + nrows < nobs) ? nrows : nobs - idx;
+        nrows = (nrows < nobs - idx) ? nrows : nobs - idx;
 
         const NumericTableFeature & f = (*_ddict)[0];
         const int indexType           = f.indexType;

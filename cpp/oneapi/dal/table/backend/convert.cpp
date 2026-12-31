@@ -20,6 +20,7 @@
 #include "oneapi/dal/backend/dispatcher.hpp"
 #include "oneapi/dal/backend/transfer.hpp"
 #include "oneapi/dal/backend/interop/data_conversion.hpp"
+#include "oneapi/dal/table/backend/convert/copy_convert.hpp"
 
 namespace oneapi::dal::backend {
 
@@ -30,7 +31,18 @@ static void convert_vector(const void* src,
                            std::int64_t src_stride,
                            std::int64_t dst_stride,
                            std::int64_t element_count) {
-    if (src_stride == 1 && dst_stride == 1) {
+    if (src_type == data_type::int8 || src_type == data_type::uint8 ||
+        src_type == data_type::int16 || src_type == data_type::uint16) {
+        copy_convert_one(detail::host_policy::get_default(),
+                         static_cast<const dal::byte_t*>(src),
+                         src_type,
+                         src_stride,
+                         static_cast<dal::byte_t*>(dst),
+                         dst_type,
+                         dst_stride,
+                         element_count);
+    }
+    else if (src_stride == 1 && dst_stride == 1) {
         interop::daal_convert(src, dst, src_type, dst_type, element_count);
     }
     else {
@@ -65,22 +77,7 @@ void convert_vector(const detail::default_host_policy& policy,
                     std::int64_t src_stride,
                     std::int64_t dst_stride,
                     std::int64_t element_count) {
-    if (src_stride == 1 && dst_stride == 1) {
-        interop::daal_convert(src, dst, src_type, dst_type, element_count);
-    }
-    else {
-        const std::int64_t src_element_size = dal::detail::get_data_type_size(src_type);
-        const std::int64_t dst_element_size = dal::detail::get_data_type_size(dst_type);
-        ONEDAL_ASSERT_MUL_OVERFLOW(std::int64_t, src_stride, src_element_size);
-        ONEDAL_ASSERT_MUL_OVERFLOW(std::int64_t, dst_stride, dst_element_size);
-        interop::daal_convert(src,
-                              dst,
-                              src_type,
-                              dst_type,
-                              src_stride * src_element_size,
-                              dst_stride * dst_element_size,
-                              element_count);
-    }
+    convert_vector(src, dst, src_type, dst_type, src_stride, dst_stride, element_count);
 }
 
 void convert_matrix(const detail::default_host_policy& policy,
