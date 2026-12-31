@@ -40,7 +40,93 @@ namespace dbscan
 namespace internal
 {
 #define __DBSCAN_PREFETCHED_NEIGHBORHOODS_COUNT 64
-#define __DBSCAN_MAXIMUM_NESTED_STACK_LEVEL     200
+
+/// Sums the weight of each neighborhood in the order the stored neighborhoods sum it, so the sums round alike.
+template <typename FPType>
+struct NeighborhoodWeightVisitor
+{
+    static const bool ordered = true;
+    FPType * weight;
+
+    bool beginRow(size_t i)
+    {
+        weight[i] = FPType(0);
+        return true;
+    }
+
+    bool visit(size_t i, const size_t * idx, size_t count, size_t, const FPType * w)
+    {
+        FPType sum = weight[i];
+        if (w)
+        {
+            for (size_t k = 0; k < count; k++) sum += w[idx[k]];
+        }
+        else
+        {
+            for (size_t k = 0; k < count; k++) sum += FPType(1);
+        }
+        weight[i] = sum;
+        return true;
+    }
+};
+
+/// Joins each core row with its core neighbors, and marks the core rows that have other neighbors.
+template <typename FPType, CpuType cpu>
+struct CoreUnionVisitor
+{
+    static const bool ordered = false;
+    const int * isCore;
+    ConcurrentUnionFind<cpu> * uf;
+    unsigned char * hasBorder;
+
+    bool beginRow(size_t i) { return isCore[i]; }
+
+    bool visit(size_t i, const size_t * idx, size_t count, size_t offset, const FPType *)
+    {
+        for (size_t k = 0; k < count; k++)
+        {
+            const size_t j = offset + idx[k];
+            if (isCore[j])
+            {
+                uf->unite(i, j);
+            }
+            else
+            {
+                hasBorder[i] = 1;
+            }
+        }
+        return true;
+    }
+};
+
+/// Gives each border row the smallest cluster of a core row whose neighborhood holds it, as the
+/// sequential expansion does.
+template <typename FPType, CpuType cpu>
+struct BorderVisitor
+{
+    static const bool ordered = false;
+    const int * isCore;
+    const unsigned char * hasBorder;
+    const int * assignments;
+    AtomicArray<int, cpu> * borderCluster;
+
+    bool beginRow(size_t i) { return hasBorder[i]; }
+
+    bool visit(size_t i, const size_t * idx, size_t count, size_t offset, const FPType *)
+    {
+        const int cluster = assignments[i];
+        for (size_t k = 0; k < count; k++)
+        {
+            const size_t j = offset + idx[k];
+            if (isCore[j]) continue;
+            int current = (*borderCluster)[j].load(std::memory_order_relaxed);
+            while (cluster < current && !(*borderCluster)[j].compare_exchange_weak(current, cluster))
+            {
+            }
+        }
+        return true;
+    }
+};
 
 template <typename algorithmFPType, Method method, CpuType cpu>
 Status DBSCANBatchKernel<algorithmFPType, method, cpu>::processNeighborhood(size_t clusterId, int * const assignments,
@@ -61,68 +147,6 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::processNeighborhood(size
     }
 
     return services::Status();
-}
-
-template <typename algorithmFPType, Method method, CpuType cpu>
-Status DBSCANBatchKernel<algorithmFPType, method, cpu>::processNeighborhoodParallel(
-    size_t clusterId, int * const assignments, const Neighborhood<algorithmFPType, cpu> & neigh, daal::tls<Queue<size_t, cpu> *> & tls,
-    TArray<Neighborhood<algorithmFPType, cpu>, cpu> & neighs, algorithmFPType minObservations, int * const isCore, size_t nestedLevel)
-{
-    const size_t nBlocks   = threader_get_max_threads_number();
-    const size_t blockSize = neigh.size() / nBlocks + !!(neigh.size() % nBlocks);
-
-    SafeStatus safeStat;
-
-    daal::threader_for(nBlocks, 1, [&](size_t iBlock) {
-        size_t total_elems = 0;
-
-        size_t begin = iBlock * blockSize;
-        size_t end   = services::internal::min<cpu, size_t>(begin + blockSize, neigh.size());
-
-        total_elems += end - begin;
-
-        auto & qu = *tls.local();
-
-        for (size_t j = begin; j < end; j++)
-        {
-            const size_t nextObs = neigh.get(j);
-            if (assignments[nextObs] == noise)
-            {
-                assignments[nextObs] = clusterId;
-            }
-            else if (assignments[nextObs] == undefined)
-            {
-                assignments[nextObs] = clusterId;
-                DAAL_CHECK_STATUS_THR(qu.push(nextObs));
-            }
-        }
-
-        while (!qu.empty())
-        {
-            const size_t curObs = qu.pop();
-
-            Neighborhood<algorithmFPType, cpu> & curNeigh = neighs[curObs];
-
-            assignments[curObs] = clusterId;
-            if (curNeigh.weight() < minObservations) continue;
-
-            isCore[curObs] = 1;
-
-            total_elems += curNeigh.size();
-
-            if (nestedLevel < __DBSCAN_MAXIMUM_NESTED_STACK_LEVEL)
-            {
-                DAAL_CHECK_STATUS_THR(
-                    processNeighborhoodParallel(clusterId, assignments, curNeigh, tls, neighs, minObservations, isCore, nestedLevel + 1));
-            }
-            else
-            {
-                DAAL_CHECK_STATUS_THR(processNeighborhood(clusterId, assignments, curNeigh, qu));
-            }
-        }
-    });
-
-    return safeStat.detach();
 }
 
 template <typename algorithmFPType, Method method, CpuType cpu>
@@ -207,56 +231,58 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeNoMemSave(const N
                                                                          const Parameter * par, algorithms::internal::PairwiseDistanceType metric,
                                                                          double degree, NeighborhoodSearch search, size_t leafSize)
 {
-    Status s;
-    const size_t nRows = ntData->getNumberOfRows();
-
-    const algorithmFPType epsilon         = par->epsilon;
+    const size_t nRows                    = ntData->getNumberOfRows();
     const algorithmFPType minObservations = par->minObservations;
-    const algorithmFPType minkowskiPower  = (algorithmFPType)degree;
 
-    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nRows, sizeof(Neighborhood<algorithmFPType, cpu>));
+    NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, par->epsilon, (algorithmFPType)degree, metric, search,
+                                                             leafSize);
 
-    TArray<Neighborhood<algorithmFPType, cpu>, cpu> neighs(nRows);
-    DAAL_CHECK_MALLOC(neighs.get());
+    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nRows, sizeof(algorithmFPType));
+    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nRows, sizeof(int));
+    TArray<int, cpu> isCoreArray(nRows);
+    TArray<unsigned char, cpu> hasBorderArray(nRows);
+    DAAL_CHECK_MALLOC(isCoreArray.get() && hasBorderArray.get());
+    int * const isCore              = isCoreArray.get();
+    unsigned char * const hasBorder = hasBorderArray.get();
+    service_memset<unsigned char, cpu>(hasBorder, 0, nRows);
 
-    NeighborhoodEngine<method, algorithmFPType, cpu> nEngine(ntData, ntData, ntWeights, epsilon, minkowskiPower, metric, search, leafSize);
-    DAAL_CHECK_STATUS_VAR(nEngine.queryFull(neighs.get()));
+    {
+        TArray<algorithmFPType, cpu> weightArray(nRows);
+        DAAL_CHECK_MALLOC(weightArray.get());
+        NeighborhoodWeightVisitor<algorithmFPType> weights { weightArray.get() };
+        DAAL_CHECK_STATUS_VAR(nEngine.visitAll(weights));
+        for (size_t i = 0; i < nRows; i++) isCore[i] = (weightArray[i] >= minObservations);
+    }
+
+    ConcurrentUnionFind<cpu> uf;
+    DAAL_CHECK_STATUS_VAR(uf.init(nRows));
+    CoreUnionVisitor<algorithmFPType, cpu> unions { isCore, &uf, hasBorder };
+    DAAL_CHECK_STATUS_VAR(nEngine.visitAll(unions));
+    uf.flatten(nRows);
 
     WriteRows<int, cpu> assignRows(ntAssignments, 0, nRows);
     DAAL_CHECK_BLOCK_STATUS(assignRows);
     int * const assignments = assignRows.get();
 
-    service_memset<int, cpu>(assignments, undefined, nRows);
-
-    TArray<int, cpu> isCoreArray(nRows);
-    DAAL_CHECK_MALLOC(isCoreArray.get());
-    int * const isCore = isCoreArray.get();
-
-    service_memset<int, cpu>(isCore, 0, nRows);
-
-    size_t nClusters = 0;
-
-    daal::tls<Queue<size_t, cpu> *> tls([=]() { return new Queue<size_t, cpu>; });
-
+    // Numbering the roots in row order numbers the clusters as the sequential expansion does.
+    int nClusters = 0;
     for (size_t i = 0; i < nRows; i++)
     {
-        if (assignments[i] != undefined) continue;
-
-        Neighborhood<algorithmFPType, cpu> & curNeigh = neighs[i];
-        if (curNeigh.weight() < minObservations)
-        {
-            assignments[i] = noise;
-            continue;
-        }
-
-        nClusters++;
-        isCore[i]      = 1;
-        assignments[i] = nClusters - 1;
-
-        DAAL_CHECK_STATUS_VAR(processNeighborhoodParallel(nClusters - 1, assignments, curNeigh, tls, neighs, minObservations, isCore, 0));
+        if (!isCore[i]) continue;
+        const size_t root = uf.find(i);
+        assignments[i]    = (root == i) ? nClusters++ : assignments[root];
     }
 
-    tls.reduce([=](Queue<size_t, cpu> * q) { delete q; });
+    AtomicArray<int, cpu> borderCluster;
+    DAAL_CHECK_STATUS_VAR(borderCluster.init(nRows, MaxVal<int>::get()));
+    BorderVisitor<algorithmFPType, cpu> borders { isCore, hasBorder, assignments, &borderCluster };
+    DAAL_CHECK_STATUS_VAR(nEngine.visitAll(borders));
+    for (size_t i = 0; i < nRows; i++)
+    {
+        if (isCore[i]) continue;
+        const int cluster = borderCluster[i].load(std::memory_order_relaxed);
+        assignments[i]    = (cluster == MaxVal<int>::get()) ? noise : cluster;
+    }
 
     WriteRows<int, cpu> nClustersRows(ntNClusters, 0, 1);
     DAAL_CHECK_BLOCK_STATUS(nClustersRows);
@@ -266,20 +292,7 @@ Status DBSCANBatchKernel<algorithmFPType, method, cpu>::computeNoMemSave(const N
     {
         DAAL_CHECK_STATUS_VAR(processResultsToCompute(par->resultsToCompute, isCore, ntData, ntCoreIndices, ntCoreObservations));
     }
-
-    const size_t nBlocks   = neighs.size();
-    const size_t blockSize = neighs.size() / nBlocks + !!(neighs.size() % nBlocks);
-    daal::threader_for(nBlocks, 1, [&](size_t iBlock) {
-        size_t begin = iBlock * blockSize;
-        size_t end   = services::internal::min<cpu, size_t>(begin + blockSize, neighs.size());
-
-        for (size_t i = begin; i < end; ++i)
-        {
-            neighs[i].clear();
-        }
-    });
-
-    return s;
+    return Status();
 }
 
 template <typename algorithmFPType, Method method, CpuType cpu>

@@ -15,6 +15,7 @@
 *******************************************************************************/
 
 #include <array>
+#include <cmath>
 #include <limits>
 #include <type_traits>
 
@@ -494,6 +495,83 @@ TEMPLATE_LIST_TEST_M(dbscan_batch_test,
         REQUIRE(tree_flags[i] == brute_flags[i]);
         REQUIRE(tree_labels[i] == brute_labels[i]);
     }
+}
+
+TEMPLATE_LIST_TEST_M(dbscan_batch_test,
+                     "dbscan gives a border row the first cluster that reaches it",
+                     "[dbscan][batch]",
+                     dbscan_types) {
+    SKIP_IF(this->not_float64_friendly());
+    using float_t = std::tuple_element_t<0, TestType>;
+
+    // Row 0 is a border row of the clusters of rows 1-4 and rows 5-8, so the first of them gets it.
+    constexpr float_t data[] = { 2.0, 3.0, 3.4, 3.7, 4.0, 0.0, 0.3, 0.6, 1.0 };
+    constexpr std::int32_t ref_responses[] = { 0, 0, 0, 0, 0, 1, 1, 1, 1 };
+    const auto x = homogen_table::wrap(data, 9, 1);
+    const auto r = homogen_table::wrap(ref_responses, 9, 1);
+    const bool mem_save_mode = GENERATE(false, true);
+    CAPTURE(mem_save_mode);
+    const auto desc = this->get_descriptor(1.0, 4).set_mem_save_mode(mem_save_mode);
+    const auto result = te::compute(this->get_policy(), desc, x, table{});
+    REQUIRE(result.get_cluster_count() == 2);
+    this->check_responses_against_ref(result.get_responses(), r);
+}
+
+TEMPLATE_LIST_TEST_M(dbscan_batch_test,
+                     "dbscan memory modes give the same result",
+                     "[dbscan][batch]",
+                     dbscan_types) {
+    SKIP_IF(this->not_float64_friendly());
+    using float_t = std::tuple_element_t<0, TestType>;
+    using method_t = std::tuple_element_t<1, TestType>;
+
+    // Overlapping blobs, shuffled so the clusters interleave in row order and share border rows.
+    // Multiples of 1/8 keep the brute-force distances exact in both modes, many of them at epsilon.
+    constexpr std::int64_t row_count = 6000;
+    constexpr std::int64_t column_count = 3;
+    const auto blobs = te::make_blobs<float_t>(row_count / 6, 6, column_count, 2.0, 3.0);
+    std::vector<float_t> x(blobs.size());
+    for (std::int64_t i = 0; i < row_count; i++) {
+        const std::int64_t from = (i * 7919) % row_count;
+        for (std::int64_t k = 0; k < column_count; k++) {
+            x[i * column_count + k] = std::round(blobs[from * column_count + k] * 8) / 8;
+        }
+    }
+    std::vector<float_t> w(row_count);
+    for (std::int64_t i = 0; i < row_count; i++) {
+        w[i] = float_t(0.25 + 0.5 * (i % 3));
+    }
+    const auto x_table = homogen_table::wrap(x.data(), row_count, column_count);
+    const auto w_table = homogen_table::wrap(w.data(), row_count, 1);
+    const bool weighted = GENERATE(false, true);
+    CAPTURE(weighted);
+    const table weights = weighted ? table{ w_table } : table{};
+
+    const auto options = result_options::responses | result_options::core_flags |
+                         result_options::core_observation_indices;
+    auto desc = dbscan::descriptor<float_t, method_t>(0.5, 16).set_result_options(options);
+    const auto stored =
+        te::compute(this->get_policy(), desc.set_mem_save_mode(false), x_table, weights);
+    const auto saved =
+        te::compute(this->get_policy(), desc.set_mem_save_mode(true), x_table, weights);
+
+    REQUIRE(stored.get_cluster_count() > 1);
+    REQUIRE(saved.get_cluster_count() == stored.get_cluster_count());
+    const auto stored_flags = row_accessor<const std::int32_t>(stored.get_core_flags()).pull();
+    const auto saved_flags = row_accessor<const std::int32_t>(saved.get_core_flags()).pull();
+    const auto stored_labels = row_accessor<const std::int32_t>(stored.get_responses()).pull();
+    const auto saved_labels = row_accessor<const std::int32_t>(saved.get_responses()).pull();
+    std::int64_t noise_count = 0;
+    std::int64_t border_count = 0;
+    for (std::int64_t i = 0; i < row_count; i++) {
+        CAPTURE(i);
+        REQUIRE(saved_flags[i] == stored_flags[i]);
+        REQUIRE(saved_labels[i] == stored_labels[i]);
+        noise_count += stored_labels[i] < 0;
+        border_count += stored_labels[i] >= 0 && !stored_flags[i];
+    }
+    REQUIRE(noise_count > 0);
+    REQUIRE(border_count > 0);
 }
 
 TEMPLATE_LIST_TEST_M(dbscan_batch_test,
