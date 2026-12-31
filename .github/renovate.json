@@ -59,6 +59,16 @@
       "datasourceTemplate": "conda"
     },
     {
+      "description": "Intel XED and its mbuild build tool for the ISA check; keep the two tags in step",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.ci\\/env\\/xed\\.sh$/"],
+      "matchStrings": [
+        "(?<depName>XED|MBUILD)_VERSION=\"\\$\\{\\w+:-(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\}\""
+      ],
+      "packageNameTemplate": "intelxed/{{#if (equals depName 'XED')}}xed{{else}}mbuild{{/if}}",
+      "datasourceTemplate": "github-tags"
+    },
+    {
       "description": "Miniforge installer pinned in apt.sh; the PR then needs the two SHA256 digests from the release",
       "customType": "regex",
       "managerFilePatterns": ["/^\\.ci\\/env\\/apt\\.sh$/"],
