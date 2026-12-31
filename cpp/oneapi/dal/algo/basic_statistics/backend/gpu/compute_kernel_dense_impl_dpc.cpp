@@ -17,6 +17,7 @@
 #include <limits>
 #include <algorithm>
 #include <type_traits>
+#include "oneapi/dal/algo/basic_statistics/backend/gpu/block_merge.hpp"
 #include "oneapi/dal/algo/basic_statistics/backend/gpu/compute_kernel_dense_impl.hpp"
 #include "oneapi/dal/backend/common.hpp"
 #include "oneapi/dal/detail/common.hpp"
@@ -720,10 +721,10 @@ inline void merge_blocks_kernel(sycl::nd_item<1> item,
 
 template <typename Float, bs_list List>
 std::tuple<local_result<Float, List>, sycl::event>
-compute_kernel_dense_impl<Float, List>::merge_blocks(local_buffer_list<Float, List>&& ndbuf,
+compute_kernel_dense_impl<Float, List>::merge_blocks(const local_buffer_list<Float, List>& ndbuf,
                                                      std::int64_t column_count,
                                                      std::int64_t block_count,
-                                                     const bk::event_vector& deps) {
+                                                     const sycl::event& block_event) {
     ONEDAL_PROFILER_TASK(merge_blocks, q_);
 
     ONEDAL_ASSERT(column_count > 0);
@@ -813,8 +814,7 @@ compute_kernel_dense_impl<Float, List>::merge_blocks(local_buffer_list<Float, Li
     const sycl::nd_range<1> nd_range = bk::make_multiple_nd_range_1d(global_size, local_size);
 
     std::int64_t local_buffer_size = local_size;
-    auto last_event = q_.submit([&](sycl::handler& cgh) {
-        cgh.depends_on(deps);
+    auto last_event = submit_block_merge(q_, block_event, [&](sycl::handler& cgh) {
         local_accessor_rw_t<std::int64_t> lrc_buf(local_buffer_size, cgh);
         local_accessor_rw_t<Float> lmin_buf(local_buffer_size, cgh);
         local_accessor_rw_t<Float> lmax_buf(local_buffer_size, cgh);
@@ -904,7 +904,6 @@ compute_kernel_dense_impl<Float, List>::merge_blocks(local_buffer_list<Float, Li
         });
     });
 
-    last_event.wait_and_throw();
     return std::make_tuple(std::move(ndres), std::move(last_event));
 }
 
@@ -1099,11 +1098,10 @@ compute_kernel_dense_impl<Float, List>::compute_by_blocks(const pr::ndview<Float
         { row_block_count, column_count },
         { 1l, local_size });
 
-    sycl::event last_event;
-    {
+    const auto submit_blocks = [&]() {
         ONEDAL_PROFILER_TASK(process_blocks, q_);
 
-        last_event = q_.submit([&](sycl::handler& cgh) {
+        return q_.submit([&](sycl::handler& cgh) {
             using kernel_t = block_processor_kernel<Float, List, use_weights>;
             kernel_t kernel(data_ptr, stride, row_count, column_count, row_block_size);
 
@@ -1130,12 +1128,14 @@ compute_kernel_dense_impl<Float, List>::compute_by_blocks(const pr::ndview<Float
 
             cgh.parallel_for(nd_range, kernel);
         });
-    }
+    };
 
-    auto [ndres, merge_event] =
-        merge_blocks(std::move(ndbuf), column_count, row_block_count, { last_event });
-
-    return std::make_tuple(std::move(ndres), merge_event);
+    return run_block_merge(
+        std::move(ndbuf),
+        submit_blocks,
+        [&](const auto& buffers, const sycl::event& block_event) {
+            return merge_blocks(buffers, column_count, row_block_count, block_event);
+        });
 }
 
 template <typename Float, bs_list List>

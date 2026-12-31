@@ -30,6 +30,7 @@ dal_test_suite(
             "test/*.cpp",
         ],
         exclude = [
+            "test/block_merge_trace.cpp",
             "test/online_spmd.cpp",
         ],
     ),
@@ -55,8 +56,17 @@ dal_test_suite(
 )
 
 dal_test_suite(
+    name = "block_merge_trace_tests",
+    framework = "catch2",
+    compile_as = ["c++"],
+    srcs = ["test/block_merge_trace.cpp"],
+    dal_deps = [":basic_statistics"],
+)
+
+dal_test_suite(
     name = "tests",
     tests = [
+        ":block_merge_trace_tests",
         ":interface_tests",
         ":online_spmd_tests",
     ],

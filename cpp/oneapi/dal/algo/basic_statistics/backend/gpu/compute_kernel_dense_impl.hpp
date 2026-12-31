@@ -60,10 +60,10 @@ private:
         const pr::ndview<Float, 2>& data,
         std::int64_t row_block_count,
         const pr::ndview<Float, 2>& weights = {});
-    std::tuple<local_result_t, sycl::event> merge_blocks(local_buffer_list_t&& ndbuf,
+    std::tuple<local_result_t, sycl::event> merge_blocks(const local_buffer_list_t& ndbuf,
                                                          std::int64_t column_count,
                                                          std::int64_t block_count,
-                                                         const bk::event_vector& deps = {});
+                                                         const sycl::event& block_event);
 
     std::tuple<local_result_t, sycl::event> finalize(local_result_t&& ndres,
                                                      std::int64_t row_count,
