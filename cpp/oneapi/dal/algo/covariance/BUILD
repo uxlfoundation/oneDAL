@@ -1,5 +1,6 @@
 load(
     "@onedal//dev/bazel:dal.bzl",
+    "dal_benchmark_suite",
     "dal_module",
     "dal_test_suite",
 )
@@ -73,5 +74,15 @@ dal_test_suite(
     tests = [
         ":interface_tests",
         ":online_spmd_tests",
+    ],
+)
+
+# bazel run //cpp/oneapi/dal/algo/covariance:bench_compute_host -- --benchmark_filter=float
+dal_benchmark_suite(
+    name = "benchmarks",
+    srcs = glob(["bench/*.cpp"]),
+    dal_deps = [
+        "@onedal//cpp/oneapi/dal/io:csv",
+        ":covariance",
     ],
 )
