@@ -1,0 +1,57 @@
+# Copyright contributors to the oneDAL project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Table interop models
+on:
+  pull_request:
+    paths:
+      - 'cpp/oneapi/dal/backend/interop/**'
+      - 'cpp/oneapi/dal/table/**'
+      - 'cpp/daal/include/data_management/data/**'
+      - 'cpp/daal/src/data_management/**'
+      - 'cpp/daal/include/services/daal_shared_ptr.h'
+      - 'dev/formal/table-interop/**'
+      - '.github/workflows/table-interop-models.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Lean, TLC and Z3
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y z3
+          curl --fail --location --retry 3 -o lean.tar.zst https://github.com/leanprover/lean4/releases/download/v4.12.0/lean-4.12.0-linux.tar.zst
+          curl --fail --location --retry 3 -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          sha256sum -c <<'SUMS'
+          2659fc3bfb3955c118e727346c4d894799c69cfbbc2238f6d625fd4f5ad2d929  lean.tar.zst
+          936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  tla2tools.jar
+          SUMS
+          tar --zstd -xf lean.tar.zst
+          echo "$RUNNER_TEMP/lean-4.12.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Check the formal models
+        env:
+          TLA2TOOLS_JAR: ${{ runner.temp }}/tla2tools.jar
+        run: dev/formal/table-interop/check.sh

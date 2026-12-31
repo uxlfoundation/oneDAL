@@ -25,6 +25,8 @@ dal_test_suite(
         "test/convert.cpp",
         "test/table_builder.cpp",
         "test/table_adapter.cpp",
+        "test/table_interop_histories.cpp",
+        "test/table_interop_models.cpp",
         "detail/test/csr_utils.cpp",
         "detail/test/homogen_utils.cpp",
         "detail/test/metadata_utils.cpp",
