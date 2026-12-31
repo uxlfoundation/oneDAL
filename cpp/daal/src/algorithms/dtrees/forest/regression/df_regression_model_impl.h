@@ -56,7 +56,12 @@ public:
     size_t numberOfTrees() const override;
     void traverseDF(size_t iTree, algorithms::regression::TreeNodeVisitor & visitor) const override;
     void traverseBF(size_t iTree, algorithms::regression::TreeNodeVisitor & visitor) const override;
-    void clear() override { ImplType::clear(); }
+    mutable dtrees::internal::ForestCache predictionCache;
+    void clear() override
+    {
+        predictionCache.reset();
+        ImplType::clear();
+    }
 
     void traverseDFS(size_t iTree, tree_utils::regression::TreeNodeVisitor & visitor) const override;
     void traverseBFS(size_t iTree, tree_utils::regression::TreeNodeVisitor & visitor) const override;

@@ -108,7 +108,11 @@ services::Status ModelImpl::deserializeImpl(const data_management::OutputDataArc
     auto s = algorithms::regression::Model::serialImpl<const data_management::OutputDataArchive, true>(arch);
     arch->set(this->_predictionBias);
     s.add(algorithms::regression::internal::ModelInternal::serialImpl<const data_management::OutputDataArchive, true>(arch));
-    return s.add(ImplType::serialImpl<const data_management::OutputDataArchive, true>(arch));
+    s.add(ImplType::serialImpl<const data_management::OutputDataArchive, true>(arch));
+#if defined(__x86_64__) || defined(_M_X64)
+    if (s && getNumberOfFeatures() && useCompactBatch(numberOfTrees())) compactPlan(getNumberOfFeatures());
+#endif
+    return s;
 }
 
 } // namespace internal

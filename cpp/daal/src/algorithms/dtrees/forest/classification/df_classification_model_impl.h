@@ -61,7 +61,12 @@ public:
     size_t numberOfTrees() const override;
     void traverseDF(size_t iTree, classifier::TreeNodeVisitor & visitor) const override;
     void traverseBF(size_t iTree, classifier::TreeNodeVisitor & visitor) const override;
-    void clear() override { ImplType::clear(); }
+    mutable dtrees::internal::ForestCache predictionCache;
+    void clear() override
+    {
+        predictionCache.reset();
+        ImplType::clear();
+    }
 
     services::Status serializeImpl(data_management::InputDataArchive * arch) override;
     services::Status deserializeImpl(const data_management::OutputDataArchive * arch) override;

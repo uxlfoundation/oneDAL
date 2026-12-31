@@ -44,7 +44,11 @@ services::Status ModelBuilder::convertModelInternal()
 {
     gbt::regression::internal::ModelImpl & modelImplRef =
         daal::algorithms::dtrees::internal::getModelRef<daal::algorithms::gbt::regression::internal::ModelImpl, ModelPtr>(_model);
-    return daal::algorithms::gbt::internal::ModelImpl::convertDecisionTreesToGbtTrees(modelImplRef._serializationData);
+    auto status = daal::algorithms::gbt::internal::ModelImpl::convertDecisionTreesToGbtTrees(modelImplRef._serializationData);
+#if defined(__x86_64__) || defined(_M_X64)
+    if (status && modelImplRef.numberOfTrees() >= 64) modelImplRef.compactPlan(modelImplRef.getNumberOfFeatures());
+#endif
+    return status;
 }
 
 ModelBuilder::ModelBuilder() : _model(new gbt::regression::internal::ModelImpl()) {}

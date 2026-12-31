@@ -84,7 +84,7 @@ services::Status PredictRegressionTask<algorithmFPType, cpu>::run(const decision
     DAAL_CHECK_MALLOC(this->_aTree.get());
     for (size_t i = 0; i < nTreesTotal; ++i) this->_aTree[i] = m->at(i);
     const algorithmFPType div = algorithmFPType(1) / algorithmFPType(nTreesTotal);
-    return super::run(div);
+    return super::run(div, m->predictionCache);
 }
 
 } /* namespace internal */

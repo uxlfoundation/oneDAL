@@ -272,6 +272,9 @@ TEST("DecisionTreeToGbtModelConversion_SparseRandomTree", "[unit]")
     currentLeaves.push_back({ rootNode, 1, 1 });
 
     size_t nodesCreated = 3;
+    std::vector<size_t> actualNodes(maxLevel + 1, 0);
+    actualNodes[0] = 1;
+    actualNodes[1] = 2;
 
     // Generate tree structure by converting random leaves to split nodes
     while (!currentLeaves.empty() && nodesCreated + 2 <= targetNodeCount)
@@ -299,6 +302,7 @@ TEST("DecisionTreeToGbtModelConversion_SparseRandomTree", "[unit]")
         currentLeaves.push_back({ splitNode, 1, selectedLeaf.level + 1 });
 
         nodesCreated += 2;
+        actualNodes[selectedLeaf.level + 1] += 2;
 
         // Remove the converted leaf from the list
         currentLeaves.erase(currentLeaves.begin() + selectedIndex);
@@ -331,8 +335,11 @@ TEST("DecisionTreeToGbtModelConversion_SparseRandomTree", "[unit]")
     size_t nLevels           = gbtTree->getMaxLvl();
     size_t nActualDepthLevel = gbtTree->getNumDenseLayers();
 
-    // Check that default number of dense layers is used
-    REQUIRE(nActualDepthLevel == defaultNumDenseLayers);
+    // Compute the deepest half-full level independently from the generated source tree.
+    size_t expectedDense = 6;
+    for (size_t i = expectedDense + 1; i <= defaultNumDenseLayers; ++i)
+        if (actualNodes[i] * 2 >= (size_t(1) << i)) expectedDense = i;
+    REQUIRE(nActualDepthLevel == expectedDense);
 
     // Check that maximum depth is reached (to ensure test is sufficient)
     REQUIRE(nLevels == maxLevel);
@@ -372,7 +379,7 @@ TEST("DecisionTreeToGbtModelConversion_SparseRandomTree", "[unit]")
 
         // Either leftId points to current node or to some other node
         REQUIRE((leftId - 1 == i || leftId < nodeCount));
-        if (nodeLevels[i] < defaultNumDenseLayers)
+        if (nodeLevels[i] < expectedDense)
         {
             // If node is on dense level it should have both children (possibly dummy nodes) at specified index
             REQUIRE(leftId == (i + 1) * 2);
@@ -406,7 +413,7 @@ TEST("DecisionTreeToGbtModelConversion_SparseRandomTree", "[unit]")
     size_t deepNodes = 0;
     for (size_t i = 0; i < maxLevel + 1; ++i)
     {
-        if (i <= defaultNumDenseLayers)
+        if (i <= expectedDense)
         {
             REQUIRE(nodesPerLevel[i] == (1u << i));
         }
@@ -414,6 +421,7 @@ TEST("DecisionTreeToGbtModelConversion_SparseRandomTree", "[unit]")
         {
             // To ensure we have nodes on all levels and test is sufficient
             REQUIRE(nodesPerLevel[i] > 0);
+            REQUIRE(nodesPerLevel[i] == actualNodes[i]);
             deepNodes += nodesPerLevel[i];
         }
     }
@@ -422,8 +430,7 @@ TEST("DecisionTreeToGbtModelConversion_SparseRandomTree", "[unit]")
     size_t nSplitNodes = nodeCount - nLeaves;
 
     // Verify total node count matches expected structure
-    // First defaultNumDenseLayers levels are full binary tree, the rest structure is sparse
-    REQUIRE(nodeCount == (1u << (defaultNumDenseLayers + 1)) - 1 + deepNodes);
+    REQUIRE(nodeCount == (1u << (expectedDense + 1)) - 1 + deepNodes);
 
     // Number of meaningful nodes correspond to the number of nodes in original tree
     REQUIRE(nodesCreated == nRealLeaves + nSplitNodes);

@@ -37,6 +37,9 @@
 #include "src/services/service_environment.h"
 #include "src/services/service_utils.h"
 #include "src/threading/threading.h"
+#if defined(__AVX2__)
+    #include <immintrin.h>
+#endif
 
 namespace daal
 {
@@ -287,17 +290,91 @@ inline bool hasMissingValues(const algorithmFPType * x, size_t n)
     return hasMissing;
 }
 
-// Tree-parallel prediction: each of nBlocks blocks collects its trees of the model into trees[iFirstTree, iFirstTree + nTrees),
-// predictBlock(iFirstTree, nTrees, out) accumulates them into zeroed out, blocks are reduced into res
+#if defined(__AVX2__)
+inline const gbt::internal::CompactTreePlan * batchPlan(const gbt::internal::ModelImpl & model, size_t count, size_t rows, size_t cols,
+                                                        size_t minRows)
+{
+    // Each gather indexes up to 16 rows with signed offsets.
+    if (rows < minRows || !cols || cols > INT_MAX / 16 || !model.useCompactBatch(count)) return nullptr;
+    const auto plan = model.compactPlan(cols);
+    return plan && count <= plan->count ? plan : nullptr;
+}
+
+// Four independent walks let the CPU issue gathers while the previous indices are pending.
+// Each group covers 32 rows, with two consecutive trees per group on AVX-512.
+template <CpuType cpu, bool multiclass, bool missing>
+static size_t predictCompactRows(const gbt::internal::CompactTreePlan & plan, const float * x, int cols, size_t rows, size_t first, size_t count,
+                                 float * out, size_t classes = 1)
+{
+    #ifdef __AVX512F__
+    constexpr size_t trees = 2;
+    #else
+    constexpr size_t trees = 1;
+    #endif
+    const size_t processed = count - count % trees;
+    size_t r               = 0;
+    for (; r + 32 <= rows; r += 32)
+    {
+        for (size_t t = first; t < first + processed; t += trees)
+        {
+            if constexpr (multiclass)
+            {
+                float scores[trees * 32];
+                dtrees::prediction::internal::walkGroups<cpu, false, true, missing>(plan.nodes.get(), plan.roots.get() + t, x + r * cols, cols,
+                                                                                    scores, nullptr);
+                for (size_t i = 0; i < trees; ++i)
+                {
+                    const size_t label = (t + i) % classes;
+                    for (size_t j = 0; j < 32; ++j) out[(r + j) * classes + label] += scores[i * 32 + j];
+                }
+            }
+            else
+                dtrees::prediction::internal::walkGroups<cpu, false, false, missing>(plan.nodes.get(), plan.roots.get() + t, x + r * cols, cols,
+                                                                                     out + r, nullptr);
+        }
+    }
+    if constexpr (!multiclass)
+    {
+        // Preserve the original vector block boundary and its bias addition order.
+        if (r < rows)
+        {
+            DAAL_ASSERT(rows - r == 16);
+            for (size_t t = first; t < first + processed; t += trees)
+                dtrees::prediction::internal::walkGroups<cpu, false, false, missing, false, 16>(plan.nodes.get(), plan.roots.get() + t, x + r * cols,
+                                                                                                cols, out + r, nullptr);
+        }
+    }
+    return processed;
+}
+
+inline bool useCompactTrees(size_t rows, size_t trees)
+{
+    return rows <= 4 && trees >= 64;
+}
+
+template <CpuType cpu, bool missing = false>
+    #if defined(__GNUC__)
+__attribute__((noinline))
+    #endif
+inline void
+    compactWalk(const gbt::internal::CompactTreePlan & p, const float * x, size_t first, size_t end, float * values)
+{
+    // Interleave independent vectors for the same row, preserving tree order.
+    for (; end - first >= 32; first += 32, values += 32)
+        dtrees::prediction::internal::walkGroups<cpu, false, true, missing, true>(p.nodes.get(), p.roots.get() + first, x, 0, values, nullptr);
+    dtrees::prediction::internal::walkCompact<cpu, false, missing>(p.nodes.get(), p.roots.get() + first, x, 0, end - first, values, nullptr);
+}
+#endif
+
+// Partition and reduce in the same order for compact plans and table-backed trees.
 template <typename algorithmFPType, CpuType cpu, typename F>
-services::Status predictByTreeBlocks(const gbt::internal::ModelImpl & model, const gbt::internal::GbtDecisionTree ** trees, size_t nTrees,
-                                     size_t nBlocks, size_t nVals, algorithmFPType bias, algorithmFPType * res, const F & predictBlock)
+services::Status reduceTreeBlocks(size_t nTrees, size_t nBlocks, size_t nVals, algorithmFPType bias, algorithmFPType * res, const F & predictBlock,
+                                  bool serial = false)
 {
     const auto predictTreeBlock = [&](size_t iBlock, algorithmFPType * out) {
-        const size_t iFirstTree = iBlock * nTrees / nBlocks;
-        const size_t iLastTree  = (iBlock + 1) * nTrees / nBlocks;
-        for (size_t iTree = iFirstTree; iTree < iLastTree; ++iTree) trees[iTree] = model.at(iTree);
-        predictBlock(iFirstTree, iLastTree - iFirstTree, out);
+        const size_t first = iBlock * nTrees / nBlocks;
+        const size_t last  = (iBlock + 1) * nTrees / nBlocks;
+        predictBlock(first, last - first, out);
     };
     if (nBlocks == 1)
     {
@@ -308,7 +385,16 @@ services::Status predictByTreeBlocks(const gbt::internal::ModelImpl & model, con
     }
     daal::services::internal::TArrayCalloc<algorithmFPType, cpu> partial(nBlocks * nVals);
     DAAL_CHECK_MALLOC(partial.get());
-    daal::static_threader_for(nBlocks, [&](size_t iBlock, size_t) { predictTreeBlock(iBlock, partial.get() + iBlock * nVals); });
+    // Scheduling must not change the boundaries or the order of FP additions.
+    const auto runBlock = [&](size_t iBlock, size_t) { predictTreeBlock(iBlock, partial.get() + iBlock * nVals); };
+    if (serial)
+    {
+        for (size_t i = 0; i < nBlocks; ++i) runBlock(i, 0);
+    }
+    else
+    {
+        daal::static_threader_for(nBlocks, runBlock);
+    }
     for (size_t i = 0; i < nVals; ++i)
     {
         algorithmFPType sum = bias;
@@ -316,6 +402,16 @@ services::Status predictByTreeBlocks(const gbt::internal::ModelImpl & model, con
         res[i] = sum;
     }
     return services::Status();
+}
+
+template <typename algorithmFPType, CpuType cpu, typename F>
+services::Status predictByTreeBlocks(const gbt::internal::ModelImpl & model, const gbt::internal::GbtDecisionTree ** trees, size_t nTrees,
+                                     size_t nBlocks, size_t nVals, algorithmFPType bias, algorithmFPType * res, const F & predictBlock)
+{
+    return reduceTreeBlocks<algorithmFPType, cpu>(nTrees, nBlocks, nVals, bias, res, [&](size_t first, size_t count, algorithmFPType * out) {
+        for (size_t i = first; i < first + count; ++i) trees[i] = model.at(i);
+        predictBlock(first, count, out);
+    });
 }
 
 template <typename algorithmFPType>
@@ -350,7 +446,7 @@ struct TileDimensions
     // Threads visit only their slice of trees, so tree blocks win even with 2x fewer blocks than minimal row blocks.
     static size_t getNumberOfTreeParallelBlocks(size_t nTrees, size_t nRows)
     {
-        if (nTrees * nRows <= maxTreeTraversalsInSingleThread) return 1;
+        if (!nRows || nTrees <= maxTreeTraversalsInSingleThread / nRows) return 1;
         const size_t nThreads = daal::threader_get_threads_number();
         size_t nBlocks        = nTrees / minTreesInBlock;
         if (nBlocks > nThreads) nBlocks = nThreads;

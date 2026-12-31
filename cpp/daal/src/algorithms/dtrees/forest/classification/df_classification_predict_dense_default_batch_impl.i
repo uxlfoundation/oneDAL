@@ -26,6 +26,8 @@
 #define __DF_CLASSIFICATION_PREDICT_DENSE_DEFAULT_BATCH_IMPL_I__
 
 #include "algorithms/algorithm.h"
+#include <cmath>
+#include <limits>
 #include "data_management/data/numeric_table.h"
 #include "src/algorithms/dtrees/forest/classification/df_classification_predict_dense_default_batch.h"
 #include "src/threading/threading.h"
@@ -61,6 +63,8 @@ namespace internal
 using namespace decision_forest::prediction::internal;
 typedef int32_t leftOrClassType; /* tree size and number of classes are fit in to 2^31 */
 typedef int32_t featureIndexType;
+
+using dtrees::prediction::internal::splitThreshold;
 
 template <typename algorithmFPType, CpuType cpu>
 DAAL_FORCEINLINE void fillResults(const size_t nClasses, const enum VotingMethod votingMethod, const size_t blockSize, const double * const probas,
@@ -129,8 +133,8 @@ public:
           _scaleFactorForVectParallelCompute(0.3)
     {}
 
-    void setParams(const NumericTable * const x, NumericTable * const y, NumericTable * const prob, const dtrees::internal::ModelImpl * const m,
-                   const size_t nClasses, const VotingMethod votingMethod)
+    void setParams(const NumericTable * const x, NumericTable * const y, NumericTable * const prob,
+                   const decision_forest::classification::internal::ModelImpl * const m, const size_t nClasses, const VotingMethod votingMethod)
     {
         _data         = x;
         _res          = y;
@@ -161,8 +165,7 @@ protected:
     Status predictByTrees(const size_t iFirstTree, const size_t nTrees, const algorithmFPType * const x, algorithmFPType * const resPtr,
                           const size_t nTreesTotal);
 
-    Status predictByTreesWithoutConversion(const size_t iFirstTree, const size_t nTrees, const algorithmFPType * const x, double * const prob,
-                                           const size_t nTreesTotal);
+    Status predictByTreesWithoutConversion(const size_t iFirstTree, const size_t nTrees, const algorithmFPType * const x, double * const prob);
 
     Status predictByTree(const algorithmFPType * const x, const size_t sizeOfBlock, const size_t nCols, const featureIndexType * const tFI,
                          const leftOrClassType * const tLC, const algorithmFPType * const tFV, algorithmFPType * const prob, const size_t iTree);
@@ -178,6 +181,8 @@ protected:
     Status predictAllPointsByAllTrees(const size_t nTreesTotal);
 
     Status predictByBlocksOfTrees(const size_t nTreesTotal, const DimType & dim, algorithmFPType * const aClsCounters);
+
+    Status publishOneRow(const double * votes);
 
     Status predictOneRowByAllTrees(const size_t nTreesTotal);
 
@@ -222,8 +227,8 @@ protected:
     const NumericTable * _data;
     NumericTable * _res;
     NumericTable * _prob;
-    const dtrees::internal::ModelImpl * _model;
-    const dtrees::internal::ModelImpl * _cachedModel;
+    const decision_forest::classification::internal::ModelImpl * _model;
+    const decision_forest::classification::internal::ModelImpl * _cachedModel;
     size_t _nClasses;
     size_t _cachedNClasses;
     VotingMethod _votingMethod;
@@ -242,9 +247,6 @@ protected:
     NumericTable * _cachedData;
     size_t _sumTreeSize;
     size_t _averageTreeSize;
-    WriteOnlyRows<algorithmFPType, cpu> _resBD;
-    WriteOnlyRows<algorithmFPType, cpu> _probBD;
-    ReadRows<algorithmFPType, cpu> _xBD;
 };
 
 //////////////////////////////////////////////////////////////////////////////////////////
@@ -364,8 +366,7 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByTrees(const siz
 
 template <typename algorithmFPType, CpuType cpu>
 Status PredictClassificationTask<algorithmFPType, cpu>::predictByTreesWithoutConversion(const size_t iFirstTree, const size_t nTrees,
-                                                                                        const algorithmFPType * const x, double * const resPtr,
-                                                                                        const size_t nTreesTotal)
+                                                                                        const algorithmFPType * const x, double * const resPtr)
 {
     DAAL_CHECK_MALLOC(resPtr);
     const size_t iLastTree = iFirstTree + nTrees;
@@ -376,18 +377,7 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByTreesWithoutCon
         DAAL_CHECK_MALLOC(pNode);
         const dtrees::internal::DecisionTreeNode * const top = (const DecisionTreeNode *)(*_aTree[iTree]).getArray();
         const size_t idx                                     = pNode - top;
-        const double * probas                                = nullptr;
-
-        double ** const prob_ptr = _probas.get();
-        if (prob_ptr[iTree] == nullptr)
-        {
-            prob_ptr[iTree] = const_cast<double *>(_model->getProbas(iTree));
-            probas          = prob_ptr[iTree];
-        }
-        else
-        {
-            probas = prob_ptr[iTree];
-        }
+        const double * probas                                = _model->getProbas(iTree);
 
         if (probas == nullptr || _votingMethod == VotingMethod::unweighted)
         {
@@ -400,26 +390,8 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByTreesWithoutCon
             {
                 resPtr[i] += probas[idx * _nClasses + i];
             }
-
-            if (iTree + 1 == nTreesTotal)
-            {
-                double sum = 0;
-
-                PRAGMA_OMP_SIMD_ARGS(reduction(+ : sum))
-                for (size_t i = 0; i < _nClasses; ++i)
-                {
-                    sum += resPtr[i];
-                }
-
-                PRAGMA_OMP_SIMD
-                for (size_t i = 0; i < _nClasses; ++i)
-                {
-                    resPtr[i] = resPtr[i] / sum;
-                }
-            }
         }
     }
-
     return Status();
 }
 
@@ -453,6 +425,9 @@ Status PredictClassificationTask<algorithmFPType, cpu>::parallelPredict(const al
     leftOrClassType * const lc  = tLC.get();
     algorithmFPType * const fv  = tFV.get();
 
+    DAAL_CHECK_MALLOC(fi);
+    DAAL_CHECK_MALLOC(lc);
+    DAAL_CHECK_MALLOC(fv);
     SafeStatus safeStat;
 
     PRAGMA_OMP_SIMD
@@ -461,7 +436,7 @@ Status PredictClassificationTask<algorithmFPType, cpu>::parallelPredict(const al
         const DecisionTreeNode & node = aNode[i];
         fi[i]                         = node.featureIndex;
         lc[i]                         = node.leftIndexOrClass;
-        fv[i]                         = (algorithmFPType)node.featureValueOrResponse;
+        fv[i]                         = splitThreshold<algorithmFPType>(node.featureValueOrResponse);
     }
     daal::threader_for(nBlocks, 1, [&, nCols](const size_t iBlock) {
         safeStat |= predictByTree(aX + iBlock * blockSize * nCols, blockSize, nCols, fi, lc, fv, prob + iBlock * blockSize * _nClasses, iTree);
@@ -469,7 +444,7 @@ Status PredictClassificationTask<algorithmFPType, cpu>::parallelPredict(const al
 
     if (residualSize != 0)
     {
-        return predictByTree(aX + nBlocks * blockSize * nCols, residualSize, nCols, fi, lc, fv, prob + nBlocks * blockSize * _nClasses, iTree);
+        safeStat |= predictByTree(aX + nBlocks * blockSize * nCols, residualSize, nCols, fi, lc, fv, prob + nBlocks * blockSize * _nClasses, iTree);
     }
 
     return safeStat.detach();
@@ -487,8 +462,8 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByTreeCommon(cons
     /* done for unrollig */
     if (sizeOfBlock == _blockSize)
     {
-        TArray<uint32_t, cpu> currentNodes(_blockSize);
-        TArray<bool, cpu> isSplits(_blockSize);
+        TNArray<uint32_t, 128, cpu> currentNodes(_blockSize);
+        TNArray<bool, 128, cpu> isSplits(_blockSize);
         DAAL_CHECK_MALLOC(currentNodes.get());
         DAAL_CHECK_MALLOC(isSplits.get());
         services::internal::service_memset_seq<uint32_t, cpu>(currentNodes.get(), uint32_t(0), _blockSize);
@@ -497,11 +472,12 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByTreeCommon(cons
     }
     else
     {
-        services::internal::TArray<uint32_t, cpu> currentNodesT(sizeOfBlock);
-        services::internal::TArray<bool, cpu> isSplitsT(sizeOfBlock);
+        services::internal::TNArray<uint32_t, 128, cpu> currentNodesT(sizeOfBlock);
+        services::internal::TNArray<bool, 128, cpu> isSplitsT(sizeOfBlock);
         uint32_t * const currentNodes = currentNodesT.get();
         bool * isSplits               = isSplitsT.get();
-        if (isSplits && currentNodes)
+        DAAL_CHECK_MALLOC(isSplits);
+        DAAL_CHECK_MALLOC(currentNodes);
         {
             services::internal::service_memset_seq<uint32_t, cpu>(currentNodes, uint32_t(0), sizeOfBlock);
             services::internal::service_memset_seq<bool, cpu>(isSplits, bool(1), sizeOfBlock);
@@ -563,8 +539,9 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictByTree(
 {
     if (sizeOfBlock == _blockSize)
     {
-        TArray<uint32_t, avx512> idxArray(_blockSize);
+        TNArray<uint32_t, 128, avx512> idxArray(_blockSize);
         auto idx = idxArray.get();
+        DAAL_CHECK_MALLOC(idx);
         services::internal::service_memset_seq<uint32_t, avx512>(idx, uint32_t(0), _blockSize);
 
         __mmask16 isSplit = 0xffff;
@@ -640,8 +617,9 @@ DAAL_FORCEINLINE Status PredictClassificationTask<double, avx512>::predictByTree
 {
     if (sizeOfBlock == _blockSize)
     {
-        TArray<uint32_t, avx512> idxArray(_blockSize);
+        TNArray<uint32_t, 128, avx512> idxArray(_blockSize);
         auto idx = idxArray.get();
+        DAAL_CHECK_MALLOC(idx);
         services::internal::service_memset_seq<uint32_t, avx512>(idx, uint32_t(0), _blockSize);
 
         __mmask8 isSplit = 1;
@@ -756,9 +734,43 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByAllTrees(const 
     return safeStat.detach();
 }
 
+// Acquire only when the complete row is ready. A converted write-only block
+// publishes its contents on release, even when a later acquisition fails.
+template <typename FPType, typename Fill>
+DAAL_FORCEINLINE Status publishForestRow(NumericTable * table, Fill fill)
+{
+    if (!table) return Status();
+    if (auto * direct = dynamic_cast<HomogenNumericTable<FPType> *>(table))
+    {
+        fill(direct->getArray());
+        return Status();
+    }
+    BlockDescriptor<FPType> block;
+    const Status status = table->getBlockOfRows(0, 1, writeOnly, block);
+    DAAL_CHECK_STATUS_VAR(status);
+    fill(block.getBlockPtr());
+    return table->releaseBlockOfRows(block);
+}
+
+template <typename algorithmFPType, CpuType cpu>
+Status PredictClassificationTask<algorithmFPType, cpu>::publishOneRow(const double * votes)
+{
+    const Status status = publishForestRow<algorithmFPType>(_prob, [&](algorithmFPType * probabilities) {
+        double sum = 0;
+        for (size_t j = 0; j < _nClasses; ++j) sum += votes[j];
+        if (sum == 0) sum = 1;
+        PRAGMA_OMP_SIMD
+        for (size_t j = 0; j < _nClasses; ++j) probabilities[j] = votes[j] / sum;
+    });
+    DAAL_CHECK_STATUS_VAR(status);
+    return publishForestRow<algorithmFPType>(
+        _res, [&](algorithmFPType * label) { label[0] = algorithmFPType(services::internal::getMaxElementIndex<double, cpu>(votes, _nClasses)); });
+}
+
 template <typename algorithmFPType, CpuType cpu>
 DAAL_FORCEINLINE Status PredictClassificationTask<algorithmFPType, cpu>::predictOneRowByAllTrees(const size_t nTreesTotal)
 {
+    ReadRows<algorithmFPType, cpu> xBD;
     if (_nClasses != _cachedNClasses)
     {
         _probas_d.reset(_nClasses);
@@ -771,79 +783,41 @@ DAAL_FORCEINLINE Status PredictClassificationTask<algorithmFPType, cpu>::predict
         _aTree.reset(nTreesTotal);
         DAAL_CHECK_MALLOC(_aTree.get());
         _averageTreeSize = 0;
-        _probas.reset(nTreesTotal);
-        double ** const prob_ptr = _probas.get();
         for (size_t i = 0; i < nTreesTotal; ++i)
         {
             _aTree[i] = _model->at(i);
             _averageTreeSize += _aTree[i]->getNumberOfRows();
-            prob_ptr[i] = nullptr;
         }
         _averageTreeSize = _averageTreeSize / nTreesTotal;
         _sumTreeSize     = 0;
     }
 
-    algorithmFPType * resPtr  = nullptr;
-    algorithmFPType * probPtr = nullptr;
-
-    const HomogenNumericTable<algorithmFPType> * const resNT  = dynamic_cast<HomogenNumericTable<algorithmFPType> *>(_res);
-    const HomogenNumericTable<algorithmFPType> * const probNT = dynamic_cast<HomogenNumericTable<algorithmFPType> *>(_prob);
-    const size_t nRows                                        = _data->getNumberOfRows();
-    if (resNT == nullptr)
-    {
-        _resBD.set(_res, 0, nRows);
-        DAAL_CHECK_BLOCK_STATUS(_resBD);
-        resPtr = _resBD.get();
-    }
-    else
-    {
-        resPtr = resNT->getArray();
-    }
-
-    if (probNT == nullptr)
-    {
-        _probBD.set(_prob, 0, nRows);
-        DAAL_CHECK_BLOCK_STATUS(_probBD);
-        probPtr = _probBD.get();
-    }
-    else
-    {
-        probPtr = probNT->getArray();
-    }
-
-    daal::SafeStatus safeStat;
-
     const HomogenNumericTable<algorithmFPType> * const hmgData = dynamic_cast<const HomogenNumericTable<algorithmFPType> *>(_data);
-    if (hmgData == nullptr) _xBD.set(const_cast<NumericTable *>(_data), 0, 1);
-    const algorithmFPType * const x_ptr = hmgData != nullptr ? hmgData->getArray() : _xBD.get();
+    if (hmgData == nullptr)
+    {
+        xBD.set(const_cast<NumericTable *>(_data), 0, 1);
+        DAAL_CHECK_BLOCK_STATUS(xBD);
+    }
+    const algorithmFPType * const x_ptr = hmgData != nullptr ? hmgData->getArray() : xBD.get();
 
     double * prob_d = _probas_d.get();
 
     DAAL_ASSERT(prob_d);
     services::internal::service_memset_seq<double, cpu>(prob_d, 0.0, _nClasses);
 
-    predictByTreesWithoutConversion(0, nTreesTotal, x_ptr, prob_d, nTreesTotal);
+    const Status step = predictByTreesWithoutConversion(0, nTreesTotal, x_ptr, prob_d);
+    DAAL_CHECK_STATUS_VAR(step);
 
-    if (_res)
-    {
-        resPtr[0] = algorithmFPType(services::internal::getMaxElementIndex<double, cpu>(prob_d, _nClasses));
-    }
-    if (probPtr != nullptr)
-    {
-        for (size_t j = 0; j < _nClasses; ++j)
-        {
-            probPtr[j] = prob_d[j];
-        }
-    }
-
-    return safeStat.detach();
+    return publishOneRow(prob_d);
 }
 
 #if defined(__AVX512F__) && defined(DAAL_INTEL_CPP_COMPILER)
 template <>
 DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowByAllTrees(const size_t nTreesTotal)
 {
-    if (_cachedModel != _model)
+    ReadRows<float, avx512> xBD;
+    const bool firstUse = _cachedModel != _model;
+    if (firstUse)
     {
         _cachedModel = _model;
         _aTree.reset(nTreesTotal);
@@ -865,6 +839,27 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowB
         _cachedNClasses = _nClasses;
     }
 
+    const HomogenNumericTable<float> * hmgData = dynamic_cast<const HomogenNumericTable<float> *>(_data);
+    if (hmgData == nullptr)
+    {
+        xBD.set(const_cast<NumericTable *>(_data), 0, 1);
+        DAAL_CHECK_BLOCK_STATUS(xBD);
+    }
+
+    const float * x_ptr = hmgData != nullptr ? hmgData->getArray() : xBD.get();
+
+    // On first use, avoid converting every node for one path per tree.
+    // Fewer than eight classes use the same sequential vote order in both kernels.
+    if (firstUse && _nClasses < 8)
+    {
+        auto votes = _probas_d.get();
+        DAAL_CHECK_MALLOC(votes);
+        services::internal::service_memset_seq<double, avx512>(votes, 0.0, _nClasses);
+        const Status step = predictByTreesWithoutConversion(0, nTreesTotal, x_ptr, votes);
+        DAAL_CHECK_STATUS_VAR(step);
+        return publishOneRow(votes);
+    }
+
     if (_sumTreeSize == 0)
     {
         _probas.reset(nTreesTotal);
@@ -882,49 +877,10 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowB
         _tFV.reset(_sumTreeSize);
     }
 
-    float * resPtr                      = nullptr;
-    float * probPtr                     = nullptr;
-    HomogenNumericTable<float> * resNT  = dynamic_cast<HomogenNumericTable<float> *>(_res);
-    HomogenNumericTable<float> * probNT = dynamic_cast<HomogenNumericTable<float> *>(_prob);
-    const size_t nRows                  = _data->getNumberOfRows();
-    if (resNT == nullptr)
-    {
-        _resBD.set(_res, 0, nRows);
-        DAAL_CHECK_BLOCK_STATUS(_resBD);
-        resPtr = _resBD.get();
-    }
-    else
-    {
-        resPtr = resNT->getArray();
-    }
-
-    if (probNT == nullptr)
-    {
-        _probBD.set(_prob, 0, nRows);
-        DAAL_CHECK_BLOCK_STATUS(_probBD);
-        probPtr = _probBD.get();
-    }
-    else
-    {
-        probPtr = probNT->getArray();
-    }
-
-    Status status;
-
-    if (_prob != nullptr)
-    {
-        DAAL_ASSERT(probPtr);
-        services::internal::service_memset_seq<float, avx512>(probPtr, float(0), _nClasses);
-    }
-
-    const HomogenNumericTable<float> * hmgData = dynamic_cast<const HomogenNumericTable<float> *>(_data);
-    if (hmgData == nullptr) _xBD.set(const_cast<NumericTable *>(_data), 0, 1);
-
-    const float * x_ptr = hmgData != nullptr ? hmgData->getArray() : _xBD.get();
-
     __m512d prob_pd = _mm512_set1_pd(0);
     __m512d zero_pd = _mm512_set1_pd(0);
 
+    const bool hardVote        = _votingMethod == VotingMethod::unweighted || !_model->getProbas(0);
     const size_t nVectorBlocks = nTreesTotal / 16;
 
     featureIndexType * fi = _tFI.get();
@@ -955,7 +911,7 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowB
                     const DecisionTreeNode & node = aNode[j];
                     fi[displace + j]              = node.featureIndex;
                     lc[displace + j]              = node.leftIndexOrClass;
-                    fv[displace + j]              = (float)node.featureValueOrResponse;
+                    fv[displace + j]              = splitThreshold<float>(node.featureValueOrResponse);
                 }
                 disp[iTree + i] = displace;
                 displace += treeSize;
@@ -992,6 +948,11 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowB
         }
         alignas(64) int displaces[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
         _mm512_store_epi32(displaces, idx);
+        if (hardVote)
+        {
+            for (size_t i = 0; i < 16; ++i) ++prob_d[lc[disp[iTree + i] + displaces[i]]];
+            continue;
+        }
 
         double ** const prob_ptr = _probas.get();
 
@@ -1045,29 +1006,17 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictOneRowB
         }
     }
 
-    if (nBlocksOfClasses == 0)
+    if (!hardVote && nBlocksOfClasses == 0)
     {
         _mm512_mask_store_pd(prob_d, tail_mask, prob_pd);
     }
     if (iTree != nTreesTotal) //do inference on tailed trees
     {
         const size_t tailSize = nTreesTotal - iTree;
-        predictByTreesWithoutConversion(iTree, tailSize, x_ptr, prob_d, nTreesTotal);
+        const Status step     = predictByTreesWithoutConversion(iTree, tailSize, x_ptr, prob_d);
+        DAAL_CHECK_STATUS_VAR(step);
     }
-    if (_res)
-    {
-        resPtr[0] = float(services::internal::getMaxElementIndex<double, avx512>(prob_d, _nClasses));
-    }
-    if (probPtr != nullptr)
-    {
-        PRAGMA_OMP_SIMD
-        for (size_t j = 0; j < _nClasses; ++j)
-        {
-            probPtr[j] = prob_d[j];
-        }
-    }
-
-    return status;
+    return publishOneRow(prob_d);
 }
 #endif
 
@@ -1108,7 +1057,7 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictAllPointsByAllTre
     const size_t nCols           = _data->getNumberOfColumns();
     algorithmFPType * const res  = resBD.get();
     algorithmFPType * const prob = probBD.get();
-    daal::SafeStatus safeStat;
+    DAAL_OVERFLOW_CHECK_BY_MULTIPLICATION(size_t, nRows, _nClasses);
     const size_t nRowsOfRes        = _data->getNumberOfRows();
     const size_t nBlocks           = nRowsOfRes / _blockSize;
     const size_t residualSize      = nRowsOfRes - nBlocks * _blockSize;
@@ -1118,6 +1067,7 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictAllPointsByAllTre
     {
         commonBufValT.reset(_nClasses * nRowsOfRes);
         commonBufVal = commonBufValT.get();
+        DAAL_CHECK_MALLOC(commonBufVal);
     }
     else
     {
@@ -1127,48 +1077,50 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictAllPointsByAllTre
     ReadRows<algorithmFPType, cpu> xBD(const_cast<NumericTable *>(_data), 0, nRowsOfRes);
     DAAL_CHECK_BLOCK_STATUS(xBD);
     const algorithmFPType * const aX = xBD.get();
-    // TODO: investigate why higher level parallelism for trees causes performance degradation
-    // (excessive memory and CPU resources usage), especially on systems with high number of cores
-    if (false)
+    services::internal::service_memset<algorithmFPType, cpu>(commonBufVal, algorithmFPType(0), nRowsOfRes * _nClasses);
+    bool completed = false;
+#if defined(__AVX2__)
+    if constexpr (std::is_same_v<algorithmFPType, float>)
     {
-        // Variant A: Parallel prediction over trees with thread-local storage
-
-        // Use thread local storage to accumulate results from different trees:
-        // Each thread stores the results for all rows of the input data, but only for the subset of trees processed by the thread.
-        daal::static_tls<algorithmFPType *> tlsData([=]() { return service_scalable_calloc<algorithmFPType, cpu>(_nClasses * nRowsOfRes); });
-
-        // Parallel prediction over trees
-        daal::static_threader_for(numberOfTrees, [&, nCols](const size_t iTree, size_t tid) {
-            const size_t treeSize                = _aTree[iTree]->getNumberOfRows();
-            const DecisionTreeNode * const aNode = (const DecisionTreeNode *)(*_aTree[iTree]).getArray();
-            parallelPredict(aX, aNode, treeSize, nBlocks, nCols, _blockSize, residualSize, tlsData.local(tid), iTree);
-        });
-
-        const size_t nThreads       = tlsData.nthreads();
-        const size_t localBlockSize = 256; // TODO: Why can't this be the class value _blockSize?
+        dtrees::prediction::internal::ForestBlock<cpu> packed;
+        // Use the existing row kernel for small forests and single-worker prediction.
+        if (daal::threader_get_threads_number() > 1 && nCols > 1 && numberOfTrees >= 16
+            && packed.prepare(_model->predictionCache, _aTree.get(), numberOfTrees, nCols, nRows))
+        {
+            packed.visit(aX, nRows, nCols, numberOfTrees, [&](size_t tree, size_t first, size_t count, const uint32_t * leaves) {
+                const auto nodes   = static_cast<const DecisionTreeNode *>(_aTree[tree]->getArray());
+                const auto weights = _model->getProbas(tree);
+                for (size_t i = 0; i < count; ++i)
+                {
+                    auto votes = commonBufVal + (first + i) * _nClasses;
+                    if (_votingMethod == VotingMethod::unweighted || !weights)
+                        ++votes[nodes[leaves[i]].leftIndexOrClass];
+                    else
+                        for (size_t c = 0; c < _nClasses; ++c) votes[c] += weights[leaves[i] * _nClasses + c];
+                }
+            });
+            completed = true;
+        }
+    }
+#endif
+    if (!completed)
+    {
+        for (size_t iTree = 0; iTree < numberOfTrees; ++iTree)
+        {
+            const size_t treeSize = _aTree[iTree]->getNumberOfRows();
+            const auto aNode      = static_cast<const DecisionTreeNode *>(_aTree[iTree]->getArray());
+            auto status           = parallelPredict(aX, aNode, treeSize, nBlocks, nCols, _blockSize, residualSize, commonBufVal, iTree);
+            DAAL_CHECK_STATUS_VAR(status);
+        }
+    }
+    if (prob != nullptr || res != nullptr)
+    {
+        const size_t localBlockSize = 256;
         const size_t nBlocks        = nRowsOfRes / localBlockSize + !!(nRowsOfRes % localBlockSize);
 
-        // Merge results from different threads by summing the class counters for each class across all threads
-        daal::threader_for(nBlocks, 1, [&](const size_t iBlock) {
+        daal::threader_for(nBlocks, 1, [&, nCols](const size_t iBlock) {
             const size_t begin = iBlock * localBlockSize;
             const size_t end   = services::internal::min<cpu, size_t>(nRowsOfRes, begin + localBlockSize);
-
-            services::internal::service_memset_seq<algorithmFPType, cpu>(commonBufVal + begin * _nClasses, algorithmFPType(0),
-                                                                         (end - begin) * _nClasses);
-
-            // Sum class counters results from different threads
-            for (size_t tid = 0; tid < nThreads; ++tid)
-            {
-                algorithmFPType * buf = tlsData.local(tid);
-                for (size_t i = begin; i < end; ++i)
-                {
-                    PRAGMA_OMP_SIMD
-                    for (size_t j = 0; j < _nClasses; ++j)
-                    {
-                        commonBufVal[i * _nClasses + j] += buf[i * _nClasses + j];
-                    }
-                }
-            }
 
             if (prob != nullptr)
             {
@@ -1194,70 +1146,15 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictAllPointsByAllTre
 
             if (res != nullptr)
             {
+                // Determine predicted classes as those with maximum votes/probabilities
                 for (size_t i = begin; i < end; ++i)
                 {
                     res[i] = algorithmFPType(getMaxClass(commonBufVal + i * _nClasses));
                 }
             }
         });
-
-        tlsData.reduce([&](algorithmFPType * buf) { service_scalable_free<algorithmFPType, cpu>(buf); });
     }
-    else
-    {
-        // Variant B: Sequential prediction over trees with parallelism over data points
-        services::internal::service_memset<algorithmFPType, cpu>(commonBufVal, algorithmFPType(0), nRowsOfRes * _nClasses);
-
-        for (size_t iTree = 0; iTree < numberOfTrees; ++iTree)
-        {
-            const size_t treeSize                = _aTree[iTree]->getNumberOfRows();
-            const DecisionTreeNode * const aNode = (const DecisionTreeNode *)(*_aTree[iTree]).getArray();
-            // Predict using the current tree, split the work over data points in parallel
-            parallelPredict(aX, aNode, treeSize, nBlocks, nCols, _blockSize, residualSize, commonBufVal, iTree);
-        }
-        if (prob != nullptr || res != nullptr)
-        {
-            const size_t localBlockSize = 256;
-            const size_t nBlocks        = nRowsOfRes / localBlockSize + !!(nRowsOfRes % localBlockSize);
-
-            daal::threader_for(nBlocks, 1, [&, nCols](const size_t iBlock) {
-                const size_t begin = iBlock * localBlockSize;
-                const size_t end   = services::internal::min<cpu, size_t>(nRowsOfRes, begin + localBlockSize);
-
-                if (prob != nullptr)
-                {
-                    // Normalize to get class probabilities
-                    for (size_t i = begin; i < end; ++i)
-                    {
-                        algorithmFPType sum(0);
-
-                        PRAGMA_OMP_SIMD_ARGS(reduction(+ : sum))
-                        for (size_t j = 0; j < _nClasses; ++j)
-                        {
-                            sum += commonBufVal[i * _nClasses + j];
-                        }
-                        sum = daal::algorithms::dtrees::training::internal::isZero<algorithmFPType, cpu>(sum) ? algorithmFPType(1) : sum;
-
-                        PRAGMA_OMP_SIMD
-                        for (size_t j = 0; j < _nClasses; ++j)
-                        {
-                            commonBufVal[i * _nClasses + j] = commonBufVal[i * _nClasses + j] / sum;
-                        }
-                    }
-                }
-
-                if (res != nullptr)
-                {
-                    // Determine predicted classes as those with maximum votes/probabilities
-                    for (size_t i = begin; i < end; ++i)
-                    {
-                        res[i] = algorithmFPType(getMaxClass(commonBufVal + i * _nClasses));
-                    }
-                }
-            });
-        }
-    }
-    return safeStat.detach();
+    return Status();
 }
 
 template <typename algorithmFPType, CpuType cpu>
@@ -1266,6 +1163,7 @@ Status PredictClassificationTask<algorithmFPType, cpu>::run()
     DAAL_CHECK(assertHyperparameters(), services::ErrorHyperparameterBadValue);
 
     const auto nTreesTotal = _model->size();
+    DAAL_CHECK(nTreesTotal > 0, services::ErrorIncorrectSizeOfModel);
     if (_cachedData != _data)
     {
         _featHelper.clearBuf();

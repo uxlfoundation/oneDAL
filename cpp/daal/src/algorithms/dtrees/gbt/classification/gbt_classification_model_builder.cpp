@@ -45,7 +45,11 @@ services::Status ModelBuilder::convertModelInternal()
 {
     gbt::classification::internal::ModelImpl & modelImplRef =
         daal::algorithms::dtrees::internal::getModelRef<daal::algorithms::gbt::classification::internal::ModelImpl, ModelPtr>(_model);
-    return daal::algorithms::gbt::internal::ModelImpl::convertDecisionTreesToGbtTrees(modelImplRef._serializationData);
+    auto status = daal::algorithms::gbt::internal::ModelImpl::convertDecisionTreesToGbtTrees(modelImplRef._serializationData);
+#if defined(__x86_64__) || defined(_M_X64)
+    if (status && modelImplRef.numberOfTrees() >= 64) modelImplRef.compactPlan(modelImplRef.getNumberOfFeatures());
+#endif
+    return status;
 }
 
 ModelBuilder::ModelBuilder() : _nClasses(1), _nIterations(1), _model(new gbt::classification::internal::ModelImpl()) {}
@@ -70,6 +74,13 @@ services::Status ModelBuilder::initialize(size_t nFeatures, size_t nIterations, 
 
 services::Status ModelBuilder::createTreeInternal(size_t nNodes, size_t classLabel, TreeId & resId)
 {
+    // Existing binaries supply contiguous groups of trees through this entry point.
+    return createTreeForClass(nNodes, classLabel, resId, false);
+}
+
+services::Status ModelBuilder::createTreeForClass(size_t nNodes, size_t classLabel, TreeId & resId, bool interleaved)
+{
+    resId = static_cast<TreeId>(-1);
     gbt::classification::internal::ModelImpl & modelImplRef =
         daal::algorithms::dtrees::internal::getModelRef<daal::algorithms::gbt::classification::internal::ModelImpl, ModelPtr>(_model);
     if (_nClasses == 1)
@@ -87,18 +98,17 @@ services::Status ModelBuilder::createTreeInternal(size_t nNodes, size_t classLab
         {
             return Status(ErrorID::ErrorIncorrectParameter);
         }
-        TreeId treeId                               = classLabel * _nIterations;
-        const SerializationIface * isEmptyTreeTable = (*(modelImplRef._serializationData))[treeId].get();
-        const size_t nTrees                         = (classLabel + 1) * _nIterations;
-        while (isEmptyTreeTable && treeId < nTrees)
-        {
-            treeId++;
-            isEmptyTreeTable = (*(modelImplRef._serializationData))[treeId].get();
-        }
-        if (treeId == nTrees)
-        {
+        // Old and rebuilt callers can share a builder. Mixing their slot conventions would silently change class scores.
+        using Order      = gbt::classification::internal::ModelImpl::BuilderOrder;
+        const auto order = interleaved ? Order::interleaved : Order::contiguous;
+        if (_nIterations > 1 && modelImplRef._builderOrder != Order::unset && modelImplRef._builderOrder != order)
             return Status(ErrorID::ErrorIncorrectParameter);
-        }
+        const size_t stride = interleaved ? _nClasses : 1;
+        const size_t start  = interleaved ? classLabel : classLabel * _nIterations;
+        size_t iteration    = 0;
+        while (iteration < _nIterations && (*(modelImplRef._serializationData))[start + iteration * stride].get()) ++iteration;
+        if (iteration == _nIterations) return Status(ErrorID::ErrorIncorrectParameter);
+        const TreeId treeId = start + iteration * stride;
 
         services::SharedPtr<DecisionTreeTable> treeTablePtr(
             new DecisionTreeTable(nNodes)); //DecisionTreeTable* const treeTable = new DecisionTreeTable(nNodes);
@@ -117,8 +127,9 @@ services::Status ModelBuilder::createTreeInternal(size_t nNodes, size_t classLab
         }
 
         (*(modelImplRef._serializationData))[treeId] = treeTablePtr;
+        modelImplRef._builderOrder                   = order;
+        resId                                        = treeId;
 
-        resId = treeId;
         return s;
     }
 }
