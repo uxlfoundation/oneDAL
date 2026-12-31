@@ -1,0 +1,80 @@
+#===============================================================================
+# Copyright contributors to the oneDAL project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#===============================================================================
+
+# Per-path AI usage policy tiers (strictest to most permissive):
+# red -> yellow (default) -> green -> blue. Keep ai:red paths in sync with .github/.mergify.yml.
+
+ai:red:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/CODEOWNERS'
+          - '.github/labeler.yml'
+          - '.github/.mergify.yml'
+          - 'SECURITY.md'
+          - 'MAINTAINERS.md'
+          - '**/third[_-]party*'
+          - '**/third[_-]party*/**'
+
+ai:yellow:
+  - all:
+      - changed-files:
+          - all-globs-to-all-files:
+              - '!.github/CODEOWNERS'
+              - '!.github/labeler.yml'
+              - '!.github/.mergify.yml'
+              - '!SECURITY.md'
+              - '!MAINTAINERS.md'
+              - '!**/third[_-]party*'
+              - '!**/third[_-]party*/**'
+    any:
+      - changed-files:
+          - any-glob-to-any-file:
+              - 'CONTRIBUTING.md'
+              - 'CODE_OF_CONDUCT.md'
+          - all-globs-to-any-file:
+              - '**'
+              - '!docs/**'
+              - '!dev/agent_evals/**'
+              - '!samples/**'
+              - '!examples/**'
+              - '!*.md'
+
+ai:green:
+  - all:
+      - changed-files:
+          - any-glob-to-any-file:
+              - 'samples/**'
+              - 'examples/**'
+          - all-globs-to-all-files:
+              - '{samples/**,examples/**,docs/**,dev/agent_evals/**,*.md}'
+              - '!**/third[_-]party*'
+              - '!**/third[_-]party*/**'
+              - '!SECURITY.md'
+              - '!MAINTAINERS.md'
+              - '!CONTRIBUTING.md'
+              - '!CODE_OF_CONDUCT.md'
+
+ai:blue:
+  - all:
+      - changed-files:
+          - all-globs-to-all-files:
+              - '{docs/**,dev/agent_evals/**,*.md}'
+              - '!**/third[_-]party*'
+              - '!**/third[_-]party*/**'
+              - '!SECURITY.md'
+              - '!MAINTAINERS.md'
+              - '!CONTRIBUTING.md'
+              - '!CODE_OF_CONDUCT.md'
