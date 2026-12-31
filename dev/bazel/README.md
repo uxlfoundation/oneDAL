@@ -884,7 +884,14 @@ rest of the toolchain and dependencies (for example `libstdc++`) MSan-instrument
 Uninstrumented dependencies can produce false positives or incomplete reports;
 use an MSan-instrumented sysroot/runtime when investigating MSan findings.
 
+`@msan_libcxx//:libcxx` is libc++ and libc++abi built with MemorySanitizer from
+the llvm-project release pinned in `MODULE.bazel`. libunwind stays
+uninstrumented. The repository is fetched and built on first use with the
+`cmake` and `clang` found in `PATH`, and it runs a sanity program under MSan
+before it is accepted. The `msan` config does not link it yet.
+
 ```sh
+bazel build @msan_libcxx//:libcxx
 bazel test //cpp/oneapi/dal:tests --config=msan
 ```
 
