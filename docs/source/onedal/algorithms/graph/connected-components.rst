@@ -39,7 +39,7 @@ determine their quantity, and label vertices so that vertices from the same comp
 .. figure:: images/connected-components.png
     :width: 600
     :align: center
-    :alt:
+    :alt: The graph has five components: {0, 5}, {1, 2, 3, 6}, {4}, {7}, and {8, 9, 10, 11, 12}.
 
 Сomponents are labeled from :math:`0` to :math:`k-1`, where :math:`k` is the number of components.
 For the example above, the labels for vertices are [0, 1, 1, 1, 2, 0, 1, 3, 4, 4, 4, 4, 4].

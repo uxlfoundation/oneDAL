@@ -59,12 +59,22 @@ using v1::by_default;
 
 namespace method {
 namespace v1 {
+/// Tag-type that denotes :ref:`brute-force <dbscan_c_math_brute_force>` computational method.
 struct brute_force {};
 
+/// Tag-type that denotes :ref:`k-d tree <dbscan_c_math_tree>` computational method.
+struct kd_tree {};
+
+/// Tag-type that denotes :ref:`ball tree <dbscan_c_math_tree>` computational method.
+struct ball_tree {};
+
+/// Alias tag-type for :ref:`brute-force <dbscan_c_math_brute_force>` computational method.
 using by_default = brute_force;
 } // namespace v1
 
 using v1::brute_force;
+using v1::kd_tree;
+using v1::ball_tree;
 using v1::by_default;
 
 } // namespace method
@@ -108,7 +118,8 @@ template <typename Float>
 constexpr bool is_valid_float_v = dal::detail::is_one_of_v<Float, float, double>;
 
 template <typename Method>
-constexpr bool is_valid_method_v = dal::detail::is_one_of_v<Method, method::brute_force>;
+constexpr bool is_valid_method_v =
+    dal::detail::is_one_of_v<Method, method::brute_force, method::kd_tree, method::ball_tree>;
 
 template <typename Task>
 constexpr bool is_valid_task_v = dal::detail::is_one_of_v<Task, task::clustering>;
@@ -129,6 +140,7 @@ public:
     bool get_mem_save_mode() const;
     distance_metric get_metric() const;
     double get_degree() const;
+    std::int64_t get_leaf_size() const;
     result_option_id get_result_options() const;
 
 protected:
@@ -137,6 +149,7 @@ protected:
     void set_mem_save_mode_impl(bool);
     void set_metric_impl(distance_metric);
     void set_degree_impl(double);
+    void set_leaf_size_impl(std::int64_t);
     void set_result_options_impl(const result_option_id& value);
 
 private:
@@ -161,7 +174,8 @@ namespace v1 {
 ///                intermediate computations. Can be :expr:`float` or
 ///                :expr:`double`.
 /// @tparam Method Tag-type that specifies an implementation of algorithm. Can
-///                be :expr:`method::brute_force`.
+///                be :expr:`method::brute_force`, :expr:`method::kd_tree`, or
+///                :expr:`method::ball_tree`.
 /// @tparam Task   Tag-type that specifies the type of the problem to solve. Can
 ///                be :expr:`task::clustering`.
 template <typename Float = float,
@@ -237,6 +251,18 @@ public:
 
     auto& set_degree(double value) {
         base_t::set_degree_impl(value);
+        return *this;
+    }
+
+    /// Maximum number of observations in a leaf of the :expr:`method::kd_tree` and
+    /// :expr:`method::ball_tree` trees. Ignored by :expr:`method::brute_force`.
+    /// @invariant :expr:`leaf_size >= 1`
+    std::int64_t get_leaf_size() const {
+        return base_t::get_leaf_size();
+    }
+
+    auto& set_leaf_size(std::int64_t value) {
+        base_t::set_leaf_size_impl(value);
         return *this;
     }
 

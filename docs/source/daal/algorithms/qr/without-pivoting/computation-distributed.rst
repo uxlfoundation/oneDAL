@@ -56,7 +56,7 @@ Step 1 - on Local Nodes
 
 .. figure:: images/qr-without-pivoting-distributed-step-1.png
     :width: 800
-    :alt:
+    :alt: Each local node decomposes its block, keeps its local Q factor, and sends its local R factor to the master.
 
     QR Decomposition without Pivoting: Distributed Processing, Step 1 - on Local Nodes
 
@@ -115,7 +115,7 @@ Step 2 - on Master Node
 
 .. figure:: images/qr-without-pivoting-distributed-step-2.png
     :width: 800
-    :alt:
+    :alt: The master combines local R factors into the final R factor and sends a matching auxiliary Q block back to each node.
 
     QR Decomposition without Pivoting: Distributed Processing, Step 2 - on Master Node
 
@@ -186,7 +186,7 @@ Step 3 - on Local Nodes
 
 .. figure:: images/qr-without-pivoting-distributed-step-3.png
     :width: 800
-    :alt:
+    :alt: Each local node multiplies its local Q factor by the auxiliary Q block received from the master to produce its final Q block.
 
     QR Decomposition without Pivoting: Distributed Processing, Step 3 - on Local Nodes
 

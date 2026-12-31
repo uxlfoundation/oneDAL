@@ -385,8 +385,9 @@ static result_t compute(const context_gpu& ctx, const descriptor_t& desc, const 
     return compute_kernel_dense_impl<Float>(ctx, desc, input.get_data(), input.get_weights());
 }
 
-template <typename Float>
-struct compute_kernel_gpu<Float, method::brute_force, task::clustering> {
+// The tree methods find the same neighborhoods, so on GPU they run the brute-force kernel.
+template <typename Float, typename Method>
+struct compute_kernel_gpu<Float, Method, task::clustering> {
     result_t operator()(const context_gpu& ctx,
                         const descriptor_t& desc,
                         const input_t& input) const {
@@ -396,5 +397,9 @@ struct compute_kernel_gpu<Float, method::brute_force, task::clustering> {
 
 template struct compute_kernel_gpu<float, method::brute_force, task::clustering>;
 template struct compute_kernel_gpu<double, method::brute_force, task::clustering>;
+template struct compute_kernel_gpu<float, method::kd_tree, task::clustering>;
+template struct compute_kernel_gpu<double, method::kd_tree, task::clustering>;
+template struct compute_kernel_gpu<float, method::ball_tree, task::clustering>;
+template struct compute_kernel_gpu<double, method::ball_tree, task::clustering>;
 
 } // namespace oneapi::dal::dbscan::backend

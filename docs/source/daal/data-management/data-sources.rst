@@ -97,7 +97,7 @@ structure and you want to use continuous indexing, do the following:
 
 .. figure:: ./images/data-source.png
   :width: 600
-  :alt:
+  :alt: A data source maps categorical values such as Red, Blue, and Green to integer codes before writing them into a numeric table.
 
   Reading from a Data Source
 
@@ -224,7 +224,7 @@ has 3 output features.
 
 .. figure:: ./images/data-source-2.png
   :width: 600
-  :alt:
+  :alt: Feature modifiers transform selected groups of input columns and write their results into the corresponding output table columns.
 
   Feature Modifiers
 

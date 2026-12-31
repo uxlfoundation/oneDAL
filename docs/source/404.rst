@@ -20,7 +20,14 @@ Page not found
 
 Unfortunately, we could not find the page you were looking for. Try:
 
-- using :ref:`search <search>` to browse documentation
+- .. only:: not agent
+
+     using :ref:`search <search>` to browse documentation
+
+  .. only:: agent
+
+     browsing the :doc:`documentation index </index>`
+
 - checking the table of contents on the left
 - filing an `issue <https://github.com/uxlfoundation/oneDAL/issues>`_ or
   starting a `discussion <https://github.com/uxlfoundation/oneDAL/discussions>`_ on GitHub

@@ -33,7 +33,7 @@ that are laid out in a contiguous memory block:
 
 .. figure:: ./images/aos-layout.png
   :width: 600
-  :alt:
+  :alt: The array-of-structures layout keeps all feature values of each observation next to one another.
 
   Array-Of-Structures (AOS) Memory Layout
 
@@ -54,7 +54,7 @@ for each feature are laid out contiguously in memory:
 
 .. figure:: ./images/soa-layout.png
   :width: 600
-  :alt:
+  :alt: The structure-of-arrays layout stores the values of each feature in a separate contiguous array.
 
   Structure-Of-Arrays (SOA) Memory Layout
 
