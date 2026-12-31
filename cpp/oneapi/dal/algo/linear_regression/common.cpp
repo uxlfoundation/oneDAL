@@ -80,6 +80,11 @@ bool descriptor_base<Task>::get_compute_intercept() const {
 
 template <typename Task>
 void descriptor_base<Task>::set_compute_intercept_impl(bool compute_intercept) {
+    // The same rule as set_result_options_impl, so the order of the two calls does not matter.
+    if (!compute_intercept && impl_->result_options.test(result_options::intercept)) {
+        using msg = dal::detail::error_messages;
+        throw domain_error(msg::intercept_result_option_requires_intercept_flag());
+    }
     impl_->compute_intercept = compute_intercept;
 }
 

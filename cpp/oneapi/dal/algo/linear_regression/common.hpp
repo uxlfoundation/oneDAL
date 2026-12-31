@@ -180,8 +180,8 @@ public:
         return base_t::get_compute_intercept();
     }
 
-    auto& set_compute_intercept(bool compute_intercept) const {
-        base_t::set_compute_intercept(compute_intercept);
+    auto& set_compute_intercept(bool compute_intercept) {
+        base_t::set_compute_intercept_impl(compute_intercept);
         return *this;
     }
 
