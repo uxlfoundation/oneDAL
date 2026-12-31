@@ -737,14 +737,10 @@ size_t KNNClassificationTrainBatchKernel<algorithmFpType, training::defaultDense
             {
                 --right;
             }
-            if ((left <= right) && (dx[indexes[right]] >= median))
-            {
-                DAAL_CHECK_BREAK((right == 0));
-                --right;
-            }
 
-            DAAL_CHECK_BREAK((left > right));
+            DAAL_CHECK_BREAK((left >= right));
 
+            // Values equal to the median are swapped too: sending them all to the right could leave the left part empty.
             swap<cpu>(indexes[left], indexes[right]);
             ++left;
             --right;
