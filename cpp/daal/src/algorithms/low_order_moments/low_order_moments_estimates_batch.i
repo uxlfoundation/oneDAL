@@ -110,6 +110,10 @@ struct tls_moments_data_t
 #ifdef _MEAN_ENABLE_
     algorithmFPType * mean;
 #endif
+#if defined _SUM_ENABLE_ || defined _SUM2_ENABLE_
+    /* In float, n * mean scales the rounding of the running mean by n, so the sums are kept per row */
+    static constexpr bool keepSums = !IsSameType<algorithmFPType, double>::value;
+#endif
 #ifdef _SUM_ENABLE_
     algorithmFPType * sum;
 #endif
@@ -135,10 +139,10 @@ struct tls_moments_data_t
         mean = daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures);
 #endif
 #ifdef _SUM_ENABLE_
-        sum = daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures);
+        sum = keepSums ? daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures) : nullptr;
 #endif
 #ifdef _SUM2_ENABLE_
-        sum2 = daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures);
+        sum2 = keepSums ? daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures) : nullptr;
 #endif
 #if defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
         varc = daal::services::internal::service_scalable_calloc<algorithmFPType, cpu>(nFeatures);
@@ -155,10 +159,10 @@ struct tls_moments_data_t
             (!mean) ||
 #endif
 #ifdef _SUM_ENABLE_
-            (!sum) ||
+            (keepSums && !sum) ||
 #endif
 #ifdef _SUM2_ENABLE_
-            (!sum2) ||
+            (keepSums && !sum2) ||
 #endif
 #if defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
             (!varc) ||
@@ -197,18 +201,10 @@ struct tls_moments_data_t
         }
 #endif
 #ifdef _SUM_ENABLE_
-        if (sum)
-        {
-            daal::services::internal::service_scalable_free<algorithmFPType, cpu>(sum);
-            sum = 0;
-        }
+        if (sum) daal::services::internal::service_scalable_free<algorithmFPType, cpu>(sum);
 #endif
 #ifdef _SUM2_ENABLE_
-        if (sum2)
-        {
-            daal::services::internal::service_scalable_free<algorithmFPType, cpu>(sum2);
-            sum2 = 0;
-        }
+        if (sum2) daal::services::internal::service_scalable_free<algorithmFPType, cpu>(sum2);
 #endif
 #if defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
         if (varc)
@@ -242,7 +238,7 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
     if (_cd.malloc_errors) return Status(daal::services::ErrorMemoryAllocationFailed);
 
     /* Rows and features splitting by blocks */
-    const size_t blockSize          = getDefaultBatchModeBlockSize<cpu>(_cd.nVectors);
+    const size_t blockSize          = getDefaultBatchModeBlockSize<cpu>(_cd.nVectors, _cd.nFeatures);
     const size_t numRowsInBlock     = (_cd.nVectors > blockSize) ? blockSize : _cd.nVectors;
     const size_t numRowsBlocks      = _cd.nVectors / numRowsInBlock;
     const size_t numRowsInLastBlock = numRowsInBlock + (_cd.nVectors - numRowsBlocks * numRowsInBlock);
@@ -283,9 +279,6 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
                 for (size_t j = 0; j < _cd.nFeatures; j++)
                 {
                     const algorithmFPType arg = argi[j];
-#if (defined _SUM2_ENABLE_ || defined _SORM_ENABLE_)
-                    const algorithmFPType arg2 = arg * arg;
-#endif
 #if defined _MEAN_ENABLE_ || defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
                     const algorithmFPType delta = arg - _td->mean[j];
 #endif
@@ -298,12 +291,11 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
 #endif
 
 #ifdef _SUM_ENABLE_
-                    _td->sum[j] += arg;
+                    if (_td->keepSums) _td->sum[j] += arg;
 #endif
-#if (defined _SUM2_ENABLE_ || defined _SORM_ENABLE_)
-                    _td->sum2[j] += arg2;
+#ifdef _SUM2_ENABLE_
+                    if (_td->keepSums) _td->sum2[j] += arg * arg;
 #endif
-
 #ifdef _MEAN_ENABLE_
                     _td->mean[j] += delta * _invN;
 #endif
@@ -316,11 +308,6 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
             }
         });
     } /* end for  DAAL_PROFILER_TASK(LowOrderMomentsBatchTask.ProcessBlocks); */
-
-    /* Number of already merged values */
-    algorithmFPType n_current = 0;
-
-    bool bMemoryAllocationFailed = false;
 
     /* "Short names" for result arrays */
     algorithmFPType * _min   = _cd.resultArray[(int)minimum];
@@ -336,81 +323,46 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
 
     {
         DAAL_PROFILER_TASK(LowOrderMomentsBatchTask.MergeBlocks);
-        /* Merge results by TLS buffers */
-        tls_data.reduce([&](tls_moments_data_t<algorithmFPType, cpu> * _td) {
-            if (_td->malloc_errors)
+        typedef tls_moments_data_t<algorithmFPType, cpu> tls_data_t;
+        /* The TLS buffers, in the order of the merge */
+        size_t nTls = 0;
+        tls_data.reduce([&](tls_data_t *) { nTls++; });
+        daal::services::internal::TArray<tls_data_t *, cpu> tlsList(nTls);
+        bool bMemoryAllocationFailed = (nTls > 0 && !tlsList.get());
+        size_t iTls                  = 0;
+        tls_data.reduce([&](tls_data_t * _td) {
+            bMemoryAllocationFailed = bMemoryAllocationFailed || _td->malloc_errors;
+            if (tlsList.get()) tlsList[iTls++] = _td;
+        });
+        if (bMemoryAllocationFailed || !safeStat)
+        {
+            tls_data.reduce([](tls_data_t * _td) { delete _td; });
+            if (bMemoryAllocationFailed) return Status(daal::services::ErrorMemoryAllocationFailed);
+            DAAL_CHECK_SAFE_STATUS();
+        }
+
+        /* Columns that a task merges from all TLS buffers: one parallel loop, and the results stay in cache */
+        const size_t featuresPerTask = 1024;
+        const size_t nFeatureBlocks  = (_cd.nFeatures + featuresPerTask - 1) / featuresPerTask;
+        const auto mergeFeatures     = [&](size_t iFeatureBlock) {
+            const size_t _jstart = iFeatureBlock * featuresPerTask;
+            const size_t _jend   = (_jstart + featuresPerTask > _cd.nFeatures) ? _cd.nFeatures : _jstart + featuresPerTask;
+            /* Number of already merged values */
+            algorithmFPType n_current = 0;
+            for (size_t i = 0; i < nTls; i++)
             {
-                bMemoryAllocationFailed = true;
-                delete _td;
-                return;
-            }
-            if (!safeStat)
-            {
-                delete _td;
-                return;
-            }
-            /* loop invariants */
-            algorithmFPType n1_p_n2        = n_current + _td->nvectors;
-            algorithmFPType n1_m_n2        = n_current * _td->nvectors;
-            algorithmFPType delta_scale    = n1_m_n2 / n1_p_n2;
-            algorithmFPType mean_scale     = algorithmFPType(1.0) / (n1_p_n2);
-            algorithmFPType variance_scale = algorithmFPType(1.0) / (n1_p_n2 - algorithmFPType(1.0));
+                const tls_data_t * const _td = tlsList[i];
+                /* loop invariants */
+                algorithmFPType n1_p_n2 = n_current + _td->nvectors;
+                algorithmFPType n1_m_n2 = n_current * _td->nvectors;
+                /* 0 on the first merge, where a select keeps a huge delta from giving inf * 0 */
+                algorithmFPType delta_scale    = n1_m_n2 / n1_p_n2;
+                algorithmFPType mean_scale     = algorithmFPType(1.0) / (n1_p_n2);
+                algorithmFPType variance_scale = algorithmFPType(1.0) / (n1_p_n2 - algorithmFPType(1.0));
 
-#undef _THREAD_REDUCTION_MIN_SIZE_
-#define _THREAD_REDUCTION_MIN_SIZE_ 128
-
-            /* Make reduction stage threaded for wide matrices */
-            if (_cd.nFeatures >= _THREAD_REDUCTION_MIN_SIZE_)
-            {
-
-#undef _FEATURE_BLOCK_SIZE_
-#define _FEATURE_BLOCK_SIZE_ 32
-                const size_t numFeaturesInBlock     = (_cd.nFeatures > _FEATURE_BLOCK_SIZE_) ? _FEATURE_BLOCK_SIZE_ : _cd.nFeatures;
-                const size_t numFeatureBlocks       = _cd.nFeatures / numFeaturesInBlock;
-                const size_t numFeaturesInLastBlock = numFeaturesInBlock + (_cd.nFeatures - numFeatureBlocks * numFeaturesInBlock);
-
-                daal::threader_for(numFeatureBlocks, 1, [&](int iFeatureBlock) {
-                    size_t _jstart = iFeatureBlock * numFeaturesInBlock;
-                    size_t _jend   = _jstart + ((iFeatureBlock < (numFeatureBlocks - 1)) ? numFeaturesInBlock : numFeaturesInLastBlock);
-
-                    PRAGMA_OMP_SIMD
-                    PRAGMA_VECTOR_ALWAYS
-                    for (size_t j = _jstart; j < _jend; j++)
-                    {
-#if defined _MEAN_ENABLE_ || defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
-                        algorithmFPType delta = _td->mean[j] - _mean[j];
-    #ifdef _MEAN_ENABLE_
-                        _mean[j] = (_mean[j] * n_current + _td->mean[j] * _td->nvectors) * mean_scale; /* merging means */
-    #endif
-#endif
-
-#ifdef _SUM_ENABLE_
-                        _sum[j] += _td->sum[j]; /* merging sums */
-#endif
-#ifdef _SUM2_ENABLE_
-                        _sum2[j] += _td->sum2[j]; /* merging sum2 */
-#endif
-#if defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
-                        _sum2c[j] = (_td->varc[j] + _varc[j] * (n_current - 1) + delta * delta * delta_scale); /* merging _sum2c */
-#endif
-#if defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
-                        _varc[j] = _sum2c[j] * variance_scale; /* merging variances */
-#endif
-
-#ifdef _MIN_ENABLE_
-                        if (_td->min[j] < _min[j]) _min[j] = _td->min[j]; /* merging min */
-#endif
-#ifdef _MAX_ENABLE_
-                        if (_td->max[j] > _max[j]) _max[j] = _td->max[j]; /* merging max */
-#endif
-                    }
-                });
-            } /* if(_cd.nFeatures >= _THREAD_REDUCTION_MIN_SIZE_) */
-            else /* if(_cd.nFeatures < _THREAD_REDUCTION_MIN_SIZE_) */
-            {
                 PRAGMA_OMP_SIMD
                 PRAGMA_VECTOR_ALWAYS
-                for (size_t j = 0; j < _cd.nFeatures; j++)
+                for (size_t j = _jstart; j < _jend; j++)
                 {
 #if defined _MEAN_ENABLE_ || defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
                     algorithmFPType delta = _td->mean[j] - _mean[j];
@@ -420,13 +372,14 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
 #endif
 
 #ifdef _SUM_ENABLE_
-                    _sum[j] += _td->sum[j]; /* merging sums */
+                    if (_td->keepSums) _sum[j] += _td->sum[j];
 #endif
 #ifdef _SUM2_ENABLE_
-                    _sum2[j] += _td->sum2[j]; /* merging sum2 */
+                    if (_td->keepSums) _sum2[j] += _td->sum2[j];
 #endif
 #if defined _SUM2C_ENABLE_ || defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
-                    _sum2c[j] = (_td->varc[j] + _varc[j] * (n_current - 1) + delta * delta * delta_scale); /* merging _sum2c */
+                    _sum2c[j] = (_td->varc[j] + _varc[j] * (n_current - 1)
+                                 + (delta_scale > 0 ? delta * delta * delta_scale : algorithmFPType(0))); /* merging _sum2c */
 #endif
 #if defined _VARC_ENABLE_ || defined _STDEV_ENABLE_ || defined _VART_ENABLE_
                     _varc[j] = _sum2c[j] * variance_scale; /* merging variances */
@@ -439,29 +392,41 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
                     if (_td->max[j] > _max[j]) _max[j] = _td->max[j]; /* merging max */
 #endif
                 }
-            } /* if(_cd.nFeatures < _THREAD_REDUCTION_MIN_SIZE_) */
-
-            /* Increase number of already merged values */
-            n_current += _td->nvectors;
-
-            delete _td;
-        });
-
-        if (bMemoryAllocationFailed) return Status(daal::services::ErrorMemoryAllocationFailed);
-
-        DAAL_CHECK_SAFE_STATUS();
+                n_current += _td->nvectors;
+            }
+        };
+        if (nFeatureBlocks > 1)
+        {
+            daal::threader_for(nFeatureBlocks, 1, mergeFeatures);
+        }
+        else
+        {
+            mergeFeatures(0);
+        }
+        for (size_t i = 0; i < nTls; i++) delete tlsList[i];
 
         /* Final loop for std deviations and variations */
 #if (defined _STDEV_ENABLE_ || defined _VART_ENABLE_)
         daal::internal::MathInst<algorithmFPType, cpu>::vSqrt(_cd.nFeatures, &_varc[0], &_stdev[0]);
 #endif /* #if (defined _STDEV_ENABLE_ || defined _VART_ENABLE_) */
 
-#if (defined _VART_ENABLE_ || defined _SORM_ENABLE_)
-        const algorithmFPType _invN = algorithmFPType(1.0) / algorithmFPType(_cd.nVectors);
+        /* double derives the sums from the mean and the centered sum of squares */
+#if (defined _SUM_ENABLE_ || defined _SUM2_ENABLE_ || defined _SORM_ENABLE_ || defined _VART_ENABLE_)
+    #if defined _SUM_ENABLE_ || defined _SUM2_ENABLE_
+        constexpr bool keepSums = tls_moments_data_t<algorithmFPType, cpu>::keepSums;
+    #endif
+        const algorithmFPType _n    = algorithmFPType(_cd.nVectors);
+        const algorithmFPType _invN = algorithmFPType(1.0) / _n;
         PRAGMA_OMP_SIMD
         PRAGMA_VECTOR_ALWAYS
         for (size_t j = 0; j < _cd.nFeatures; j++)
         {
+    #ifdef _SUM_ENABLE_
+            if (!keepSums) _sum[j] = _mean[j] * _n;
+    #endif
+    #ifdef _SUM2_ENABLE_
+            if (!keepSums) _sum2[j] = _sum2c[j] + _n * _mean[j] * _mean[j];
+    #endif
     #ifdef _SORM_ENABLE_
             _sorm[j] = _sum2[j] * _invN;
     #endif
@@ -469,7 +434,7 @@ Status compute_estimates(NumericTable * dataTable, Result * result)
             _vart[j] = _stdev[j] / _mean[j];
     #endif
         }
-#endif /* #if (defined _VART_ENABLE_ || defined _SORM_ENABLE_) */
+#endif
     } /* end for DAAL_PROFILER_TASK(LowOrderMomentsBatchTask.MergeBlocks); */
 
     return Status();

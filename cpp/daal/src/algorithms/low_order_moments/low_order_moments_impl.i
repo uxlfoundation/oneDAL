@@ -45,14 +45,23 @@ namespace low_order_moments
 {
 namespace internal
 {
+/// Rows that a task of the dense kernels takes. A table with few rows and many columns gets
+/// smaller blocks, a few per thread, so that it still occupies the threads.
 template <CpuType cpu>
-inline size_t getDefaultBatchModeBlockSize(size_t numberOfRows)
+inline size_t getDefaultBatchModeBlockSize(size_t numberOfRows, size_t numberOfColumns)
 {
     const static size_t MAX_BLOCK_SIZE = 512;
     const static size_t MIN_BLOCK_SIZE = 256;
+    // A block of fewer values is not worth a task.
+    constexpr size_t minValuesPerBlock = size_t(1) << 15;
+    constexpr size_t blocksPerThread   = 4;
 
     const size_t numberOfThreads = threader_get_threads_number();
-    return (numberOfRows / MAX_BLOCK_SIZE) < numberOfThreads ? MIN_BLOCK_SIZE : MAX_BLOCK_SIZE;
+    const size_t blockSize       = (numberOfRows / MAX_BLOCK_SIZE) < numberOfThreads ? MIN_BLOCK_SIZE : MAX_BLOCK_SIZE;
+    const size_t byValues        = numberOfColumns ? (minValuesPerBlock + numberOfColumns - 1) / numberOfColumns : blockSize;
+    size_t byThreads             = numberOfRows / (blocksPerThread * numberOfThreads);
+    byThreads                    = byThreads < byValues ? byValues : byThreads;
+    return byThreads < blockSize ? byThreads : blockSize;
 }
 
 /* Multiple instances for defaultDense method optimized implementations */
@@ -453,7 +462,7 @@ Status computeMinMaxAndSumOfSquared(const size_t nFeatures, const size_t nVector
     }
 
     /* Split rows by blocks */
-    const size_t blockSize          = getDefaultBatchModeBlockSize<cpu>(nVectors);
+    const size_t blockSize          = getDefaultBatchModeBlockSize<cpu>(nVectors, nFeatures);
     const size_t numRowsInBlock     = (nVectors > blockSize) ? blockSize : nVectors;
     const size_t nBlocks            = nVectors / numRowsInBlock;
     const size_t numRowsInLastBlock = numRowsInBlock + (nVectors - nBlocks * numRowsInBlock);
