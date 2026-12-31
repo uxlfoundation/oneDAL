@@ -139,8 +139,6 @@ public:
         SplitType * sons    = sonsArr.data();
         SplitType * parents = parentsArr.data();
 
-        int result = 0;
-
         ModelFPType * const splitPoints           = tree->getSplitPoints();
         FeatureIndexType * const featureIndexes   = tree->getFeatureIndexesForSplit();
         FeatureIndexType * const leftChildIndexes = tree->getLeftChildIndexes();
@@ -209,13 +207,11 @@ public:
                 idxInTable++;
             }
 
-            const size_t size = nSons * sizeof(SplitType);
-            result |= daal::services::internal::daal_memcpy_s(parents, size, sons, size);
-
+            swap(parents, sons);
             nParents = nSons;
         }
 
-        return (!result) ? services::Status() : services::Status(services::ErrorMemoryCopyFailedInternal);
+        return services::Status();
     }
 
 protected:
