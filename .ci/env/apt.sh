@@ -153,7 +153,7 @@ function build_sysroot {
 
 # Miniforge release monitored by Renovate; add the digests for every new version:
 #   curl -L https://github.com/conda-forge/miniforge/releases/download/<version>/Miniforge3-<version>-Linux-<arch>.sh.sha256
-MINIFORGE_VERSION=26.9.4-2
+MINIFORGE_VERSION=26.11.0-0
 
 function conda_retries {
     # conda's own retries for repodata and package downloads (default 3, no backoff).
@@ -173,8 +173,8 @@ function install_miniforge {
     platform="$(uname)-$(uname -m)"
     installer=Miniforge3-${MINIFORGE_VERSION}-${platform}.sh
     case "${MINIFORGE_VERSION}/${platform}" in
-        26.9.4-2/Linux-x86_64)  sha256=bbaf16b3897da24c4be50315934ba74848f617b4495982841d6a0a60e0edbbdf ;;
-        26.9.4-2/Linux-aarch64) sha256=1adf18b530e4ffb00886ce6d5bd2eb1fa6311d2f14709b13bd154d8cd98d94c8 ;;
+        26.11.0-0/Linux-x86_64)  sha256=40056e9f80834988db372dd68fe3c62d1dde98ea1d83d47c68e3850e64d188d7 ;;
+        26.11.0-0/Linux-aarch64) sha256=52ee785a0d93d7ad9d917bb02acba83e4ffa86d5ea8d39e1fca34a0f88493648 ;;
         *)
             echo ":error: .ci/env/apt.sh has no pinned SHA256 for Miniforge ${MINIFORGE_VERSION} on ${platform}. Add it from:" >&2
             echo ":error:   curl -L https://github.com/conda-forge/miniforge/releases/download/${MINIFORGE_VERSION}/${installer}.sha256" >&2
