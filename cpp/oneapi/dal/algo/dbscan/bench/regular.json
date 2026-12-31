@@ -1,0 +1,25 @@
+{
+    "dbscan_brute_force": [
+        {
+            "rows": [20000],
+            "cols": [3],
+            "epsilon_milli": [50],
+            "min_observations": [5],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [50000],
+            "cols": [3],
+            "epsilon_milli": [30],
+            "min_observations": [5],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [20000],
+            "cols": [10],
+            "epsilon_milli": [800],
+            "min_observations": [5],
+            "is_column_major": [false, true]
+        }
+    ]
+}

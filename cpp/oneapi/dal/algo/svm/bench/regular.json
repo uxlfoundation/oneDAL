@@ -1,0 +1,28 @@
+{
+    "svm_train_thunder": [
+        {
+            "rows": [10000],
+            "cols": [20],
+            "c_milli": [1000],
+            "cache_size_mb": [200],
+            "is_column_major": [false, true]
+        },
+        {
+            "rows": [20000],
+            "cols": [100],
+            "c_milli": [1000],
+            "cache_size_mb": [200],
+            "is_column_major": [false, true]
+        }
+    ],
+    "svm_train_smo": {
+        "rows": [10000],
+        "cols": [20],
+        "c_milli": [1000],
+        "cache_size_mb": [200],
+        "is_column_major": [false, true]
+    },
+    "svm_infer": {
+        "base": "svm_train_thunder"
+    }
+}

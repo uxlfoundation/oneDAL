@@ -1,5 +1,6 @@
 load(
     "@onedal//dev/bazel:dal.bzl",
+    "dal_benchmark_suite",
     "dal_module",
     "dal_test_suite",
 )
@@ -63,5 +64,14 @@ dal_test_suite(
     name = "tests",
     tests = [
         ":interface_tests",
+    ],
+)
+
+# bazel run //cpp/oneapi/dal/algo/decision_forest:bench_train_host -- --benchmark_filter=float
+dal_benchmark_suite(
+    name = "benchmarks",
+    srcs = glob(["bench/*.cpp"]),
+    dal_deps = [
+        ":decision_forest",
     ],
 )

@@ -23,18 +23,10 @@
 
 #include <fmt/format.h>
 
-#include "oneapi/dal/train.hpp"
-#include "oneapi/dal/infer.hpp"
-#include "oneapi/dal/compute.hpp"
-#include "oneapi/dal/partial_compute.hpp"
-#include "oneapi/dal/finalize_compute.hpp"
-#include "oneapi/dal/partial_train.hpp"
-#include "oneapi/dal/finalize_train.hpp"
-#include "oneapi/dal/exceptions.hpp"
-
 #include "oneapi/dal/test/engine/catch.hpp"
 #include "oneapi/dal/test/engine/config.hpp"
 #include "oneapi/dal/test/engine/macro.hpp"
+#include "oneapi/dal/test/engine/policy.hpp"
 #include "oneapi/dal/test/engine/type_traits.hpp"
 
 // Workaround DPC++ Compiler's warning on unused
@@ -165,144 +157,5 @@ void register_global_setup(const std::string& name, global_setup_action* action)
 void init_global_setup_actions(const global_config& config);
 
 void tear_down_global_setup_actions();
-
-class host_test_policy {
-public:
-    bool is_cpu() const {
-        return true;
-    }
-
-    bool is_gpu() const {
-        return false;
-    }
-
-    bool has_native_float64() const {
-        return true;
-    }
-};
-
-template <typename... Args>
-inline auto train(host_test_policy& policy, Args&&... args) {
-    return dal::train(std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto infer(host_test_policy& policy, Args&&... args) {
-    return dal::infer(std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto compute(host_test_policy& policy, Args&&... args) {
-    return dal::compute(std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto partial_compute(host_test_policy& policy, Args&&... args) {
-    return dal::partial_compute(std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto finalize_compute(host_test_policy& policy, Args&&... args) {
-    return dal::finalize_compute(std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto partial_train(host_test_policy& policy, Args&&... args) {
-    return dal::partial_train(std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto finalize_train(host_test_policy& policy, Args&&... args) {
-    return dal::finalize_train(std::forward<Args>(args)...);
-}
-#ifdef ONEDAL_DATA_PARALLEL
-class test_queue_provider {
-public:
-    static test_queue_provider& get_instance();
-
-    sycl::queue& get_global_queue() const {
-        if (!queue_) {
-            throw internal_error{ "Test queue provider is not initialized" };
-        }
-        return *queue_;
-    }
-
-    void init(const sycl::queue& queue) {
-        queue_.reset(new sycl::queue{ queue });
-    }
-
-    void reset() {
-        queue_.reset();
-    }
-
-private:
-    test_queue_provider() = default;
-
-    std::unique_ptr<sycl::queue> queue_;
-};
-
-inline const sycl::queue& get_global_queue() {
-    return test_queue_provider::get_instance().get_global_queue();
-}
-
-class device_test_policy {
-public:
-    device_test_policy(const sycl::queue& queue) : queue_(queue) {}
-
-    device_test_policy() : queue_(get_global_queue()) {}
-
-    sycl::queue& get_queue() {
-        return queue_;
-    }
-
-    bool is_cpu() const {
-        return queue_.get_device().is_cpu();
-    }
-
-    bool is_gpu() const {
-        return queue_.get_device().is_gpu();
-    }
-
-    bool has_native_float64() const;
-
-private:
-    sycl::queue queue_;
-};
-
-template <typename... Args>
-inline auto train(device_test_policy& policy, Args&&... args) {
-    return dal::train(policy.get_queue(), std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto infer(device_test_policy& policy, Args&&... args) {
-    return dal::infer(policy.get_queue(), std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto compute(device_test_policy& policy, Args&&... args) {
-    return dal::compute(policy.get_queue(), std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto partial_compute(device_test_policy& policy, Args&&... args) {
-    return dal::partial_compute(policy.get_queue(), std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto finalize_compute(device_test_policy& policy, Args&&... args) {
-    return dal::finalize_compute(policy.get_queue(), std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto partial_train(device_test_policy& policy, Args&&... args) {
-    return dal::partial_train(policy.get_queue(), std::forward<Args>(args)...);
-}
-
-template <typename... Args>
-inline auto finalize_train(device_test_policy& policy, Args&&... args) {
-    return dal::finalize_train(policy.get_queue(), std::forward<Args>(args)...);
-}
-#endif
 
 } // namespace oneapi::dal::test::engine

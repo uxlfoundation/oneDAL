@@ -70,6 +70,8 @@ header:
     - 'dev/agent_evals/tasks/**/*.json'
     - 'dev/agent_evals/tasks/**/*.patch'
     - 'dev/agent_evals/tasks/**/BUILD.oracle'
+    # Benchmark arguments: JSON has no comments
+    - 'cpp/oneapi/dal/algo/*/bench/*.json'
     # Read by the agent-evals.yml plan job (one version per line, read with split(), so no header)
     - 'dev/agent_evals/task-bazel-versions.txt'
     # Specific files
