@@ -62,6 +62,9 @@ using namespace decision_forest::prediction::internal;
 typedef int32_t leftOrClassType; /* tree size and number of classes are fit in to 2^31 */
 typedef int32_t featureIndexType;
 
+// Keep up to 512 bytes of node indices inline per block, plus one flag per row in the common kernel.
+constexpr size_t inlineBlockRows = 128;
+
 template <typename algorithmFPType, CpuType cpu>
 DAAL_FORCEINLINE void fillResults(const size_t nClasses, const enum VotingMethod votingMethod, const size_t blockSize, const double * const probas,
                                   const leftOrClassType * const classes, const uint32_t * const leafsIndexes, algorithmFPType * const resPtr)
@@ -469,7 +472,7 @@ Status PredictClassificationTask<algorithmFPType, cpu>::parallelPredict(const al
 
     if (residualSize != 0)
     {
-        return predictByTree(aX + nBlocks * blockSize * nCols, residualSize, nCols, fi, lc, fv, prob + nBlocks * blockSize * _nClasses, iTree);
+        safeStat |= predictByTree(aX + nBlocks * blockSize * nCols, residualSize, nCols, fi, lc, fv, prob + nBlocks * blockSize * _nClasses, iTree);
     }
 
     return safeStat.detach();
@@ -487,8 +490,8 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByTreeCommon(cons
     /* done for unrollig */
     if (sizeOfBlock == _blockSize)
     {
-        TArray<uint32_t, cpu> currentNodes(_blockSize);
-        TArray<bool, cpu> isSplits(_blockSize);
+        TNArray<uint32_t, inlineBlockRows, cpu> currentNodes(_blockSize);
+        TNArray<bool, inlineBlockRows, cpu> isSplits(_blockSize);
         DAAL_CHECK_MALLOC(currentNodes.get());
         DAAL_CHECK_MALLOC(isSplits.get());
         services::internal::service_memset_seq<uint32_t, cpu>(currentNodes.get(), uint32_t(0), _blockSize);
@@ -497,19 +500,16 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictByTreeCommon(cons
     }
     else
     {
-        services::internal::TArray<uint32_t, cpu> currentNodesT(sizeOfBlock);
-        services::internal::TArray<bool, cpu> isSplitsT(sizeOfBlock);
+        services::internal::TNArray<uint32_t, inlineBlockRows, cpu> currentNodesT(sizeOfBlock);
+        services::internal::TNArray<bool, inlineBlockRows, cpu> isSplitsT(sizeOfBlock);
         uint32_t * const currentNodes = currentNodesT.get();
         bool * isSplits               = isSplitsT.get();
-        if (isSplits && currentNodes)
-        {
-            services::internal::service_memset_seq<uint32_t, cpu>(currentNodes, uint32_t(0), sizeOfBlock);
-            services::internal::service_memset_seq<bool, cpu>(isSplits, bool(1), sizeOfBlock);
-            return predictByTreeInternal(check, sizeOfBlock, nCols, currentNodes, isSplits, x, fi, lc, fv, prob, iTree);
-        }
+        DAAL_CHECK_MALLOC(currentNodes);
+        DAAL_CHECK_MALLOC(isSplits);
+        services::internal::service_memset_seq<uint32_t, cpu>(currentNodes, uint32_t(0), sizeOfBlock);
+        services::internal::service_memset_seq<bool, cpu>(isSplits, bool(1), sizeOfBlock);
+        return predictByTreeInternal(check, sizeOfBlock, nCols, currentNodes, isSplits, x, fi, lc, fv, prob, iTree);
     }
-
-    return Status();
 }
 
 /*
@@ -563,8 +563,9 @@ DAAL_FORCEINLINE Status PredictClassificationTask<float, avx512>::predictByTree(
 {
     if (sizeOfBlock == _blockSize)
     {
-        TArray<uint32_t, avx512> idxArray(_blockSize);
+        TNArray<uint32_t, inlineBlockRows, avx512> idxArray(_blockSize);
         auto idx = idxArray.get();
+        DAAL_CHECK_MALLOC(idx);
         services::internal::service_memset_seq<uint32_t, avx512>(idx, uint32_t(0), _blockSize);
 
         __mmask16 isSplit = 0xffff;
@@ -640,8 +641,9 @@ DAAL_FORCEINLINE Status PredictClassificationTask<double, avx512>::predictByTree
 {
     if (sizeOfBlock == _blockSize)
     {
-        TArray<uint32_t, avx512> idxArray(_blockSize);
+        TNArray<uint32_t, inlineBlockRows, avx512> idxArray(_blockSize);
         auto idx = idxArray.get();
+        DAAL_CHECK_MALLOC(idx);
         services::internal::service_memset_seq<uint32_t, avx512>(idx, uint32_t(0), _blockSize);
 
         __mmask8 isSplit = 1;
@@ -1213,7 +1215,8 @@ Status PredictClassificationTask<algorithmFPType, cpu>::predictAllPointsByAllTre
             const size_t treeSize                = _aTree[iTree]->getNumberOfRows();
             const DecisionTreeNode * const aNode = (const DecisionTreeNode *)(*_aTree[iTree]).getArray();
             // Predict using the current tree, split the work over data points in parallel
-            parallelPredict(aX, aNode, treeSize, nBlocks, nCols, _blockSize, residualSize, commonBufVal, iTree);
+            const Status status = parallelPredict(aX, aNode, treeSize, nBlocks, nCols, _blockSize, residualSize, commonBufVal, iTree);
+            DAAL_CHECK_STATUS_VAR(status);
         }
         if (prob != nullptr || res != nullptr)
         {

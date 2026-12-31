@@ -126,4 +126,36 @@ TEMPLATE_LIST_TEST_M(df_infer_params_test,
     this->infer_base_checks(desc, data_test, this->get_homogen_table_id(), model, checker_list);
 }
 
+TEMPLATE_LIST_TEST_M(
+    df_infer_params_test,
+    "DF classification handles full and partial blocks across the scratch buffer limit",
+    "[df][cls][infer][params]",
+    df_cls_types) {
+    SKIP_IF(this->is_gpu());
+    using Float = std::tuple_element_t<0, TestType>;
+
+    // Blocks of 128 and 144 leave tails of 17 and 129 rows, respectively.
+    constexpr std::int64_t rows = 273;
+    std::vector<Float> values(rows);
+    for (std::int64_t i = 0; i < rows; ++i) {
+        values[i] = Float(i % 2);
+    }
+    const auto data = dal::homogen_table::wrap(values.data(), rows, 1);
+    auto desc = this->get_default_descriptor();
+    desc.set_class_count(2).set_tree_count(1).set_bootstrap(false);
+    const auto model = this->train(desc, data, data).get_model();
+
+    for (const auto block : { 128, 144 }) {
+        CAPTURE(block);
+        detail::infer_parameters params{};
+        params.set_block_size(block);
+        const auto result = dal::infer(desc, params, model, data);
+        const auto labels = dal::row_accessor<const Float>(result.get_responses()).pull();
+        REQUIRE(labels.get_count() == rows);
+        for (std::int64_t i = 0; i < rows; ++i) {
+            CHECK(labels[i] == values[i]);
+        }
+    }
+}
+
 } // namespace oneapi::dal::decision_forest::test
