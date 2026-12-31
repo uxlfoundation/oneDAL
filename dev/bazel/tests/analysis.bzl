@@ -213,7 +213,7 @@ windows_implib_test = analysistest.make(
     attrs = {"dll": attr.bool(mandatory = True)},
 )
 
-# --- release tree layout (Linux) ---
+# --- release tree layout ---
 
 _RELEASE_FILES = [
     "include/daal.h",
@@ -236,22 +236,49 @@ _RELEASE_FILES = [
 _RELEASE_LIBS = ["onedal_core", "onedal_thread", "onedal", "onedal_parameters"]
 _FOREIGN_HEADER_PREFIXES = ["mkl", "tbb", "dpl_"]
 
-def _release_layout_test_impl(ctx):
-    env = analysistest.begin(ctx)
-    t = target(ctx)
-    vi = get_version_info(ctx)
+def _release_paths(env):
     root = analysistest.target_under_test(env).label.name + "/"
     paths = {}
     for f in analysistest.target_under_test(env)[DefaultInfo].files.to_list():
         asserts.true(env, f.short_path.startswith(root), "{} is outside the release root".format(f.short_path))
         paths[f.short_path[len(root):]] = True
 
+    return paths
+
+def _windows_release_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    t = target(ctx)
+    vi = get_version_info(ctx)
+    paths = _release_paths(env)
+    for lib in ["onedal_core", "onedal_thread", "onedal"]:
+        stem = lib + ("d" if t.msvc_runtime_debug else "")
+        dll = "daal/latest/redist/{}/{}.{}.dll".format(t.arch_dir, stem, vi.binary_major)
+        asserts.true(env, dll in paths, "{} is staged".format(dll))
+        if lib != "onedal_thread":
+            for suffix in ["", "." + vi.binary_major]:
+                implib = "daal/latest/lib/{}/{}_dll{}.lib".format(t.arch_dir, stem, suffix)
+                asserts.true(env, implib in paths, "{} is staged".format(implib))
+    return analysistest.end(env)
+
+windows_release_test = analysistest.make(
+    _windows_release_test_impl,
+    attrs = TARGET_ATTRS | VERSION_ATTRS,
+)
+
+def _release_layout_test_impl(ctx, dpc):
+    env = analysistest.begin(ctx)
+    t = target(ctx)
+    vi = get_version_info(ctx)
+    paths = _release_paths(env)
     expected = ["daal/latest/" + p for p in _RELEASE_FILES]
     lib_dir = "daal/latest/lib/{}/".format(t.arch_dir)
     for lib in _RELEASE_LIBS:
         expected.append(lib_dir + "lib{}.a".format(lib))
+    dpc_libs = ["onedal_dpc", "onedal_parameters_dpc"]
+    for lib in _RELEASE_LIBS + dpc_libs:
         for suffix in [".so", ".so." + vi.binary_major, ".so.{}.{}".format(vi.binary_major, vi.binary_minor)]:
-            expected.append(lib_dir + "lib{}{}".format(lib, suffix))
+            path = lib_dir + "lib{}{}".format(lib, suffix)
+            asserts.equals(env, lib in _RELEASE_LIBS or dpc, path in paths, path)
     for path in expected:
         asserts.true(env, path in paths, "{} is staged".format(path))
     asserts.true(env, [p for p in paths if p.startswith("tbb/latest/lib/libtbb")], "TBB ships next to daal/latest")
@@ -270,11 +297,18 @@ def _release_layout_test_impl(ctx):
             asserts.false(env, base.startswith(prefix), "{} is a dependency's header".format(path))
     return analysistest.end(env)
 
-release_layout_test = analysistest.make(
-    _release_layout_test_impl,
-    attrs = TARGET_ATTRS | VERSION_ATTRS,
-    config_settings = {_RELEASE_DPC: False, _CPU: "avx2"},
-)
+def _make_release_layout_test(dpc):
+    def _impl(ctx):
+        return _release_layout_test_impl(ctx, dpc)
+
+    return analysistest.make(
+        _impl,
+        attrs = TARGET_ATTRS | VERSION_ATTRS,
+        config_settings = {_RELEASE_DPC: dpc, _CPU: "avx2", _BUILD_PARAMETERS_LIB: "auto"},
+    )
+
+release_layout_test = _make_release_layout_test(False)
+release_dpc_layout_test = _make_release_layout_test(True)
 
 def _soname_test_impl(ctx):
     env = analysistest.begin(ctx)

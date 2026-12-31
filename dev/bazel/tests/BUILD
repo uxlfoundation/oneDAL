@@ -20,6 +20,7 @@ load(
     "folded_parameters_test",
     "isa_flags_all_test",
     "isa_flags_avx2_test",
+    "release_dpc_layout_test",
     "release_layout_test",
     "release_parameters_auto_test",
     "release_parameters_no_test",
@@ -27,6 +28,7 @@ load(
     "soname_test",
     "windows_implib_test",
     "windows_parameters_rejected_test",
+    "windows_release_test",
 )
 
 package(default_visibility = ["//visibility:public"])
@@ -153,11 +155,18 @@ windows_implib_test(
     target_compatible_with = ["@platforms//os:windows"],
 )
 
+windows_release_test(
+    name = "windows_release_test",
+    target_under_test = "@onedal//:release",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
 test_suite(
     name = "windows_implib_tests",
     tests = [
         ":windows_dll_implib_test",
         ":windows_exe_implib_test",
+        ":windows_release_test",
     ],
 )
 
@@ -165,6 +174,12 @@ test_suite(
 # dependency headers; TBB ships next to it.
 release_layout_test(
     name = "release_layout_test",
+    target_under_test = "@onedal//:release",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+release_dpc_layout_test(
+    name = "release_dpc_layout_test",
     target_under_test = "@onedal//:release",
     target_compatible_with = ["@platforms//os:linux"],
 )
